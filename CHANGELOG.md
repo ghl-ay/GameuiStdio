@@ -1,0 +1,104 @@
+# Changelog
+
+本项目遵循 [Semantic Versioning](https://semver.org/)。
+
+## [Unreleased]
+
+### Added
+
+- `game-ui-comfyui` 执行层：真实调用本机 ComfyUI 的 FLUX 3 Klein 与 BiRefNet，支持整屏、组件、九宫格、参考图、灰模布局、抠图和批量生成。
+- ComfyUI API 适配器、项目运行时 bootstrap、自包含 Codex skill bundle 与生成清单示例。
+- Qwen-Image 2.1 INT8 文生图与多参考编辑后端，含官方 ComfyUI 工作流、低显存 KV cache 配置和实际生成测试。
+- 统一 ComfyUI 服务地址解析（CLI、环境变量、项目配置、用户配置）和 Windows 局域网防火墙辅助脚本。
+- 主案例「云阙列传」：`examples/guofeng-card-rpg`，含生成第 1 步、六页国风 UI、Atlas 与三引擎 JSON；文档主推入口由月宫列传切换至此。
+- 独立技能 `game-ui-product-design`：作为**生成第 1 步**撰写并门禁游戏策划方案、PRD、UI 交互逻辑。
+- 生图前门禁文档：`gdd.md`、`prd.md`、`interaction.md`。
+- 总控工作流生成链路以 Product Design 为第 1 步，路由到 `game-ui-product-design`。
+- 校验脚本要求策划文档存在；已有视觉资产但策划仍为 `draft` 时在 `--strict` 下失败。
+- Game UI Studio Windows 主机启动器：管理已有 ComfyUI、本机/局域网监听、Qwen 检查、workflow 安装和客户端安装页。
+- 启动器 UI 重构为侧边导航控制中心：概览状态卡、ComfyUI 配置、客户端安装、运行日志和设置页面。
+- 跨平台客户端安装器：支持 Codex/Cursor、macOS ARM64/Intel 和 Windows x64。
+- 固定版本的 image-master 客户端运行时，包含 Bun、uv、Python 3.11 环境、按需启动 MCP 和安装提示词生成。
+- ComfyUI 请求绕过系统 HTTP 代理，改善 Clash 环境下连接局域网主机的稳定性。
+- 客户端安装、配置合并、卸载和 Windows 主机测试。
+
+### Fixed
+
+- 修正策划门禁读取 `asset["type"]` 而非真实清单字段 `kind` 的问题；已有视觉资产且策划文档为 `draft` 时现在会失败，除非 `quickstart.md` 记录 `跳过策划门禁: <原因>`。
+- PNG 校验改为真实解码，并检查雪碧图 bbox 与 Atlas region 是否越界、尺寸是否一致、区域是否重叠。
+- `split_sprite_sheet.py --force` 不再删除输出目录，而是移动到带时间戳的 `.bak-*` 目录，并禁止输出目录或 ZIP 覆盖源雪碧图。
+- 随包提供 6 个 FLUX 3 Klein workflow 和 2 个 Qwen-Image 2.1 workflow；缺少 workflow 时 bundle 构建会失败。
+- `comfyui_ui.py status --strict` 按 `--backend` 判断，`auto` 只需任一生成后端可用；BiRefNet 状态独立报告。
+- 安装 `game-ui-comfyui` 时改为构建完整 bundle，补齐脚本、references、运行时脚本和 workflows。
+- 明确 `ReferenceMultiLatent` 是 ComfyUI 0.43.0+ 内置节点，reference/layout 模式不再依赖未说明的自定义节点。
+- Windows 主机优先选择 ComfyUI Desktop 的内层 `.venv`（含 torch）而不是外层 `standalone-env`，避免错误环境启动失败。
+- 客户端安装提示词改为主界面实时预览，复制按钮直接调用 Win32 剪贴板 API；移除异步重试链和失败弹窗。
+- Windows 主机 workflow 安装范围收窄为 Qwen-Image 2.1 的文生图和图像编辑两个工作流。
+- 修复局域网防火墙脚本把 `8188,8190` 误解析成单个端口的问题，并回传管理员脚本完整错误日志。
+- 客户端分发 token 持久化到用户配置目录；重启主机后旧安装提示词的下载路径不会失效。
+- 修复 macOS 客户端把 Bun ZIP 和 uv tar.gz 当作可执行文件复制的问题，并在构建时校验 Windows PE / macOS Mach-O 文件头。
+- 客户端默认复用机器已有 Python 3.9+，不再意外下载整套 CPython；自动下载改为显式 `--allow-python-download`。
+- ComfyUI 子进程输出改为直接写入日志文件，启动器再读取日志，修复父进程退出后 tqdm 写管道导致的 `OSError 22`。
+- 移除 Krea 2 后端、专用模型引用、工作流、文档和测试；保留 FLUX 3 Klein、Qwen-Image 2.1 与 BiRefNet。
+
+## [0.3.1] - 2026-08-05
+
+- 在 Factory v2 商店案例中加入用户提供的组件拆解板、商店页面和完整 UI 系统三张参考图片，并补充来源与版权边界。
+
+## [0.3.0] - 2026-08-05
+
+### Added
+
+- Game UI Factory v2 欧美卡通生存商店完整案例。
+- 语义 mapping，将自动切片序号转换为稳定组件名称。
+- 组件切图方式与人工审核 9-slice 元数据。
+- 确定性 Atlas PNG + JSON 打包脚本。
+- Godot、Unity、Cocos JSON handoff 导出脚本。
+- `game-ui-asset-pipeline` 技能、设计 Token 和语义命名规范。
+- Atlas / export 可选契约、JSON Schema、配置与路线图说明。
+
+### Changed
+
+- 总控流程从六类视觉产物扩展到开发资产交付。
+- 严格校验覆盖语义切片、9-slice、Atlas 与引擎 JSON。
+
+## [0.2.1] - 2026-08-04
+
+- 强制雪碧图元素去掉标题、按钮文案、数字标签、水印和文字残影；批准包必须通过 `review.text_free` 人工验收。
+
+## [0.2.0] - 2026-08-04
+
+### Added
+
+- README 中独立的使用场景、30 秒使用方法和文档快速入口。
+- UI 风格切换前后视觉对比与完整效果演示。
+- Cursor、Python、资源格式和中文文字兼容性说明。
+- 隐私、版权、生成图片审查和 GitHub 协作安全指南。
+- 契约字段、Schema 版本和已批准资源的迁移指南。
+- 支持项目级、个人级、强制更新和预览模式的一键安装脚本。
+- 5 个安装脚本自动化测试。
+- 将第三方声明替换为同一作者早期技能仓库的项目来源与演进说明。
+- 新增 `game-ui-sprite-sheet-splitter`，支持透明或纯色背景雪碧图自动检测、单元素透明 PNG 导出、坐标 manifest 和 ZIP 打包。
+- 新增可选 `sprite-contract.yaml`、雪碧图项目校验、完整示例和 4 个拆分测试。
+
+## [0.1.0] - 2026-08-04
+
+首个公开版本。
+
+### Added
+
+- `game-ui-workflow` 总控技能，提供原型视觉、风格切换、页面延展和组件拆解的分步指引与人工门禁。
+- UI 规范、UI 延展、单页生成、组件拆解四个独立技能。
+- Spec-Kit 风格项目文档和样式、页面、组件、资源四类 YAML 契约。
+- 项目初始化、项目校验和技能格式校验脚本。
+- PNG 实际尺寸、PNG Alpha 通道和 SVG 尺寸检查。
+- 8 个初始化与验证单元测试。
+- GitHub Actions 自动运行测试、技能校验和完整示例严格校验。
+- “月宫列传”完整项目，以及风格切换、页面延展和组件包拆解操作示例。
+- 中文技能调用指南、贡献指南、Issue 模板和 PR 模板。
+
+[0.3.1]: https://github.com/guiguiyan930-source/game-ui-design-workflow/releases/tag/v0.3.1
+[0.3.0]: https://github.com/guiguiyan930-source/game-ui-design-workflow/releases/tag/v0.3.0
+[0.2.1]: https://github.com/guiguiyan930-source/game-ui-design-workflow/releases/tag/v0.2.1
+[0.2.0]: https://github.com/guiguiyan930-source/game-ui-design-workflow/releases/tag/v0.2.0
+[0.1.0]: https://github.com/guiguiyan930-source/game-ui-design-workflow/releases/tag/v0.1.0

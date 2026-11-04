@@ -1,0 +1,12 @@
+<Application x:Class="GameUIStudio.Host.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <SolidColorBrush x:Key="InkBrush" Color="#172119"/>
+        <SolidColorBrush x:Key="MutedBrush" Color="#657066"/>
+        <SolidColorBrush x:Key="PaperBrush" Color="#FFFCF5"/>
+        <SolidColorBrush x:Key="LineBrush" Color="#D9D0C0"/>
+        <SolidColorBrush x:Key="AccentBrush" Color="#174A35"/>
+    </Application.Resources>
+</Application>

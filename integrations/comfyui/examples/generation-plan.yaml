@@ -1,0 +1,51 @@
+version: 1
+
+defaults:
+  host: http://127.0.0.1:8188
+  steps: 16
+  cfg: 1.0
+  sampler: euler
+  scheduler: simple
+  seed: 42
+  megapixels: 1.0
+
+assets:
+  - name: home-page
+    mode: page
+    prompt_file: prompts/pages/home.md
+    output: assets/pages/home-v1.png
+    aspect: "16:9"
+
+  - name: primary-button-normal
+    mode: component
+    prompt: >-
+      A single primary game button base for a dark fantasy UI. Antique gold
+      frame, deep navy inset, blank center, front-facing orthographic view,
+      isolated on pure magenta.
+    output: assets/components/primary-button-normal.png
+    aspect: "1:1"
+
+  - name: primary-button-normal-cutout
+    mode: cutout
+    image: assets/components/primary-button-normal.png
+    output: assets/components/primary-button-normal-transparent.png
+
+  - name: nine-slice-panel
+    mode: panel
+    prompt: >-
+      A single square nine-slice game UI panel. Dark navy center, symmetric
+      antique gold border, uniform border thickness, blank center, isolated
+      on pure magenta.
+    output: assets/components/nine-slice-panel.png
+    aspect: "1:1"
+
+  - name: home-layout-refine
+    mode: layout
+    image: refs/home-wireframe.png
+    prompt: >-
+      Refine this clean text-free wireframe into a polished hand-painted
+      fantasy game UI. Preserve the panel zones, grid, spacing and primary
+      action placement. Aged brass, navy stone, parchment highlights.
+    output: assets/pages/home-layout-v2.png
+    aspect: "16:9"
+    denoise: 0.55

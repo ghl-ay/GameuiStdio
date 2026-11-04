@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+.cursor/
+
+# Game UI Studio build output
+studio/dist/
+studio/**/bin/
+studio/**/obj/
+studio/**/.next/
+studio/node_modules/
+studio/**/node_modules/
+.vs/

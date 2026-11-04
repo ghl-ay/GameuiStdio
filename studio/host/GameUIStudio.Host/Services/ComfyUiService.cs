@@ -1,0 +1,371 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
+using System.Net.NetworkInformation;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace GameUIStudio.Host.Services;
+
+public sealed class ComfyUiService : IDisposable
+{
+    private readonly HttpClient _http;
+    private Process? _process;
+    private ComfyUiInstallation? _installation;
+    private bool _ownsProcess;
+    private bool _externalRunning;
+    private CancellationTokenSource? _logTailCts;
+
+    public event Action<string>? LogReceived;
+    public event Action<ServiceStatus>? StatusChanged;
+
+    public ComfyUiService()
+    {
+        var handler = new HttpClientHandler { UseProxy = false };
+        _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+    }
+
+    public bool IsRunning => _externalRunning || _process is { HasExited: false };
+
+    public ComfyUiInstallation? Installation => _installation;
+
+    public static ComfyUiInstallation Locate(HostConfig config)
+    {
+        if (string.IsNullOrWhiteSpace(config.ComfyUiRoot))
+        {
+            throw new InvalidOperationException("请选择 ComfyUI 安装目录。");
+        }
+        var root = Path.GetFullPath(config.ComfyUiRoot);
+        if (!Directory.Exists(root))
+        {
+            throw new DirectoryNotFoundException($"ComfyUI 目录不存在：{root}");
+        }
+
+        var pythonCandidates = new[]
+        {
+            Path.Combine(root, "ComfyUI", ".venv", "Scripts", "python.exe"),
+            Path.Combine(root, ".venv", "Scripts", "python.exe"),
+            Path.Combine(root, "ComfyUI", "venv", "Scripts", "python.exe"),
+            Path.Combine(root, "venv", "Scripts", "python.exe"),
+            Path.Combine(root, "standalone-env", "python.exe"),
+            Path.Combine(root, "python_embeded", "python.exe"),
+            Path.Combine(root, "python_embedded", "python.exe"),
+        };
+        var python = !string.IsNullOrWhiteSpace(config.PythonExecutable) && File.Exists(config.PythonExecutable)
+            ? config.PythonExecutable
+            : pythonCandidates.FirstOrDefault(path => File.Exists(path) && HasTorch(path))
+              ?? FirstExisting(pythonCandidates);
+        var main = FirstExisting(
+            config.MainScript,
+            Path.Combine(root, "ComfyUI", "main.py"),
+            Path.Combine(root, "main.py"));
+        if (python is null || main is null)
+        {
+            throw new FileNotFoundException(
+                "未找到 ComfyUI 的 Python 或 main.py。请选择 Desktop 根目录，或手动指定 python.exe 和 main.py。");
+        }
+        return new ComfyUiInstallation(root, python, main, Path.GetDirectoryName(main)!);
+    }
+
+    public static string? DiscoverRoot()
+    {
+        var env = Environment.GetEnvironmentVariable("GAME_UI_STUDIO_COMFYUI_ROOT");
+        var candidates = new[]
+        {
+            env,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "ComfyUI"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "ComfyUI"),
+            @"C:\ComfyUI",
+            @"D:\ComfyUI",
+            @"F:\Comfy-Desktop\ComfyUI-Installs\ComfyUI",
+        };
+        foreach (var candidate in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(candidate)) continue;
+            try
+            {
+                Locate(new HostConfig { ComfyUiRoot = candidate, PythonExecutable = null, MainScript = null });
+                return Path.GetFullPath(candidate);
+            }
+            catch
+            {
+                // Keep looking.
+            }
+        }
+        return null;
+    }
+
+    public static IReadOnlyList<string> BuildArguments(HostConfig config, ComfyUiInstallation installation)
+    {
+        var args = new List<string>
+        {
+            installation.MainScript,
+            "--listen",
+            config.ListenMode == ListenMode.Local ? "127.0.0.1" : "0.0.0.0",
+            "--port",
+            config.ComfyUiPort.ToString(),
+        };
+        args.AddRange(SplitArguments(config.ExtraArguments));
+        return args;
+    }
+
+    public static IReadOnlyList<string> SplitArguments(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return Array.Empty<string>();
+        var matches = Regex.Matches(value, "\"(?:\\\\.|[^\"])*\"|\\S+");
+        return matches.Select(match =>
+        {
+            var item = match.Value;
+            return item.Length >= 2 && item[0] == '"' && item[^1] == '"'
+                ? Regex.Unescape(item[1..^1])
+                : item;
+        }).ToList();
+    }
+
+    public async Task StartAsync(HostConfig config, CancellationToken cancellationToken = default)
+    {
+        if (IsRunning) return;
+        _installation = Locate(config);
+        if (IsPortInUse(config.ComfyUiPort))
+        {
+            var healthy = await WaitForHealthyAsync(config.ComfyUiPort, TimeSpan.FromSeconds(5), cancellationToken);
+            if (!healthy)
+                throw new InvalidOperationException($"端口 {config.ComfyUiPort} 已被其他进程占用，且无法连接 ComfyUI。");
+            _externalRunning = true;
+            _ownsProcess = false;
+            StatusChanged?.Invoke(new ServiceStatus(true, true, "已连接外部运行的 ComfyUI"));
+            return;
+        }
+
+        AppPaths.EnsureDataDirectories();
+        var logPath = Path.Combine(AppPaths.LogsDirectory, $"comfyui-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+        var arguments = BuildArguments(config, _installation);
+        var command = string.Join(" ", new[] { _installation.PythonExecutable }.Concat(arguments).Select(QuoteCmd));
+        var psi = new ProcessStartInfo
+        {
+            FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe",
+            WorkingDirectory = _installation.WorkingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        psi.Arguments = $"/d /s /c \"{command} >> {QuoteCmd(logPath)} 2>&1\"";
+        psi.Environment["PYTHONUNBUFFERED"] = "1";
+        psi.Environment["PYTHONUTF8"] = "1";
+        psi.Environment["PYTHONIOENCODING"] = "utf-8";
+
+        _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        _process.Exited += (_, _) =>
+        {
+            EmitLog("ComfyUI process exited.");
+            StatusChanged?.Invoke(new ServiceStatus(false, false, "ComfyUI 已停止"));
+        };
+        if (!_process.Start()) throw new InvalidOperationException("无法启动 ComfyUI。");
+        _ownsProcess = true;
+        _externalRunning = false;
+        EmitLog($"ComfyUI log: {logPath}");
+        StartLogTail(logPath);
+        StatusChanged?.Invoke(new ServiceStatus(true, false, "ComfyUI 正在启动…"));
+
+        try
+        {
+            var healthy = await WaitForHealthyAsync(config.ComfyUiPort, TimeSpan.FromSeconds(90), cancellationToken);
+            if (!healthy) throw new TimeoutException("ComfyUI 在 90 秒内没有通过健康检查。");
+            StatusChanged?.Invoke(new ServiceStatus(true, true, "ComfyUI 正在运行"));
+        }
+        catch
+        {
+            Stop();
+            throw;
+        }
+    }
+
+    private static string QuoteCmd(string value) => $"\"{value.Replace("\"", "\\\"")}\"";
+
+    private void StartLogTail(string logPath)
+    {
+        _logTailCts?.Cancel();
+        _logTailCts = new CancellationTokenSource();
+        var token = _logTailCts.Token;
+        _ = Task.Run(async () =>
+        {
+            while (!File.Exists(logPath) && !token.IsCancellationRequested)
+            {
+                await Task.Delay(200, token).ContinueWith(_ => { }, TaskScheduler.Default);
+            }
+            if (token.IsCancellationRequested) return;
+            try
+            {
+                await using var stream = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                var idleReads = 0;
+                while (!token.IsCancellationRequested)
+                {
+                    var line = await reader.ReadLineAsync(token);
+                    if (line is not null)
+                    {
+                        idleReads = 0;
+                        EmitLog(line);
+                        continue;
+                    }
+                    idleReads++;
+                    if (_process is null || _process.HasExited && idleReads > 4) break;
+                    await Task.Delay(250, token).ContinueWith(_ => { }, TaskScheduler.Default);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception error)
+            {
+                EmitLog($"Log tail stopped: {error.Message}");
+            }
+        }, token);
+    }
+
+    public async Task<bool> WaitForHealthyAsync(int port, TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline && !cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                using var response = await _http.GetAsync($"http://127.0.0.1:{port}/system_stats", cancellationToken);
+                if (response.IsSuccessStatusCode) return true;
+            }
+            catch
+            {
+                // Keep polling while the process initializes.
+            }
+            await Task.Delay(1000, cancellationToken);
+        }
+        return false;
+    }
+
+    public async Task<BackendReadiness> CheckBackendsAsync(int port, CancellationToken cancellationToken = default)
+    {
+        if (_installation is null) return new BackendReadiness(false, false, false, "ComfyUI 尚未启动。", "GPU 信息不可用");
+        var script = Path.Combine(AppPaths.ToolsDirectory, "comfyui_ui.py");
+        if (!File.Exists(script)) return new BackendReadiness(false, false, false, $"缺少状态检查脚本：{script}", "GPU 信息不可用");
+        var psi = new ProcessStartInfo
+        {
+            FileName = _installation.PythonExecutable,
+            WorkingDirectory = AppPaths.BaseDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add(script);
+        psi.ArgumentList.Add("status");
+        psi.ArgumentList.Add("--host");
+        psi.ArgumentList.Add($"http://127.0.0.1:{port}");
+        psi.ArgumentList.Add("--backend");
+        psi.ArgumentList.Add("auto");
+        using var process = Process.Start(psi);
+        if (process is null) return new BackendReadiness(false, false, false, "无法启动后端状态检查。", "GPU 信息不可用");
+        var stdout = await process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var stderr = await process.StandardError.ReadToEndAsync(cancellationToken);
+        await process.WaitForExitAsync(cancellationToken);
+        try
+        {
+            using var document = JsonDocument.Parse(stdout);
+            var root = document.RootElement;
+            var fluxReady = root.TryGetProperty("flux3_ready", out var flux) && flux.GetBoolean();
+            var qwenReady = root.TryGetProperty("qwen21_ready", out var qwen) && qwen.GetBoolean();
+            var birefnetReady = root.TryGetProperty("birefnet_ready", out var birefnet) && birefnet.GetBoolean();
+            var message = (fluxReady, qwenReady) switch
+            {
+                (true, true) => "FLUX 3 Klein 与 Qwen-Image 2.1 均已就绪。",
+                (true, false) => "FLUX 3 Klein 已就绪，Qwen-Image 2.1 缺少模型或节点。",
+                (false, true) => "Qwen-Image 2.1 已就绪，FLUX 3 Klein 缺少模型或节点。",
+                _ => "FLUX 3 Klein 与 Qwen-Image 2.1 均未就绪。",
+            };
+            message += birefnetReady ? " BiRefNet 已就绪。" : " BiRefNet 未就绪。";
+            var gpuSummary = "GPU 信息不可用";
+            if (root.TryGetProperty("gpu", out var gpu))
+            {
+                var name = gpu.TryGetProperty("name", out var gpuName) ? gpuName.GetString() : null;
+                var total = gpu.TryGetProperty("vram_total_gb", out var totalValue) ? totalValue.GetDouble() : 0;
+                var free = gpu.TryGetProperty("vram_free_gb", out var freeValue) ? freeValue.GetDouble() : 0;
+                if (!string.IsNullOrWhiteSpace(name))
+                    gpuSummary = $"{name.Replace("cuda:0 ", "").Replace(" : cudaMallocAsync", "")} · {total:0.##} GB 显存 · {free:0.##} GB 可用";
+            }
+            return new BackendReadiness(fluxReady, qwenReady, birefnetReady, message, gpuSummary);
+        }
+        catch
+        {
+            var detail = string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim();
+            return new BackendReadiness(false, false, false,
+                string.IsNullOrWhiteSpace(detail) ? $"后端检查失败，退出码 {process.ExitCode}。" : detail,
+                "GPU 信息不可用");
+        }
+    }
+
+    public void Stop()
+    {
+        _logTailCts?.Cancel();
+        _logTailCts?.Dispose();
+        _logTailCts = null;
+        var process = _process;
+        _process = null;
+        _externalRunning = false;
+        if (process is null || !_ownsProcess)
+        {
+            _ownsProcess = false;
+            StatusChanged?.Invoke(new ServiceStatus(false, false, "已断开外部 ComfyUI"));
+            return;
+        }
+        _ownsProcess = false;
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(5000);
+            }
+        }
+        catch (Exception error)
+        {
+            EmitLog($"Stop error: {error.Message}");
+        }
+        finally
+        {
+            process.Dispose();
+            StatusChanged?.Invoke(new ServiceStatus(false, false, "ComfyUI 已停止"));
+        }
+    }
+
+    private static bool HasTorch(string pythonExecutable)
+    {
+        var scripts = Path.GetDirectoryName(pythonExecutable);
+        var environment = scripts is null ? null : Path.GetDirectoryName(scripts);
+        return environment is not null &&
+               File.Exists(Path.Combine(environment, "Lib", "site-packages", "torch", "__init__.py"));
+    }
+
+    private static string? FirstExisting(params string?[] candidates)
+    {
+        foreach (var path in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path)) return path;
+        }
+        return null;
+    }
+
+    private static bool IsPortInUse(int port)
+    {
+        return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(endpoint => endpoint.Port == port);
+    }
+
+    private void EmitLog(string? line)
+    {
+        if (!string.IsNullOrWhiteSpace(line)) LogReceived?.Invoke(line);
+    }
+
+    public void Dispose()
+    {
+        Stop();
+        _http.Dispose();
+    }
+}

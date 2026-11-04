@@ -1,0 +1,7 @@
+{
+  "name": "game-ui-studio",
+  "private": true,
+  "scripts": {
+    "test": "bun test studio/client/tests"
+  }
+}

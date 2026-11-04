@@ -1,0 +1,42 @@
+name: Validate
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-and-client:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - name: Test ComfyUI adapter and bundle builder
+        run: python -m unittest tests.test_comfyui_ui tests.test_studio_bundle -v
+      - name: Validate skills
+        run: python scripts/validate_skills.py
+      - name: Test client installer
+        run: bun test studio/client/tests
+      - name: Check client shell launchers
+        run: bash -n studio/client/install.sh
+
+  windows-host:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Test Windows launcher
+        run: dotnet test studio/GameUIStudio.sln -c Release --nologo
