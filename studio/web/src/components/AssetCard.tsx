@@ -41,6 +41,7 @@ export function kindLabel(kind: string) {
     cutout: "抠图",
     upscale: "放大",
     edit: "编辑",
+    crop: "裁切",
     upload: "上传",
   };
   return labels[kind] || kind;

@@ -623,7 +623,77 @@ def build_qwen21_edit_workflow(
     return workflow
 
 
-def _build_workflow(config: Dict[str, Any], uploaded_images: Optional[List[str]]) -> Dict[str, Any]:
+def build_qwen21_inpaint_workflow(
+    uploaded_image: str,
+    uploaded_mask: str,
+    prompt: str,
+    negative: str = "",
+    seed: int = 42,
+    steps: int = 25,
+    cfg: float = 1.0,
+    sampler: str = "euler",
+    scheduler: str = "simple",
+    denoise: float = 1.0,
+    prefix: str = "game-ui/qwen21-inpaint",
+    resolution: int = 1024,
+    cache_device: str = "cpu",
+    cache_dtype: str = "int8",
+    model: str = DEFAULT_QWEN21_MODEL,
+    clip: str = DEFAULT_QWEN21_CLIP,
+    vae: str = DEFAULT_QWEN21_VAE,
+) -> Dict[str, Any]:
+    """Build a mask-constrained Qwen-Image 2.1 inpaint workflow."""
+    workflow: Dict[str, Any] = {
+        "1": {"class_type": "LoadImage", "inputs": {"image": uploaded_image}},
+        "2": {"class_type": "LoadImageMask", "inputs": {"image": uploaded_mask, "channel": "red"}},
+        "20": {"class_type": "CLIPLoader", "inputs": {"clip_name": clip, "type": "qwen_image", "device": "default"}},
+        "21": {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
+        "22": {"class_type": "UNETLoader", "inputs": {"unet_name": model, "weight_dtype": "default"}},
+        "23": {
+            "class_type": "TextEncodeQwenImage21",
+            "inputs": {
+                "clip": ["20", 0],
+                "vae": ["21", 0],
+                "prompt": prompt,
+                "negative_prompt": negative,
+                "resolution": resolution,
+                "images.image_1": ["1", 0],
+            },
+        },
+        "24": {
+            "class_type": "QwenImage21Cache",
+            "inputs": {"model": ["22", 0], "device": cache_device, "dtype": cache_dtype},
+        },
+        "29": {
+            "class_type": "VAEEncode",
+            "inputs": {"pixels": ["1", 0], "vae": ["21", 0]},
+        },
+        "25": {
+            "class_type": "SetLatentNoiseMask",
+            "inputs": {"samples": ["29", 0], "mask": ["2", 0]},
+        },
+        "26": {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": ["24", 0],
+                "seed": seed,
+                "steps": steps,
+                "cfg": cfg,
+                "sampler_name": sampler,
+                "scheduler": scheduler,
+                "positive": ["23", 0],
+                "negative": ["23", 1],
+                "latent_image": ["25", 0],
+                "denoise": denoise,
+            },
+        },
+        "27": {"class_type": "VAEDecode", "inputs": {"samples": ["26", 0], "vae": ["21", 0]}},
+        "28": {"class_type": "SaveImage", "inputs": {"images": ["27", 0], "filename_prefix": prefix}},
+    }
+    return workflow
+
+
+def _build_workflow(config: Dict[str, Any], uploaded_images: Optional[List[str]], uploaded_mask: Optional[str] = None) -> Dict[str, Any]:
     mode = config["mode"]
     prompt = config.get("prompt_final")
     if mode in ("page", "component", "panel"):
@@ -703,6 +773,28 @@ def _build_workflow(config: Dict[str, Any], uploaded_images: Optional[List[str]]
             clip=config["clip"],
             vae=config["vae"],
         )
+    if mode == "qwen21-inpaint":
+        if not uploaded_images or not uploaded_mask:
+            raise ValueError("qwen21-inpaint mode requires source image and mask")
+        return build_qwen21_inpaint_workflow(
+            uploaded_image=uploaded_images[0],
+            uploaded_mask=uploaded_mask,
+            prompt=prompt,
+            negative=config.get("negative", ""),
+            seed=int(config["seed"]),
+            steps=int(config["steps"]),
+            cfg=float(config["cfg"]),
+            sampler=config["sampler"],
+            scheduler=config["scheduler"],
+            denoise=float(config["denoise"]),
+            prefix=config["prefix"],
+            resolution=int(config.get("resolution", 1024)),
+            cache_device=config.get("cache_device", "cpu"),
+            cache_dtype=config.get("cache_dtype", "int8"),
+            model=config["model"],
+            clip=config["clip"],
+            vae=config["vae"],
+        )
     if mode == "cutout":
         return build_cutout_workflow(
             uploaded_image=(uploaded_images or [""])[0],
@@ -726,6 +818,42 @@ def _normalize_generation_config(raw: Dict[str, Any], mode: str, base_dir: Path)
             raise FileNotFoundError("input image not found: %s" % config["image_path"])
         config.setdefault("prefix", "game-ui-cutout")
         config.setdefault("birefnet", DEFAULT_BIREFNET)
+        return config
+
+    if mode == "qwen21-inpaint":
+        images = config.get("image")
+        if isinstance(images, str):
+            images = [images]
+        mask = config.get("mask")
+        if not images:
+            raise ValueError("qwen21-inpaint mode requires --image")
+        if not mask:
+            raise ValueError("qwen21-inpaint mode requires --mask")
+        config["image_paths"] = [_resolve_path(image, base_dir) for image in images[:1]]
+        config["mask_path"] = _resolve_path(mask, base_dir)
+        for image_path in config["image_paths"]:
+            if not image_path.is_file():
+                raise FileNotFoundError("input image not found: %s" % image_path)
+        if not config["mask_path"].is_file():
+            raise FileNotFoundError("mask image not found: %s" % config["mask_path"])
+        config["prompt_final"] = _resolve_prompt(config, base_dir)
+        config.setdefault("negative", "")
+        config.setdefault("seed", 42)
+        if int(config["seed"]) < 0:
+            config["seed"] = random.randint(0, 2**31 - 1)
+        config["seed"] = int(config["seed"])
+        config.setdefault("steps", 25)
+        config.setdefault("cfg", 1.0)
+        config.setdefault("sampler", "euler")
+        config.setdefault("scheduler", "simple")
+        config.setdefault("denoise", 1.0)
+        config.setdefault("resolution", 1024)
+        config.setdefault("cache_device", "cpu")
+        config.setdefault("cache_dtype", "int8")
+        config.setdefault("model", DEFAULT_QWEN21_MODEL)
+        config.setdefault("clip", DEFAULT_QWEN21_CLIP)
+        config.setdefault("vae", DEFAULT_QWEN21_VAE)
+        config.setdefault("prefix", "game-ui/qwen21-inpaint")
         return config
 
     if mode == "qwen21-edit":
@@ -944,6 +1072,7 @@ def _run_generation(
 ) -> Dict[str, Any]:
     config = _normalize_generation_config(raw_config, mode, base_dir)
     uploaded_images: Optional[List[str]] = None
+    uploaded_mask: Optional[str] = None
     if mode in ("reference", "layout", "cutout"):
         if dry_run:
             uploaded_images = ["<uploaded-image>"]
@@ -954,7 +1083,14 @@ def _run_generation(
             uploaded_images = ["<uploaded-image-%02d>" % (index + 1) for index in range(len(config["image_paths"]))]
         else:
             uploaded_images = [_upload_image(host, image_path) for image_path in config["image_paths"]]
-    workflow = _build_workflow(config, uploaded_images)
+    elif mode == "qwen21-inpaint":
+        if dry_run:
+            uploaded_images = ["<uploaded-image>"]
+            uploaded_mask = "<uploaded-mask>"
+        else:
+            uploaded_images = [_upload_image(host, config["image_paths"][0])]
+            uploaded_mask = _upload_image(host, config["mask_path"])
+    workflow = _build_workflow(config, uploaded_images, uploaded_mask)
 
     if dry_run:
         return {
@@ -1274,6 +1410,19 @@ def _build_parser() -> argparse.ArgumentParser:
     qwen21_edit = subparsers.add_parser("qwen21-edit", help="Edit or restyle with one or more reference images")
     _add_generation_args(qwen21_edit, image_action="append")
     qwen21_edit.set_defaults(
+        model=DEFAULT_QWEN21_MODEL,
+        clip=DEFAULT_QWEN21_CLIP,
+        vae=DEFAULT_QWEN21_VAE,
+        steps=25,
+        cfg=1.0,
+        cache_device="cpu",
+        cache_dtype="int8",
+    )
+
+    qwen21_inpaint = subparsers.add_parser("qwen21-inpaint", help="Mask-constrained local edit with Qwen-Image 2.1")
+    _add_generation_args(qwen21_inpaint)
+    qwen21_inpaint.add_argument("--mask", required=True, help="Mask image: white pixels are editable, black pixels are preserved")
+    qwen21_inpaint.set_defaults(
         model=DEFAULT_QWEN21_MODEL,
         clip=DEFAULT_QWEN21_CLIP,
         vae=DEFAULT_QWEN21_VAE,

@@ -42,6 +42,7 @@ export default function App() {
   const [activeAsset, setActiveAsset] = useState<StudioAsset | undefined>();
   const [referencePreset, setReferencePreset] = useState<StudioAsset | undefined>();
   const [templatePreset, setTemplatePreset] = useState<StudioTemplate | undefined>();
+  const [toolPreset, setToolPreset] = useState<{ assetId: string; tool: ToolRunRequest["tool"]; nonce: number } | undefined>();
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
 
@@ -186,6 +187,12 @@ export default function App() {
     setTemplatePreset(template);
   }, []);
 
+  const continueWithTool = useCallback((asset: StudioAsset, tool: "crop" | "cutout" | "upscale" | "local-edit") => {
+    setActiveAsset(asset);
+    setToolPreset({ assetId: asset.id, tool, nonce: Date.now() });
+    setView("tools");
+  }, []);
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -291,8 +298,8 @@ export default function App() {
               </div>
             ) : null}
 
-            {view === "assets" ? <AssetLibrary assets={assets} onDelete={deleteAsset} onUseAsReference={useAsReference} /> : null}
-            {view === "tools" && activeProject ? <ToolsView projectId={activeProject.id} assets={assets} onRun={runTool} /> : null}
+            {view === "assets" ? <AssetLibrary assets={assets} onDelete={deleteAsset} onUseAsReference={useAsReference} onContinue={continueWithTool} /> : null}
+            {view === "tools" && activeProject ? <ToolsView projectId={activeProject.id} assets={assets} onRun={runTool} preset={toolPreset} /> : null}
             {view === "templates" ? <TemplatesView onUse={useTemplate} /> : null}
           </div>
         )}

@@ -79,7 +79,7 @@ export interface GenerationRequest {
 
 export interface ToolRunRequest {
   projectId: string;
-  tool: "cutout" | "upscale" | "restyle" | "local-edit";
+  tool: "cutout" | "upscale" | "restyle" | "local-edit" | "crop";
   assetId: string;
   prompt?: string;
   scale?: number;

@@ -1,4 +1,4 @@
-using GameUIStudio.Host.Services.Workbench;
+﻿using GameUIStudio.Host.Services.Workbench;
 using Xunit;
 
 namespace GameUIStudio.Host.Tests;
@@ -91,6 +91,115 @@ public sealed class WorkbenchStoreTests
         var job = store.ListJobs(project.Id).Single();
         Assert.Equal("failed", job.Status);
         Assert.Contains("中断", job.Error);
+    }
+}
+
+public sealed class WorkbenchImageToolTests
+{
+    [Fact]
+    public async Task CropCreatesRequestedDimensions()
+    {
+        using var temp = new TempDirectory();
+        var source = Path.Combine(temp.Path, "source.png");
+        var output = Path.Combine(temp.Path, "crop.png");
+        using (var bitmap = new System.Drawing.Bitmap(200, 100))
+        {
+            using var graphics = System.Drawing.Graphics.FromImage(bitmap);
+            graphics.Clear(System.Drawing.Color.White);
+            bitmap.Save(source, System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        await WorkbenchImageTools.CropAsync(source, output, new RegionRect { X = 0.1, Y = 0.2, Width = 0.5, Height = 0.4 }, CancellationToken.None);
+
+        var size = WorkbenchImageTools.GetDimensions(output);
+        Assert.Equal(100, size.Width);
+        Assert.Equal(40, size.Height);
+    }
+
+    [Fact]
+    public async Task InpaintMaskMatchesSourceAndMarksOnlySelection()
+    {
+        using var temp = new TempDirectory();
+        var source = Path.Combine(temp.Path, "source.png");
+        var maskPath = Path.Combine(temp.Path, "mask.png");
+        using (var bitmap = new System.Drawing.Bitmap(200, 100))
+        {
+            using var graphics = System.Drawing.Graphics.FromImage(bitmap);
+            graphics.Clear(System.Drawing.Color.Black);
+            bitmap.Save(source, System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        await WorkbenchImageTools.CreateInpaintMaskAsync(
+            source,
+            maskPath,
+            new RegionRect { X = 0.25, Y = 0.2, Width = 0.4, Height = 0.5 },
+            blurRadius: 0,
+            CancellationToken.None);
+
+        using var mask = new System.Drawing.Bitmap(maskPath);
+        Assert.Equal(200, mask.Width);
+        Assert.Equal(100, mask.Height);
+        Assert.Equal(255, mask.GetPixel(100, 50).R);
+        Assert.Equal(0, mask.GetPixel(2, 2).R);
+    }
+
+    [Fact]
+    public void StyleHintIncludesSourcePaletteAndAccentHues()
+    {
+        using var temp = new TempDirectory();
+        var source = Path.Combine(temp.Path, "style.png");
+        using (var bitmap = new System.Drawing.Bitmap(64, 64))
+        using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+        using (var teal = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(0, 96, 64)))
+        using (var magenta = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(96, 0, 96)))
+        {
+            graphics.Clear(System.Drawing.Color.FromArgb(8, 8, 10));
+            graphics.FillRectangle(teal, 0, 0, 32, 64);
+            graphics.FillRectangle(magenta, 32, 0, 32, 64);
+            bitmap.Save(source, System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        var hint = WorkbenchImageTools.DescribeInpaintStyle(source).ToLowerInvariant();
+
+        Assert.Contains("dominant colors #", hint);
+        Assert.Contains("teal", hint);
+        Assert.Contains("magenta", hint);
+    }
+
+    [Fact]
+    public async Task CompositeWithMaskKeepsPixelsOutsideMask()
+    {
+        using var temp = new TempDirectory();
+        var source = Path.Combine(temp.Path, "source.png");
+        var generated = Path.Combine(temp.Path, "generated.png");
+        var maskPath = Path.Combine(temp.Path, "mask.png");
+        var output = Path.Combine(temp.Path, "output.png");
+        using (var bitmap = new System.Drawing.Bitmap(100, 100))
+        using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+        {
+            graphics.Clear(System.Drawing.Color.Red);
+            bitmap.Save(source, System.Drawing.Imaging.ImageFormat.Png);
+        }
+        using (var bitmap = new System.Drawing.Bitmap(100, 100))
+        using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+        {
+            graphics.Clear(System.Drawing.Color.Blue);
+            bitmap.Save(generated, System.Drawing.Imaging.ImageFormat.Png);
+        }
+        using (var bitmap = new System.Drawing.Bitmap(100, 100))
+        using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
+        {
+            graphics.Clear(System.Drawing.Color.Black);
+            using var brush = new System.Drawing.SolidBrush(System.Drawing.Color.White);
+            graphics.FillRectangle(brush, 40, 40, 20, 20);
+            bitmap.Save(maskPath, System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        await WorkbenchImageTools.CompositeWithMaskAsync(source, generated, maskPath, output, CancellationToken.None);
+
+        using var result = new System.Drawing.Bitmap(output);
+        Assert.Equal(System.Drawing.Color.Red.ToArgb(), result.GetPixel(5, 5).ToArgb());
+        Assert.Equal(System.Drawing.Color.Blue.ToArgb(), result.GetPixel(50, 50).ToArgb());
     }
 }
 

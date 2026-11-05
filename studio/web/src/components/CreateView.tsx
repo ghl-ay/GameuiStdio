@@ -35,6 +35,27 @@ const modelOptions: Array<{ value: GenerationRequest["model"]; label: string; no
   { value: "qwen21", label: "Qwen 2.1", note: "角色 / 参考", backend: "qwen21" },
 ];
 
+interface PromptFavorite {
+  id: string;
+  name: string;
+  prompt: string;
+  mode: GenerationRequest["mode"];
+  model: GenerationRequest["model"];
+}
+
+const favoriteStorageKey = "game-ui-studio-prompt-favorites";
+
+function loadFavorites(): PromptFavorite[] {
+  try {
+    const raw = window.localStorage.getItem(favoriteStorageKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as PromptFavorite[];
+    return Array.isArray(parsed) ? parsed.filter((item) => typeof item?.prompt === "string").slice(0, 30) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function CreateView({
   projectId,
   projectName,
@@ -76,6 +97,10 @@ export function CreateView({
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [favorites, setFavorites] = useState<PromptFavorite[]>(loadFavorites);
+  const [compareMode, setCompareMode] = useState(false);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [reuseBusy, setReuseBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const referenceAssets = useMemo(
@@ -86,6 +111,109 @@ export function CreateView({
   const selectedModel = modelOptions.find((item) => item.value === model) || modelOptions[0];
   const modelReady = !selectedModel.backend || readyBackends.includes(selectedModel.backend);
   const canGenerate = prompt.trim().length > 0 && (!activeMode.needsRef || referenceAssets.length > 0) && serverReady && modelReady && !submitting;
+  const compareAssets = useMemo(
+    () => compareIds.map((id) => assets.find((asset) => asset.id === id)).filter((asset): asset is StudioAsset => Boolean(asset)),
+    [assets, compareIds],
+  );
+  const canReuseActive = Boolean(activeAsset && typeof activeAsset.metadata?.prompt === "string");
+
+  function saveFavorite() {
+    const text = prompt.trim();
+    if (!text) return;
+    const next = [
+      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name: text.slice(0, 34), prompt: text, mode, model },
+      ...favorites.filter((item) => item.prompt !== text),
+    ].slice(0, 30);
+    setFavorites(next);
+    try { window.localStorage.setItem(favoriteStorageKey, JSON.stringify(next)); } catch { }
+  }
+
+  function useFavorite(favorite: PromptFavorite) {
+    setPrompt(favorite.prompt);
+    setMode(favorite.mode);
+    setModel(favorite.model);
+  }
+
+  function deleteFavorite(id: string) {
+    const next = favorites.filter((item) => item.id !== id);
+    setFavorites(next);
+    try { window.localStorage.setItem(favoriteStorageKey, JSON.stringify(next)); } catch { }
+  }
+
+  function toggleCompare() {
+    if (compareMode) {
+      setCompareMode(false);
+      return;
+    }
+    const initial = [activeAsset?.id, ...assets.map((asset) => asset.id)].filter((id): id is string => Boolean(id));
+    setCompareIds([...new Set(initial)].slice(0, 4));
+    setCompareMode(true);
+  }
+
+  function toggleCompareAsset(assetId: string) {
+    setCompareIds((current) => {
+      if (current.includes(assetId)) return current.filter((id) => id !== assetId);
+      if (current.length >= 4) {
+        setError("最多同时对比 4 张图片");
+        return current;
+      }
+      return [...current, assetId];
+    });
+  }
+
+  function requestFromAsset(asset: StudioAsset, variationCount = 1): GenerationRequest | null {
+    const metadata = asset.metadata || {};
+    if (typeof metadata.prompt !== "string" || !metadata.prompt.trim()) return null;
+    const metadataMode = typeof metadata.mode === "string" ? metadata.mode : "page";
+    const metadataModel = typeof metadata.model === "string" ? metadata.model : "auto";
+    const metadataAspect = typeof metadata.aspect === "string" ? metadata.aspect : "16:9";
+    const metadataSeed = typeof metadata.seed === "number" ? metadata.seed : 42;
+    const metadataSteps = typeof metadata.steps === "number" ? metadata.steps : 25;
+    const metadataMegapixels = typeof metadata.megapixels === "number" ? metadata.megapixels : 1;
+    const referenceIdsFromAsset = Array.isArray(metadata.inputAssetIds)
+      ? metadata.inputAssetIds.filter((id): id is string => typeof id === "string")
+      : [];
+    return {
+      projectId,
+      mode: modes.some((item) => item.value === metadataMode) ? metadataMode as GenerationRequest["mode"] : "page",
+      model: modelOptions.some((item) => item.value === metadataModel) ? metadataModel as GenerationRequest["model"] : "auto",
+      prompt: metadata.prompt,
+      negativePrompt: typeof metadata.negativePrompt === "string" ? metadata.negativePrompt : "",
+      aspect: metadataAspect,
+      megapixels: metadataMegapixels,
+      count: variationCount,
+      seed: metadataSeed,
+      steps: metadataSteps,
+      inputAssetIds: referenceIdsFromAsset,
+    };
+  }
+
+  async function reuseActiveAsset(variations: boolean) {
+    if (!activeAsset) return;
+    const request = requestFromAsset(activeAsset, variations ? 4 : 1);
+    if (!request) {
+      setError("这张资产没有可复用的生成参数");
+      return;
+    }
+    setReuseBusy(true);
+    setError("");
+    try {
+      setPrompt(request.prompt);
+      setMode(request.mode);
+      setModel(request.model);
+      setAspect(request.aspect);
+      setSeed(request.seed);
+      setSteps(request.steps);
+      setMegapixels(request.megapixels);
+      setCount(request.count);
+      setReferenceIds(request.inputAssetIds);
+      await onGenerate(request);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "重生成失败");
+    } finally {
+      setReuseBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!referencePreset) return;
@@ -188,10 +316,23 @@ export function CreateView({
           <div className="field-block">
             <div className="field-label-row">
               <label className="field-label" htmlFor="prompt">画面描述</label>
-              <button className="text-action" onClick={() => setPrompt(quickPrompts[Math.floor(Math.random() * quickPrompts.length)])}>换一个灵感</button>
+              <div className="prompt-actions">
+                <button className="text-action" onClick={saveFavorite} disabled={!prompt.trim()}>收藏风格</button>
+                <button className="text-action" onClick={() => setPrompt(quickPrompts[Math.floor(Math.random() * quickPrompts.length)])}>换一个灵感</button>
+              </div>
             </div>
             <textarea id="prompt" className="prompt-area" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="描述画面内容、材质、光照、构图与风格。游戏 UI 建议明确留出文字区域。" maxLength={2000} />
-            <div className="field-foot"><span>{prompt.length} / 2000</span><span>推荐英文提示词，中文也可</span></div>
+            <div className="field-foot"><span>{prompt.length} / 2000</span><span>数量大于 1 时自动递增种子</span></div>
+            {favorites.length > 0 ? (
+              <div className="favorite-strip">
+                {favorites.map((favorite) => (
+                  <div className="favorite-chip" key={favorite.id}>
+                    <button className="favorite-main" onClick={() => useFavorite(favorite)} title={favorite.prompt}>{favorite.name}</button>
+                    <button className="favorite-remove" onClick={() => deleteFavorite(favorite.id)} aria-label="删除收藏"><Icon name="close" size={10} /></button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </div>
 
           <div className="field-block">
@@ -265,10 +406,10 @@ export function CreateView({
         <div className="canvas-toolbar">
           <div className="canvas-title">
             <span className="live-dot" />
-            <strong>{activeAsset ? activeAsset.name : "生成画布"}</strong>
+            <strong>{compareMode ? `结果对比 · ${compareAssets.length}/4` : activeAsset ? activeAsset.name : "生成画布"}</strong>
           </div>
           <div className="canvas-actions">
-            {activeAsset ? (
+            {!compareMode && activeAsset ? (
               <>
                 <span className="meta-chip">{activeAsset.width && activeAsset.height ? `${activeAsset.width} × ${activeAsset.height}` : "图像"}</span>
                 <AssetDownload asset={activeAsset} />
@@ -280,8 +421,39 @@ export function CreateView({
             </button>
           </div>
         </div>
-        <div className="canvas-surface">
-          {activeAsset ? (
+
+        <div className="canvas-quick-actions">
+          {canReuseActive ? (
+            <>
+              <button className="canvas-quick-btn" onClick={() => reuseActiveAsset(false)} disabled={reuseBusy || !serverReady}>
+                <Icon name="refresh" size={14} /> 固定种子重生成
+              </button>
+              <button className="canvas-quick-btn" onClick={() => reuseActiveAsset(true)} disabled={reuseBusy || !serverReady}>
+                <Icon name="layers" size={14} /> 生成 4 个变体
+              </button>
+            </>
+          ) : null}
+          <button className={`canvas-quick-btn ${compareMode ? "active" : ""}`} onClick={toggleCompare} disabled={assets.length < 2}>
+            <Icon name="grid" size={14} /> {compareMode ? "退出对比" : "结果对比"}
+          </button>
+          <span className="canvas-quick-note">对比模式：点击下方缩略图选择 2–4 张</span>
+        </div>
+
+        <div className={`canvas-surface ${compareMode ? "compare-surface" : ""}`}>
+          {compareMode ? (
+            compareAssets.length > 0 ? (
+              <div className="compare-grid">
+                {compareAssets.map((asset, index) => (
+                  <button className="compare-cell" key={asset.id} onClick={() => { onSelectAsset(asset); setCompareMode(false); }}>
+                    <img src={asset.fileUrl} alt={asset.name} />
+                    <span className="compare-label"><b>{index + 1}</b>{asset.name}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <EmptyState icon="grid" title="选择要对比的图片" body="从下方最近结果中点击缩略图，最多同时比较 4 张。" />
+            )
+          ) : activeAsset ? (
             <div className="canvas-image-wrap">
               <img src={activeAsset.fileUrl} alt={activeAsset.name} />
               <div className="canvas-corner top-left" />
@@ -297,14 +469,23 @@ export function CreateView({
             />
           )}
         </div>
+
         <div className="canvas-filmstrip">
-          <span className="filmstrip-label">最近结果</span>
+          <span className="filmstrip-label">{compareMode ? "选择对比" : "最近结果"}</span>
           <div className="filmstrip-scroll">
-            {assets.slice(0, 12).map((asset) => (
-              <button key={asset.id} className={`filmstrip-item ${asset.id === activeAsset?.id ? "active" : ""}`} onClick={() => onSelectAsset(asset)}>
-                <img src={asset.fileUrl} alt={asset.name} />
-              </button>
-            ))}
+            {assets.slice(0, 16).map((asset) => {
+              const selectedForCompare = compareIds.includes(asset.id);
+              return (
+                <button
+                  key={asset.id}
+                  className={`filmstrip-item ${compareMode ? (selectedForCompare ? "compare-selected" : "") : (asset.id === activeAsset?.id ? "active" : "")}`}
+                  onClick={() => compareMode ? toggleCompareAsset(asset.id) : onSelectAsset(asset)}
+                >
+                  <img src={asset.fileUrl} alt={asset.name} />
+                  {compareMode && selectedForCompare ? <span className="compare-index">{compareIds.indexOf(asset.id) + 1}</span> : null}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

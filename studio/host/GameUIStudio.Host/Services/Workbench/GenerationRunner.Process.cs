@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 
@@ -77,6 +77,23 @@ public sealed partial class GenerationRunner
         "--host", host,
         "--image", inputPath,
         "--output", outputPath,
+        "--timeout", "1200",
+        "--force",
+    };
+
+    private static List<string> BuildInpaintArguments(string inputPath, string maskPath, string prompt, string negative, string outputPath, string host) => new()
+    {
+        "qwen21-inpaint",
+        "--host", host,
+        "--image", inputPath,
+        "--mask", maskPath,
+        "--prompt", prompt,
+        "--negative", negative,
+        "--output", outputPath,
+        "--steps", "30",
+        "--seed", "7",
+        "--cache-device", "cpu",
+        "--cache-dtype", "int8",
         "--timeout", "1200",
         "--force",
     };

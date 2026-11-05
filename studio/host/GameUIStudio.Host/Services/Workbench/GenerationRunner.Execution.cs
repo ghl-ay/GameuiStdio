@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 
 namespace GameUIStudio.Host.Services.Workbench;
 
@@ -134,6 +134,23 @@ public sealed partial class GenerationRunner
         var outputPath = Path.Combine(outputDirectory, $"{stem}.png");
         var config = _configProvider();
 
+        if (request.Tool == "crop")
+        {
+            var region = request.Region ?? new RegionRect();
+            _store.UpdateJob(job.Id, item => item.Progress = 22);
+            await WorkbenchImageTools.CropAsync(source.FilePath, outputPath, region, cancellationToken).ConfigureAwait(false);
+            _store.UpdateJob(job.Id, item => item.Progress = 92);
+            return RegisterAsset(request.ProjectId, outputPath, "crop", $"裁切 {DateTime.Now:MM-dd HH:mm}",
+                new Dictionary<string, object?>
+                {
+                    ["sourceAssetId"] = source.Id,
+                    ["sourceName"] = source.Name,
+                    ["region"] = new { region.X, region.Y, region.Width, region.Height },
+                    ["jobId"] = job.Id,
+                    ["tool"] = "crop",
+                });
+        }
+
         if (request.Tool == "cutout")
         {
             var arguments = BuildCutoutArguments(source.FilePath, outputPath, $"http://127.0.0.1:{config.ComfyUiPort}");
@@ -190,24 +207,50 @@ public sealed partial class GenerationRunner
         {
             var tempRoot = Path.Combine(_store.RootDirectory, "tmp", job.Id);
             Directory.CreateDirectory(tempRoot);
-            var cropPath = Path.Combine(tempRoot, "crop.png");
-            var editedCropPath = Path.Combine(tempRoot, "edited-crop.png");
+            var maskPath = Path.Combine(tempRoot, "selection-mask.png");
+            var generatedPath = Path.Combine(tempRoot, "generated-inpaint.png");
             try
             {
                 var region = request.Region ?? new RegionRect();
-                await WorkbenchImageTools.CropAsync(source.FilePath, cropPath, region, cancellationToken).ConfigureAwait(false);
+                await WorkbenchImageTools.CreateInpaintMaskAsync(
+                    source.FilePath,
+                    maskPath,
+                    region,
+                    blurRadius: 8,
+                    cancellationToken).ConfigureAwait(false);
                 _store.UpdateJob(job.Id, item => item.Progress = 12);
-                var prompt = $"Edit this cropped game asset region. Preserve perspective, silhouette and material language. {request.Prompt} No text, no logo, no watermark.";
-                var arguments = BuildEditArguments(
-                    cropPath,
+
+                var userPrompt = string.IsNullOrWhiteSpace(request.Prompt)
+                    ? "Replace the selected subject with the requested new subject."
+                    : request.Prompt.Trim();
+                var styleHint = WorkbenchImageTools.DescribeInpaintStyle(source.FilePath);
+                var prompt = "Use the source image and grayscale mask. Edit only the selected area. " +
+                    "Requested replacement: " + userPrompt + ". " +
+                    styleHint + " " +
+                    "The selected area must contain only the requested new subject and the existing scene elements. Remove the old subject completely. " +
+                    "Render the replacement as part of the original artwork, not as a pasted photo, isolated cutout or standalone object. " +
+                    "Match the source medium, linework, texture, stylization, lighting direction, shadows, highlights, reflections, perspective, film grain and level of detail. " +
+                    "The replacement must receive the scene's existing rim lighting and local color spill. " +
+                    "Do not restyle or brighten the whole image. Do not add a white background, blank background, neutral studio background, border, frame, panel, text, watermark, collage, UI, duplicate subject or extra objects.";
+                const string negative = "duplicate subject, white background, blank background, neutral studio background, studio lighting, flat lighting, isolated cutout, border, frame, panel, text, watermark, collage";
+                var arguments = BuildInpaintArguments(
+                    source.FilePath,
+                    maskPath,
                     prompt,
-                    editedCropPath,
+                    negative,
+                    generatedPath,
                     $"http://127.0.0.1:{config.ComfyUiPort}");
                 await RunComfyCommandAsync(job.Id, arguments, cancellationToken, progress =>
-                    _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(10 + progress * 0.72, 12, 75))).ConfigureAwait(false);
-                if (!File.Exists(editedCropPath)) throw new FileNotFoundException("局部编辑完成，但没有找到输出图片。", editedCropPath);
-                _store.UpdateJob(job.Id, item => item.Progress = 82);
-                await WorkbenchImageTools.CompositeAsync(source.FilePath, editedCropPath, outputPath, region, cancellationToken).ConfigureAwait(false);
+                    _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(10 + progress * 0.72, 12, 78))).ConfigureAwait(false);
+                if (!File.Exists(generatedPath)) throw new FileNotFoundException("局部重绘完成，但没有找到输出图片。", generatedPath);
+
+                _store.UpdateJob(job.Id, item => item.Progress = 84);
+                await WorkbenchImageTools.CompositeWithMaskAsync(
+                    source.FilePath,
+                    generatedPath,
+                    maskPath,
+                    outputPath,
+                    cancellationToken).ConfigureAwait(false);
                 _store.UpdateJob(job.Id, item => item.Progress = 94);
                 return RegisterAsset(request.ProjectId, outputPath, "edit", $"局部重绘 {DateTime.Now:MM-dd HH:mm}",
                     new Dictionary<string, object?>
@@ -218,6 +261,8 @@ public sealed partial class GenerationRunner
                         ["region"] = new { region.X, region.Y, region.Width, region.Height },
                         ["jobId"] = job.Id,
                         ["tool"] = "local-edit",
+                        ["method"] = "qwen21-inpaint",
+                        ["maskFeather"] = 8,
                     });
             }
             finally

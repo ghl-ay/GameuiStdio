@@ -10,6 +10,7 @@ const filters = [
   { value: "cutout", label: "抠图" },
   { value: "upscale", label: "放大" },
   { value: "edit", label: "编辑" },
+  { value: "crop", label: "裁切" },
   { value: "reference", label: "参考" },
 ];
 
@@ -17,10 +18,12 @@ export function AssetLibrary({
   assets,
   onDelete,
   onUseAsReference,
+  onContinue,
 }: {
   assets: StudioAsset[];
   onDelete: (asset: StudioAsset) => Promise<void>;
   onUseAsReference: (asset: StudioAsset) => void;
+  onContinue: (asset: StudioAsset, tool: "crop" | "cutout" | "upscale" | "local-edit") => void;
 }) {
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
@@ -90,6 +93,15 @@ export function AssetLibrary({
               {typeof selected.metadata.prompt === "string" ? (
                 <div className="prompt-preview"><span>生成提示词</span><p>{selected.metadata.prompt}</p></div>
               ) : null}
+              <div className="continue-block">
+                <span>继续处理</span>
+                <div className="continue-grid">
+                  <button className="btn" onClick={() => { onContinue(selected, "crop"); setSelected(null); }}><Icon name="crop" size={16} /> 裁切</button>
+                  <button className="btn" onClick={() => { onContinue(selected, "cutout"); setSelected(null); }}><Icon name="scissors" size={16} /> 抠图</button>
+                  <button className="btn" onClick={() => { onContinue(selected, "upscale"); setSelected(null); }}><Icon name="expand" size={16} /> 放大</button>
+                  <button className="btn" onClick={() => { onContinue(selected, "local-edit"); setSelected(null); }}><Icon name="brush" size={16} /> 局部重绘</button>
+                </div>
+              </div>
               <div className="detail-actions">
                 <AssetDownload asset={selected} className="btn btn-primary" />
                 <button className="btn" onClick={() => { onUseAsReference(selected); setSelected(null); }}>

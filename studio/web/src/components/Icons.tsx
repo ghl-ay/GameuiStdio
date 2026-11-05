@@ -25,7 +25,8 @@ type IconName =
   | "palette"
   | "brush"
   | "sun"
-  | "moon";
+  | "moon"
+  | "crop";
 
 export function Icon({
   name,
@@ -94,6 +95,8 @@ export function Icon({
       return <svg {...common}><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>;
     case "moon":
       return <svg {...common}><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2z"/></svg>;
+    case "crop":
+      return <svg {...common}><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/></svg>;
     default:
       return null;
   }

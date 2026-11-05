@@ -12,7 +12,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
 
     private static readonly HashSet<string> ToolModes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "cutout", "upscale", "restyle", "local-edit",
+        "cutout", "upscale", "restyle", "local-edit", "crop",
     };
 
     private static readonly HashSet<string> GenerationModels = new(StringComparer.OrdinalIgnoreCase)
@@ -256,6 +256,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
         "upscale" => "快速放大",
         "restyle" => "风格重绘",
         "local-edit" => "局部重绘",
+        "crop" => "裁切",
         _ => tool,
     };
 
