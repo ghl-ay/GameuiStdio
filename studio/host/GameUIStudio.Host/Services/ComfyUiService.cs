@@ -15,6 +15,7 @@ public sealed class ComfyUiService : IDisposable
     private ComfyUiInstallation? _installation;
     private bool _ownsProcess;
     private bool _externalRunning;
+    private int _port = 8188;
     private CancellationTokenSource? _logTailCts;
 
     public event Action<string>? LogReceived;
@@ -126,9 +127,11 @@ public sealed class ComfyUiService : IDisposable
     public async Task StartAsync(HostConfig config, CancellationToken cancellationToken = default)
     {
         if (IsRunning) return;
+        _port = config.ComfyUiPort;
         _installation = Locate(config);
         if (IsPortInUse(config.ComfyUiPort))
         {
+            StatusChanged?.Invoke(new ServiceStatus(true, false, "检测到已运行的 ComfyUI，正在验证服务…"));
             var healthy = await WaitForHealthyAsync(config.ComfyUiPort, TimeSpan.FromSeconds(5), cancellationToken);
             if (!healthy)
                 throw new InvalidOperationException($"端口 {config.ComfyUiPort} 已被其他进程占用，且无法连接 ComfyUI。");
@@ -163,19 +166,30 @@ public sealed class ComfyUiService : IDisposable
         if (!_process.Start()) throw new InvalidOperationException("无法启动 ComfyUI。");
         _ownsProcess = true;
         _externalRunning = false;
+        var launchedProcess = _process;
         EmitLog($"ComfyUI log: {logPath}");
         StartLogTail(logPath);
-        StatusChanged?.Invoke(new ServiceStatus(true, false, "ComfyUI 正在启动…"));
+        EmitLog("ComfyUI process started; waiting for health check.");
+        StatusChanged?.Invoke(new ServiceStatus(true, false, "ComfyUI 已启动，正在等待服务就绪…"));
 
         try
         {
-            var healthy = await WaitForHealthyAsync(config.ComfyUiPort, TimeSpan.FromSeconds(90), cancellationToken);
-            if (!healthy) throw new TimeoutException("ComfyUI 在 90 秒内没有通过健康检查。");
+            var healthy = await WaitForHealthyAsync(
+                config.ComfyUiPort,
+                TimeSpan.FromSeconds(90),
+                cancellationToken,
+                launchedProcess);
+            if (!healthy)
+            {
+                if (launchedProcess is { HasExited: true })
+                    throw new InvalidOperationException("ComfyUI 进程已退出，请查看运行日志。");
+                throw new TimeoutException("ComfyUI 在 90 秒内没有通过健康检查。");
+            }
             StatusChanged?.Invoke(new ServiceStatus(true, true, "ComfyUI 正在运行"));
         }
         catch
         {
-            Stop();
+            await StopAsync(TimeSpan.FromSeconds(8));
             throw;
         }
     }
@@ -223,11 +237,16 @@ public sealed class ComfyUiService : IDisposable
         }, token);
     }
 
-    public async Task<bool> WaitForHealthyAsync(int port, TimeSpan timeout, CancellationToken cancellationToken = default)
+    public async Task<bool> WaitForHealthyAsync(
+        int port,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default,
+        Process? process = null)
     {
         var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline && !cancellationToken.IsCancellationRequested)
         {
+            if (process is { HasExited: true }) return false;
             try
             {
                 using var response = await _http.GetAsync($"http://127.0.0.1:{port}/system_stats", cancellationToken);
@@ -302,7 +321,7 @@ public sealed class ComfyUiService : IDisposable
         }
     }
 
-    public void Stop()
+    public async Task<bool> StopAsync(TimeSpan? timeout = null)
     {
         _logTailCts?.Cancel();
         _logTailCts?.Dispose();
@@ -314,26 +333,63 @@ public sealed class ComfyUiService : IDisposable
         {
             _ownsProcess = false;
             StatusChanged?.Invoke(new ServiceStatus(false, false, "已断开外部 ComfyUI"));
-            return;
+            return true;
         }
         _ownsProcess = false;
+        var stopped = false;
+        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(8));
         try
         {
             if (!process.HasExited)
             {
                 process.Kill(entireProcessTree: true);
-                process.WaitForExit(5000);
+                using var timeoutCts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(8));
+                await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
             }
+            if (process.HasExited)
+            {
+                var remaining = deadline - DateTime.UtcNow;
+                if (remaining > TimeSpan.Zero && IsPortInUse(_port))
+                {
+                    EmitLog($"Waiting for port {_port} to be released...");
+                    stopped = await WaitForPortReleasedAsync(_port, remaining).ConfigureAwait(false);
+                }
+                else
+                {
+                    stopped = !IsPortInUse(_port);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            EmitLog("ComfyUI did not exit before the stop timeout.");
+            stopped = process.HasExited;
         }
         catch (Exception error)
         {
             EmitLog($"Stop error: {error.Message}");
+            stopped = process.HasExited;
         }
         finally
         {
-            process.Dispose();
-            StatusChanged?.Invoke(new ServiceStatus(false, false, "ComfyUI 已停止"));
+            if (!stopped && !process.HasExited)
+            {
+                _process = process;
+                _ownsProcess = true;
+                StatusChanged?.Invoke(new ServiceStatus(true, false, "ComfyUI 停止超时，仍在运行"));
+            }
+            else
+            {
+                process.Dispose();
+                StatusChanged?.Invoke(new ServiceStatus(false, false, "ComfyUI 已停止"));
+            }
         }
+        return stopped;
+    }
+
+    public void Stop()
+    {
+        StopAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
     }
 
     private static bool HasTorch(string pythonExecutable)
@@ -356,6 +412,17 @@ public sealed class ComfyUiService : IDisposable
     private static bool IsPortInUse(int port)
     {
         return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(endpoint => endpoint.Port == port);
+    }
+
+    private static async Task<bool> WaitForPortReleasedAsync(int port, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (!IsPortInUse(port)) return true;
+            await Task.Delay(200).ConfigureAwait(false);
+        }
+        return !IsPortInUse(port);
     }
 
     private void EmitLog(string? line)

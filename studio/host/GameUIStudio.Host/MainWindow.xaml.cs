@@ -1,11 +1,14 @@
 using System.Diagnostics;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using System.Windows.Interop;
 using System.Windows;
 using System.Windows.Controls;
@@ -32,19 +35,45 @@ public partial class MainWindow : Window
     private readonly ComfyUiService _comfy = new();
     private readonly FirewallService _firewall = new();
     private readonly WorkflowInstaller _workflowInstaller = new();
+    private readonly SemaphoreSlim _serviceOperationGate = new(1, 1);
+    private readonly ConcurrentQueue<string> _pendingUiLogs = new();
+    private readonly Channel<string> _logFileChannel = Channel.CreateBounded<string>(
+        new BoundedChannelOptions(10_000)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+            SingleWriter = false,
+        });
+    private readonly CancellationTokenSource _logWriterCts = new();
+    private readonly DispatcherTimer _logFlushTimer;
+    private readonly Task _logWriterTask;
     private ClientDistributionServer? _distribution;
     private HostConfig _config = new();
     private Forms.NotifyIcon? _tray;
     private bool _exitRequested;
+    private int _pendingUiLogCount;
+    private int _visibleLogLength;
     private string? _lanAddress;
     private string? _lanSubnet;
     private string? _lanInterface;
+    private const int MaxVisibleLogCharacters = 200_000;
 
     public MainWindow()
     {
         InitializeComponent();
         _comfy.LogReceived += AppendLog;
-        _comfy.StatusChanged += status => Dispatcher.Invoke(() => UpdateServiceStatus(status));
+        _comfy.StatusChanged += status =>
+        {
+            if (Dispatcher.HasShutdownStarted) return;
+            Dispatcher.BeginInvoke(() => UpdateServiceStatus(status), DispatcherPriority.Background);
+        };
+        _logFlushTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(120),
+        };
+        _logFlushTimer.Tick += (_, _) => FlushPendingLogs();
+        _logFlushTimer.Start();
+        _logWriterTask = Task.Run(WriteLogQueueAsync);
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -66,6 +95,7 @@ public partial class MainWindow : Window
         LogDirectoryText.Text = AppPaths.LogsDirectory;
         UpdateEndpointLabels();
         NavigateTo("overview");
+        _configStore.Save(_config);
         SetButtonsForState(false);
     }
 
@@ -77,45 +107,66 @@ public partial class MainWindow : Window
         ExtraArgsBox.Text = _config.ExtraArguments;
         ClientDistBox.Text = _config.ClientDistDirectory;
         DistributionPortBox.Text = _config.DistributionPort.ToString();
+        if (!string.IsNullOrWhiteSpace(_config.LanAddress))
+        {
+            _lanAddress ??= _config.LanAddress;
+            _lanSubnet ??= _config.LanSubnet;
+            _lanInterface ??= _config.LanInterfaceAlias;
+        }
+        _config.LanAddress = _lanAddress ?? "";
+        _config.LanSubnet = _lanSubnet ?? "";
+        _config.LanInterfaceAlias = _lanInterface ?? "";
         LanAddressBox.Text = _config.LanAddress;
         LanSubnetBox.Text = _config.LanSubnet;
         InterfaceAliasBox.Text = _config.LanInterfaceAlias;
-        if (!string.IsNullOrWhiteSpace(_config.LanAddress))
-        {
-            _lanAddress = _config.LanAddress;
-            _lanSubnet = _config.LanSubnet;
-            _lanInterface = _config.LanInterfaceAlias;
-        }
         TargetClientCombo.SelectedIndex = 0;
     }
 
     private async void StartButton_Click(object sender, RoutedEventArgs e)
     {
+        await RunServiceOperationAsync(
+            "启动失败",
+            () => StartServicesAsync("ComfyUI 正在启动…"));
+    }
+
+    private async Task StartServicesAsync(string statusMessage)
+    {
+        RefreshLanEndpoint();
+        ReadConfigFromUi();
+        _configStore.Save(_config);
+        UpdateServiceStatus(new ServiceStatus(true, false, statusMessage));
+        await _comfy.StartAsync(_config);
+        AppendLog("ComfyUI health check passed.");
+        await StartDistributionAsync();
+    }
+
+    private async Task RunServiceOperationAsync(string errorTitle, Func<Task> operation)
+    {
+        if (!await _serviceOperationGate.WaitAsync(0))
+        {
+            AppendLog("已有服务操作正在执行，请稍候。");
+            return;
+        }
+
+        SetButtonsForState(true);
         try
         {
-            ReadConfigFromUi();
-            _configStore.Save(_config);
-            SetButtonsForState(true);
-            UpdateServiceStatus(new ServiceStatus(true, false, "ComfyUI 正在启动…"));
-            await _comfy.StartAsync(_config);
-            AppendLog("ComfyUI health check passed.");
-            await StartDistributionAsync();
-            SetButtonsForState(false);
+            await operation();
         }
         catch (Exception error)
         {
-            Error("启动失败", error);
+            Error(errorTitle, error);
+        }
+        finally
+        {
             SetButtonsForState(false);
+            _serviceOperationGate.Release();
         }
     }
 
     private async Task StartDistributionAsync()
     {
-        if (_distribution is not null)
-        {
-            await _distribution.DisposeAsync();
-            _distribution = null;
-        }
+        await StopDistributionAsync();
         if (!File.Exists(Path.Combine(_config.ClientDistDirectory, "catalog.json")))
         {
             AppendLog($"客户端 catalog 未找到，安装页未启动：{_config.ClientDistDirectory}");
@@ -138,35 +189,51 @@ public partial class MainWindow : Window
 
     private async void StopButton_Click(object sender, RoutedEventArgs e)
     {
-        try
-        {
-            await StopServicesAsync();
-        }
-        catch (Exception error)
-        {
-            Error("停止失败", error);
-        }
+        await RunServiceOperationAsync("停止失败", StopServicesAsync);
     }
 
     private async Task StopServicesAsync()
     {
-        if (_distribution is not null)
-        {
-            await _distribution.DisposeAsync();
-            _distribution = null;
-        }
-        _comfy.Stop();
+        UpdateServiceStatus(new ServiceStatus(true, false, "正在停止 ComfyUI…"));
+        AppendLog("Stopping ComfyUI...");
+        await StopDistributionAsync();
+        var stopped = await _comfy.StopAsync(TimeSpan.FromSeconds(15));
+        if (!stopped)
+            throw new TimeoutException("ComfyUI 未能在限定时间内完全停止，请查看运行日志或任务管理器。");
         UpdateServiceStatus(new ServiceStatus(false, false, "未启动"));
         DistributionUrlText.Text = "启动服务后显示";
         OverviewClientUrlText.Text = "启动服务后生成安装页";
-        SetButtonsForState(false);
         AppendLog("Services stopped.");
+    }
+
+    private async Task StopDistributionAsync()
+    {
+        var distribution = _distribution;
+        _distribution = null;
+        if (distribution is null) return;
+        try
+        {
+            await distribution.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        catch (TimeoutException)
+        {
+            AppendLog("Client distribution page stop timed out; continuing.");
+        }
+        catch (Exception error)
+        {
+            AppendLog($"Client distribution page stop failed: {error.Message}");
+        }
     }
 
     private async void RestartButton_Click(object sender, RoutedEventArgs e)
     {
-        await StopServicesAsync();
-        StartButton_Click(sender, e);
+        await RunServiceOperationAsync("重启失败", async () =>
+        {
+            AppendLog("Restarting services...");
+            await StopServicesAsync();
+            await StartServicesAsync("ComfyUI 正在重新启动…");
+            AppendLog("Service restart completed.");
+        });
     }
 
     private void OpenButton_Click(object sender, RoutedEventArgs e)
@@ -443,7 +510,13 @@ public partial class MainWindow : Window
         NativeClipboard.TrySetText(new WindowInteropHelper(this).Handle, LogBox.Text, out _);
     }
 
-    private void ClearLogButton_Click(object sender, RoutedEventArgs e) => LogBox.Clear();
+    private void ClearLogButton_Click(object sender, RoutedEventArgs e)
+    {
+        while (_pendingUiLogs.TryDequeue(out _))
+            Interlocked.Decrement(ref _pendingUiLogCount);
+        LogBox.Clear();
+        _visibleLogLength = 0;
+    }
 
     private static void OpenFolder(string path)
     {
@@ -521,32 +594,91 @@ public partial class MainWindow : Window
         };
     }
 
-    private void PopulateNetworkSelection()
+    private void RefreshLanEndpoint()
     {
-        foreach (var network in NetworkInterface.GetAllNetworkInterfaces()
-                     .Where(item => item.OperationalStatus == OperationalStatus.Up &&
-                                    item.NetworkInterfaceType != NetworkInterfaceType.Loopback))
+        var preferredAlias = _lanInterface ?? _config.LanInterfaceAlias;
+        _lanAddress = null;
+        _lanSubnet = null;
+        _lanInterface = null;
+        PopulateNetworkSelection(preferredAlias);
+
+        if (string.IsNullOrWhiteSpace(_lanAddress))
         {
-            foreach (var address in network.GetIPProperties().UnicastAddresses)
-            {
-                if (address.Address.AddressFamily != AddressFamily.InterNetwork ||
-                    IPAddress.IsLoopback(address.Address)) continue;
-                var prefix = address.PrefixLength;
-                if (prefix is < 1 or > 32) continue;
-                var mask = prefix == 0 ? 0u : uint.MaxValue << (32 - prefix);
-                var bytes = address.Address.GetAddressBytes();
-                var value = ((uint)bytes[0] << 24) | ((uint)bytes[1] << 16) | ((uint)bytes[2] << 8) | bytes[3];
-                var networkValue = value & mask;
-                var networkAddress = new IPAddress(new[]
-                {
-                    (byte)(networkValue >> 24), (byte)(networkValue >> 16), (byte)(networkValue >> 8), (byte)networkValue,
-                });
-                _lanAddress ??= address.Address.ToString();
-                _lanSubnet ??= $"{networkAddress}/{prefix}";
-                _lanInterface ??= network.Name;
-                return;
-            }
+            _lanAddress = _config.LanAddress;
+            _lanSubnet = _config.LanSubnet;
+            _lanInterface = _config.LanInterfaceAlias;
         }
+
+        _config.LanAddress = _lanAddress ?? "";
+        _config.LanSubnet = _lanSubnet ?? "";
+        _config.LanInterfaceAlias = _lanInterface ?? "";
+        LanAddressBox.Text = _config.LanAddress;
+        LanSubnetBox.Text = _config.LanSubnet;
+        InterfaceAliasBox.Text = _config.LanInterfaceAlias;
+    }
+
+    private void PopulateNetworkSelection(string? preferredAlias = null)
+    {
+        var networks = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(item => item.OperationalStatus == OperationalStatus.Up &&
+                           item.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .ToList();
+        var preferred = !string.IsNullOrWhiteSpace(preferredAlias)
+            ? networks.FirstOrDefault(item => string.Equals(item.Name, preferredAlias, StringComparison.OrdinalIgnoreCase))
+            : null;
+        var candidates = new List<NetworkInterface>();
+        if (preferred is not null) candidates.Add(preferred);
+        candidates.AddRange(networks
+            .Where(item => preferred is null || item.Id != preferred.Id)
+            .OrderBy(item => IsVirtualNetwork(item) ? 2 : item.NetworkInterfaceType == NetworkInterfaceType.Ethernet ? 0 : 1));
+
+        foreach (var network in candidates)
+        {
+            if (!TryGetIpv4Endpoint(network, out var address, out var subnet)) continue;
+            _lanAddress = address;
+            _lanSubnet = subnet;
+            _lanInterface = network.Name;
+            return;
+        }
+    }
+
+    private static bool TryGetIpv4Endpoint(NetworkInterface network, out string address, out string subnet)
+    {
+        foreach (var unicast in network.GetIPProperties().UnicastAddresses)
+        {
+            if (unicast.Address.AddressFamily != AddressFamily.InterNetwork ||
+                IPAddress.IsLoopback(unicast.Address) ||
+                unicast.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var prefix = unicast.PrefixLength;
+            if (prefix is < 1 or > 32) continue;
+            var mask = prefix == 0 ? 0u : uint.MaxValue << (32 - prefix);
+            var bytes = unicast.Address.GetAddressBytes();
+            var value = ((uint)bytes[0] << 24) | ((uint)bytes[1] << 16) | ((uint)bytes[2] << 8) | bytes[3];
+            var networkValue = value & mask;
+            var networkAddress = new IPAddress(new[]
+            {
+                (byte)(networkValue >> 24), (byte)(networkValue >> 16), (byte)(networkValue >> 8), (byte)networkValue,
+            });
+            address = unicast.Address.ToString();
+            subnet = $"{networkAddress}/{prefix}";
+            return true;
+        }
+
+        address = "";
+        subnet = "";
+        return false;
+    }
+
+    private static bool IsVirtualNetwork(NetworkInterface network)
+    {
+        var description = network.Description.ToLowerInvariant();
+        return description.Contains("virtual") ||
+               description.Contains("vmware") ||
+               description.Contains("hyper-v") ||
+               description.Contains("vethernet");
     }
 
     private void CreateTrayIcon()
@@ -559,7 +691,7 @@ public partial class MainWindow : Window
         };
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("打开", null, (_, _) => RestoreWindow());
-        menu.Items.Add("退出", null, async (_, _) => await ExitApplicationAsync());
+        menu.Items.Add("退出", null, (_, _) => RequestExit());
         _tray.ContextMenuStrip = menu;
         _tray.DoubleClick += (_, _) => RestoreWindow();
     }
@@ -580,13 +712,38 @@ public partial class MainWindow : Window
         await Task.CompletedTask;
     }
 
-    private async Task ExitApplicationAsync()
+    private void RequestExit()
     {
+        if (_exitRequested) return;
         _exitRequested = true;
-        await StopServicesAsync();
-        _tray?.Dispose();
+        var tray = _tray;
         _tray = null;
-        Application.Current.Shutdown();
+        if (tray is not null)
+        {
+            try
+            {
+                tray.Visible = false;
+                tray.Dispose();
+            }
+            catch
+            {
+                // Shutdown must continue even if the tray icon is already gone.
+            }
+        }
+        try
+        {
+            _comfy.Stop();
+            AppendLog("Application exit requested.");
+        }
+        catch (Exception error)
+        {
+            AppendLog($"Exit cleanup failed: {error.Message}");
+        }
+        finally
+        {
+            StopLogging();
+            Application.Current.Shutdown();
+        }
     }
 
     private void SetButtonsForState(bool busy)
@@ -599,23 +756,95 @@ public partial class MainWindow : Window
 
     private void AppendLog(string message)
     {
-        if (!Dispatcher.CheckAccess())
-        {
-            Dispatcher.BeginInvoke(() => AppendLog(message), DispatcherPriority.Background);
-            return;
-        }
         var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
-        LogBox.AppendText(line + Environment.NewLine);
-        LogBox.ScrollToEnd();
+        _pendingUiLogs.Enqueue(line);
+        _logFileChannel.Writer.TryWrite(line);
+        if (Interlocked.Increment(ref _pendingUiLogCount) > 5_000 &&
+            _pendingUiLogs.TryDequeue(out _))
+        {
+            Interlocked.Decrement(ref _pendingUiLogCount);
+        }
+    }
+
+    private void FlushPendingLogs()
+    {
+        var batch = new StringBuilder();
+        var count = 0;
+        while (count < 600 && _pendingUiLogs.TryDequeue(out var line))
+        {
+            Interlocked.Decrement(ref _pendingUiLogCount);
+            batch.AppendLine(line);
+            count++;
+        }
+        if (batch.Length == 0) return;
+
+        var text = batch.ToString();
+        LogBox.AppendText(text);
+        _visibleLogLength += text.Length;
+        if (_visibleLogLength > MaxVisibleLogCharacters)
+        {
+            var existing = LogBox.Text;
+            var keep = MaxVisibleLogCharacters * 4 / 5;
+            var trimmed = existing.Length > keep ? existing[^keep..] : existing;
+            LogBox.Text = trimmed;
+            LogBox.CaretIndex = trimmed.Length;
+            _visibleLogLength = trimmed.Length;
+        }
+        if (LogsPanel.Visibility == Visibility.Visible)
+            LogBox.ScrollToEnd();
+    }
+
+    private async Task WriteLogQueueAsync()
+    {
+        var token = _logWriterCts.Token;
         try
         {
-            File.AppendAllText(Path.Combine(AppPaths.LogsDirectory, $"host-{DateTime.Now:yyyyMMdd}.log"),
-                line + Environment.NewLine);
+            while (await _logFileChannel.Reader.WaitToReadAsync(token).ConfigureAwait(false))
+            {
+                var batch = new StringBuilder();
+                var count = 0;
+                while (count < 500 && _logFileChannel.Reader.TryRead(out var line))
+                {
+                    batch.AppendLine(line);
+                    count++;
+                }
+                if (batch.Length == 0) continue;
+                try
+                {
+                    Directory.CreateDirectory(AppPaths.LogsDirectory);
+                    await File.AppendAllTextAsync(
+                        Path.Combine(AppPaths.LogsDirectory, $"host-{DateTime.Now:yyyyMMdd}.log"),
+                        batch.ToString(),
+                        token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch
+                {
+                    // Logging must not stop the launcher.
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void StopLogging()
+    {
+        _logFlushTimer.Stop();
+        FlushPendingLogs();
+        _logFileChannel.Writer.TryComplete();
+        try
+        {
+            _logWriterTask.Wait(TimeSpan.FromSeconds(1));
         }
         catch
         {
-            // Logging must not stop the launcher.
         }
+        _logWriterCts.Cancel();
     }
 
     private void Error(string title, Exception error)
