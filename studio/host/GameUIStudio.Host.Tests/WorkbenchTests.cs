@@ -167,6 +167,20 @@ public sealed class WorkbenchImageToolTests
     }
 
     [Fact]
+    public void CalculatesCenteredOutpaintLayout()
+    {
+        var square = WorkbenchImageTools.CalculateOutpaintLayout(200, 100, "1:1");
+        Assert.Equal(200, square.Width);
+        Assert.Equal(200, square.Height);
+        Assert.Equal(new System.Drawing.Rectangle(0, 50, 200, 100), square.SourceRect);
+
+        var wide = WorkbenchImageTools.CalculateOutpaintLayout(200, 100, "16:9");
+        Assert.Equal(200, wide.Width);
+        Assert.Equal(112, wide.Height);
+        Assert.Equal(new System.Drawing.Rectangle(0, 6, 200, 100), wide.SourceRect);
+    }
+
+    [Fact]
     public async Task CompositeWithMaskKeepsPixelsOutsideMask()
     {
         using var temp = new TempDirectory();
@@ -213,6 +227,84 @@ public sealed class GenerationArgumentsTests
         Assert.Equal("qwen21", GenerationRunner.ResolveWorkflowMode("component", "qwen21"));
         Assert.Equal("qwen21-edit", GenerationRunner.ResolveWorkflowMode("layout", "qwen21"));
         Assert.Equal("panel", GenerationRunner.ResolveWorkflowMode("panel", "auto"));
+    }
+
+    [Fact]
+    public void RoutesReferenceAwareModesToImageWorkflows()
+    {
+        Assert.Equal("qwen21-edit", GenerationRunner.ResolveWorkflowMode("qwen21", "auto", hasReferences: true));
+        Assert.Equal("qwen21-edit", GenerationRunner.ResolveWorkflowMode("character", "qwen21", hasReferences: true));
+        Assert.Equal("qwen21", GenerationRunner.ResolveWorkflowMode("character", "auto", hasReferences: false));
+        Assert.Equal("reference", GenerationRunner.ResolveWorkflowMode("character", "flux3", hasReferences: true));
+    }
+
+    [Fact]
+    public void CharacterPromptExplicitlyRejectsUiOutput()
+    {
+        var prompt = GenerationRunner.BuildModePrompt("character", "一只拿篮球的小鸡", hasReferences: false);
+        var negative = GenerationRunner.BuildModeNegativePrompt("character", null);
+
+        Assert.Contains("not a game UI", prompt);
+        Assert.Contains("no interface", prompt);
+        Assert.Contains("game UI", negative);
+        Assert.Contains("HUD", negative);
+    }
+
+    [Fact]
+    public void ChinesePromptGetsEnglishVisualKeywordHints()
+    {
+        var hint = GenerationRunner.AppendEnglishPromptHints("小鸡战斗机角色，俯视图，篮球，中分发型，背带裤，立绘");
+        Assert.Contains("fighter jet", hint);
+        Assert.Contains("top-down view", hint);
+        Assert.Contains("basketball", hint);
+        Assert.Contains("overalls", hint);
+        Assert.Contains("full-body character illustration", hint);
+    }
+
+    [Fact]
+    public void ReferenceTransformationPromptPrioritizesRequestedRedesign()
+    {
+        var prompt = GenerationRunner.BuildModePrompt("qwen21", "改成战斗机角色并换俯视角", hasReferences: true);
+        var negative = GenerationRunner.BuildModeNegativePrompt("qwen21", null, "改成战斗机角色", hasReferences: true);
+
+        Assert.Contains("instead of copying the reference composition", prompt);
+        Assert.Contains("requested camera angle", prompt);
+        Assert.True(GenerationRunner.RequestsTransformation("改成战斗机角色"));
+        Assert.Contains("unchanged reference", negative);
+    }
+
+    [Fact]
+    public void ReferenceLanguageRequiresAnUploadedImage()
+    {
+        Assert.True(GenerationRunner.RequiresReferenceForPrompt("将图中的角色改成战斗机角色"));
+        Assert.True(GenerationRunner.RequiresReferenceForPrompt("保留原图的中分发型和背带裤"));
+        Assert.False(GenerationRunner.RequiresReferenceForPrompt("生成一个原创小鸡战斗机角色"));
+    }
+
+    [Fact]
+    public void TextModeWithReferenceUsesReferenceEditAndGroundingPrompt()
+    {
+        using var temp = new TempDirectory();
+        var reference = Path.Combine(temp.Path, "ref.png");
+        File.WriteAllBytes(reference, new byte[] { 1 });
+        var request = new GenerationRequest
+        {
+            ProjectId = "prj_test",
+            Mode = "qwen21",
+            Model = "qwen21",
+            Prompt = "将图中的角色改成战斗机形象",
+            Aspect = "16:9",
+            Megapixels = 1,
+            Seed = 42,
+            Steps = 25,
+        };
+
+        var args = GenerationRunner.BuildGenerationArguments(request, new[] { reference }, Path.Combine(temp.Path, "out.png"), "http://127.0.0.1:8188");
+
+        Assert.Equal("qwen21-edit", args[0]);
+        var prompt = args[args.IndexOf("--prompt") + 1];
+        Assert.Contains("identity and explicitly named features", prompt);
+        Assert.Contains("Do not replace the reference", prompt);
     }
 
     [Fact]

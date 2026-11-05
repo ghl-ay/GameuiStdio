@@ -1,4 +1,4 @@
-import type { StudioTemplate } from "./types";
+﻿import type { StudioTemplate } from "./types";
 
 export const studioTemplates: StudioTemplate[] = [
   {
@@ -73,7 +73,7 @@ export const studioTemplates: StudioTemplate[] = [
     title: "游侠角色立绘",
     subtitle: "半身构图 · 风格化厚涂 · 可作参考图",
     accent: "cyan",
-    mode: "qwen21",
+    mode: "character",
     aspect: "3:4",
     prompt:
       "A stylized fantasy ranger character portrait for a premium mobile game, confident expression, layered leather cloak, antler-shaped shoulder ornaments, emerald and amber palette, painterly thick brushwork, rim light, clean silhouette, centered half-body composition, detailed face, no text, no logo, no watermark",

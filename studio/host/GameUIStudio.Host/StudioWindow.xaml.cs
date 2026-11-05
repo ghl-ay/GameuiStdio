@@ -18,7 +18,8 @@ public partial class StudioWindow : Window
     {
         try
         {
-            var environment = await CoreWebView2Environment.CreateAsync(null, AppPaths.WebViewDataDirectory);
+            var options = new CoreWebView2EnvironmentOptions("--disable-gpu --disable-gpu-compositing");
+            var environment = await CoreWebView2Environment.CreateAsync(null, AppPaths.WebViewDataDirectory, options);
             await StudioWebView.EnsureCoreWebView2Async(environment);
             StudioWebView.CoreWebView2!.Settings.IsStatusBarEnabled = false;
             StudioWebView.CoreWebView2!.Settings.AreDevToolsEnabled = true;

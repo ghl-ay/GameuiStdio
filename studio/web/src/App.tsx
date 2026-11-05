@@ -45,14 +45,22 @@ export default function App() {
   const [toolPreset, setToolPreset] = useState<{ assetId: string; tool: ToolRunRequest["tool"]; nonce: number } | undefined>();
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
+  const [queueOpen, setQueueOpen] = useState(true);
+  const [focusAssetRequest, setFocusAssetRequest] = useState<{ assetId: string; token: number }>();
+
+  const selectAsset = useCallback((asset: StudioAsset, focus = false) => {
+    setActiveAsset(asset);
+    if (focus) setFocusAssetRequest({ assetId: asset.id, token: Date.now() });
+  }, []);
 
   const serverReady = Boolean(health?.ok);
   const isWebView = Boolean((window as unknown as { chrome?: { webview?: unknown } }).chrome?.webview);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.runtime = isWebView ? "webview" : "browser";
     window.localStorage.setItem("game-ui-studio-theme", theme);
-  }, [theme]);
+  }, [isWebView, theme]);
 
   useEffect(() => {
     let cancelled = false;
@@ -149,6 +157,7 @@ export default function App() {
     const created = await api.generate(request);
     setJobs((current) => [...created, ...current]);
     setNotice(`已提交 ${created.length} 个生成任务`);
+    setQueueOpen(true);
   }, []);
 
   const uploadReference = useCallback(async (file: File) => {
@@ -162,6 +171,7 @@ export default function App() {
     const job = await api.runTool(request);
     setJobs((current) => [job, ...current]);
     setNotice(`已提交：${job.label}`);
+    setQueueOpen(true);
   }, []);
 
   const deleteAsset = useCallback(async (asset: StudioAsset) => {
@@ -275,25 +285,34 @@ export default function App() {
             {view === "create" && activeProject ? (
               <div className="create-with-queue">
                 <CreateView
+                  key={activeProject.id}
                   projectId={activeProject.id}
                   projectName={activeProject.name}
                   assets={assets}
                   activeAsset={activeAsset}
+                  focusAssetRequest={focusAssetRequest}
                   referencePreset={referencePreset}
                   template={templatePreset}
                   onTemplateConsumed={() => setTemplatePreset(undefined)}
                   onGenerate={generate}
                   onUploadReference={uploadReference}
-                  onSelectAsset={setActiveAsset}
+                  onRunTool={runTool}
+                  onOpenTool={continueWithTool}
+                  onSelectAsset={(asset) => selectAsset(asset, false)}
                   serverReady={serverReady}
                   readyBackends={health?.readyBackends || []}
+                  queueOpen={queueOpen}
+                  onToggleQueue={() => setQueueOpen((current) => !current)}
+                  runningJobs={counts.running}
                 />
                 <JobQueue
                   jobs={jobs}
                   assets={assets}
                   activeAssetId={activeAsset?.id}
-                  onSelectAsset={setActiveAsset}
+                  onSelectAsset={selectAsset}
                   onCancel={cancelJob}
+                  open={queueOpen}
+                  onClose={() => setQueueOpen(false)}
                 />
               </div>
             ) : null}

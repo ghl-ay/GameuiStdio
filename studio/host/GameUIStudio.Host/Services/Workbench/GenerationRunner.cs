@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Threading.Channels;
 
 namespace GameUIStudio.Host.Services.Workbench;
@@ -7,12 +7,12 @@ public sealed partial class GenerationRunner : IAsyncDisposable
 {
     private static readonly HashSet<string> GenerationModes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "page", "component", "panel", "qwen21", "qwen21-edit", "reference", "layout",
+        "page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout",
     };
 
     private static readonly HashSet<string> ToolModes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "cutout", "upscale", "restyle", "local-edit", "crop",
+        "cutout", "upscale", "restyle", "local-edit", "crop", "outpaint",
     };
 
     private static readonly HashSet<string> GenerationModels = new(StringComparer.OrdinalIgnoreCase)
@@ -75,6 +75,8 @@ public sealed partial class GenerationRunner : IAsyncDisposable
         var referenceIds = (request.InputAssetIds ?? new List<string>()).Distinct().ToList();
         if (mode is "reference" or "layout" or "qwen21-edit" && referenceIds.Count == 0)
             throw new InvalidOperationException("当前模式至少需要一张参考图。");
+        if (mode == "qwen21" && referenceIds.Count == 0 && RequiresReferenceForPrompt(request.Prompt))
+            throw new InvalidOperationException("提示词引用了图中的内容，请先上传参考图，或改用角色设计模式描述一个新角色。");
         foreach (var id in referenceIds)
         {
             var asset = _store.GetAssetRecord(id);
@@ -148,6 +150,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
                 AssetId = request.AssetId,
                 Prompt = string.IsNullOrWhiteSpace(request.Prompt) ? null : request.Prompt.Trim(),
                 Scale = Math.Clamp(request.Scale <= 0 ? 4 : request.Scale, 1, 8),
+                OutpaintRatio = string.IsNullOrWhiteSpace(request.OutpaintRatio) ? null : request.OutpaintRatio.Trim(),
                 Region = request.Region is null ? null : new RegionRect
                 {
                     X = Math.Clamp(request.Region.X, 0, 0.98),
@@ -236,7 +239,8 @@ public sealed partial class GenerationRunner : IAsyncDisposable
         "page" => "UI 页面",
         "component" => "组件",
         "panel" => "九宫格",
-        "qwen21" => "通用生图",
+        "character" => "角色设计",
+        "qwen21" => "文本生图",
         "reference" => "参考构图",
         "layout" => "布局生成",
         "qwen21-edit" => "参考改图",
@@ -257,6 +261,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
         "restyle" => "风格重绘",
         "local-edit" => "局部重绘",
         "crop" => "裁切",
+        "outpaint" => "生成式扩图",
         _ => tool,
     };
 

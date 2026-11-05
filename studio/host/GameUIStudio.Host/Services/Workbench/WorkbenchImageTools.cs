@@ -258,6 +258,113 @@ public static class WorkbenchImageTools
         }, cancellationToken);
     }
 
+    public sealed record OutpaintLayout(int Width, int Height, Rectangle SourceRect, string BasePath, string MaskPath);
+
+    public static (int Width, int Height, Rectangle SourceRect) CalculateOutpaintLayout(int sourceWidth, int sourceHeight, string? ratio)
+    {
+        var (ratioWidth, ratioHeight) = (ratio ?? "16:9").Trim() switch
+        {
+            "1:1" => (1, 1),
+            "4:3" => (4, 3),
+            "3:4" => (3, 4),
+            "9:16" => (9, 16),
+            _ => (16, 9),
+        };
+        var targetAspect = ratioWidth / (double)ratioHeight;
+        var sourceAspect = sourceWidth / (double)sourceHeight;
+        var width = sourceWidth;
+        var height = sourceHeight;
+        if (sourceAspect < targetAspect) width = (int)Math.Round(sourceHeight * targetAspect);
+        else if (sourceAspect > targetAspect) height = (int)Math.Round(sourceWidth / targetAspect);
+        width = Math.Max(8, (int)Math.Ceiling(width / 8d) * 8);
+        height = Math.Max(8, (int)Math.Ceiling(height / 8d) * 8);
+        var x = Math.Max(0, (width - sourceWidth) / 2);
+        var y = Math.Max(0, (height - sourceHeight) / 2);
+        return (width, height, new Rectangle(x, y, sourceWidth, sourceHeight));
+    }
+
+    public static Task<OutpaintLayout> PrepareOutpaintAsync(
+        string sourcePath,
+        string basePath,
+        string maskPath,
+        string? ratio,
+        CancellationToken cancellationToken)
+    {
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var source = Image.FromFile(sourcePath);
+            var (width, height, sourceRect) = CalculateOutpaintLayout(source.Width, source.Height, ratio);
+            using var baseImage = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            using (var graphics = Graphics.FromImage(baseImage))
+            using (var attributes = new ImageAttributes())
+            {
+                graphics.CompositingMode = CompositingMode.SourceCopy;
+                graphics.CompositingQuality = CompositingQuality.HighQuality;
+                graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                attributes.SetWrapMode(WrapMode.TileFlipXY);
+                graphics.DrawImage(source, new Rectangle(0, 0, width, height), 0, 0, source.Width, source.Height, GraphicsUnit.Pixel, attributes);
+                graphics.DrawImage(source, sourceRect);
+            }
+            baseImage.Save(basePath, ImageFormat.Png);
+
+            var mask = new byte[width * height];
+            for (var y = 0; y < height; y++)
+            {
+                var row = y * width;
+                for (var x = 0; x < width; x++)
+                {
+                    mask[row + x] = sourceRect.Contains(x, y) ? (byte)0 : (byte)255;
+                }
+            }
+            var feather = Math.Clamp((int)Math.Round(Math.Min(source.Width, source.Height) * 0.015), 6, 24);
+            mask = BoxBlur(mask, width, height, feather);
+            using var maskImage = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            var data = maskImage.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                var pixels = new byte[Math.Abs(data.Stride) * height];
+                for (var i = 0; i < mask.Length; i++)
+                {
+                    var offset = i * 4;
+                    pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = mask[i];
+                    pixels[offset + 3] = 255;
+                }
+                Marshal.Copy(pixels, 0, data.Scan0, pixels.Length);
+            }
+            finally
+            {
+                maskImage.UnlockBits(data);
+            }
+            maskImage.Save(maskPath, ImageFormat.Png);
+            return new OutpaintLayout(width, height, sourceRect, basePath, maskPath);
+        }, cancellationToken);
+    }
+
+    public static Task CompositeOutpaintAsync(
+        string generatedPath,
+        string sourcePath,
+        string outputPath,
+        Rectangle sourceRect,
+        int width,
+        int height,
+        CancellationToken cancellationToken)
+    {
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var generatedImage = Image.FromFile(generatedPath);
+            using var generated = NormalizeBitmap(generatedImage, width, height);
+            using var source = Image.FromFile(sourcePath);
+            using var output = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            using var graphics = Graphics.FromImage(output);
+            graphics.CompositingMode = CompositingMode.SourceCopy;
+            graphics.DrawImageUnscaled(generated, 0, 0);
+            graphics.DrawImage(source, sourceRect);
+            output.Save(outputPath, ImageFormat.Png);
+        }, cancellationToken);
+    }
+
     public static Task CompositeAsync(string sourcePath, string patchPath, string outputPath, RegionRect region, CancellationToken cancellationToken)
     {
         return Task.Run(() =>

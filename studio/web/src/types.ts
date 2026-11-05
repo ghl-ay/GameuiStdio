@@ -1,4 +1,4 @@
-export type ViewKey = "create" | "assets" | "tools" | "templates";
+﻿export type ViewKey = "create" | "assets" | "tools" | "templates";
 
 export interface StudioProject {
   id: string;
@@ -65,7 +65,7 @@ export interface HealthResponse {
 
 export interface GenerationRequest {
   projectId: string;
-  mode: "page" | "component" | "panel" | "qwen21" | "qwen21-edit" | "reference" | "layout";
+  mode: "page" | "component" | "panel" | "character" | "qwen21" | "qwen21-edit" | "reference" | "layout";
   model: "auto" | "flux3" | "qwen21";
   prompt: string;
   negativePrompt?: string;
@@ -79,11 +79,12 @@ export interface GenerationRequest {
 
 export interface ToolRunRequest {
   projectId: string;
-  tool: "cutout" | "upscale" | "restyle" | "local-edit" | "crop";
+  tool: "cutout" | "upscale" | "restyle" | "local-edit" | "crop" | "outpaint";
   assetId: string;
   prompt?: string;
   scale?: number;
   region?: { x: number; y: number; width: number; height: number };
+  outpaintRatio?: string;
 }
 
 export interface StudioTemplate {

@@ -8,24 +8,31 @@ export function JobQueue({
   activeAssetId,
   onSelectAsset,
   onCancel,
+  open = true,
+  onClose,
 }: {
   jobs: StudioJob[];
   assets: StudioAsset[];
   activeAssetId?: string;
-  onSelectAsset: (asset: StudioAsset) => void;
+  onSelectAsset: (asset: StudioAsset, focus?: boolean) => void;
   onCancel: (job: StudioJob) => void;
+  open?: boolean;
+  onClose?: () => void;
 }) {
   const assetMap = new Map(assets.map((asset) => [asset.id, asset]));
   const activeJobs = jobs.filter((job) => job.status === "queued" || job.status === "running").length;
 
   return (
-    <aside className="queue-panel">
+    <aside className={`queue-panel floating-queue ${open ? "is-open" : ""}`}>
       <header className="panel-heading">
         <div>
           <span className="eyebrow">QUEUE & HISTORY</span>
           <h2>任务队列</h2>
         </div>
-        <span className={`queue-count ${activeJobs ? "live" : ""}`}>{activeJobs ? `${activeJobs} 进行中` : "空闲"}</span>
+        <div className="queue-head-actions">
+          <span className={`queue-count ${activeJobs ? "live" : ""}`}>{activeJobs ? `${activeJobs} 进行中` : "空闲"}</span>
+          <button className="queue-close" onClick={onClose} aria-label="关闭任务队列"><Icon name="close" size={14} /></button>
+        </div>
       </header>
 
       {jobs.length === 0 ? (
@@ -62,7 +69,7 @@ export function JobQueue({
                       <button
                         key={asset.id}
                         className={`queue-thumb ${activeAssetId === asset.id ? "active" : ""}`}
-                        onClick={() => onSelectAsset(asset)}
+                        onClick={() => onSelectAsset(asset, true)}
                       >
                         <img src={asset.fileUrl} alt={asset.name} />
                       </button>

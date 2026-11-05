@@ -1,4 +1,4 @@
-using System.Text.Json.Serialization;
+﻿using System.Text.Json.Serialization;
 
 namespace GameUIStudio.Host.Services.Workbench;
 
@@ -107,6 +107,7 @@ public sealed class ToolRunRequest
     public string? Prompt { get; set; }
     public double Scale { get; set; } = 4;
     public RegionRect? Region { get; set; }
+    public string? OutpaintRatio { get; set; }
 }
 
 public sealed class RegionRect

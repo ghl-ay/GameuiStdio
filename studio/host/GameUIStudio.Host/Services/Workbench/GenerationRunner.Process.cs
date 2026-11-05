@@ -6,18 +6,42 @@ namespace GameUIStudio.Host.Services.Workbench;
 
 public sealed partial class GenerationRunner
 {
+    private static readonly (string Term, string Hint)[] PromptKeywordHints =
+    {
+        ("角色设计", "character design"), ("角色立绘", "full-body character illustration"), ("立绘", "full-body character illustration"),
+        ("角色", "character"), ("人物", "character"), ("主角", "main character"), ("NPC", "NPC"),
+        ("小鸡", "chick"), ("小鸭", "duckling"), ("猫", "cat"), ("狗", "dog"), ("龙", "dragon"),
+        ("机器人", "robot"), ("机甲", "mecha"), ("战斗机", "fighter jet"), ("飞机", "aircraft"),
+        ("战士", "warrior"), ("骑士", "knight"), ("法师", "mage"), ("弓箭手", "archer"), ("忍者", "ninja"), ("海盗", "pirate"),
+        ("篮球", "basketball"), ("足球", "soccer ball"), ("剑", "sword"), ("盾牌", "shield"),
+        ("俯视图", "top-down view"), ("俯视", "top-down view"), ("正面", "front view"), ("侧面", "side view"), ("背面", "back view"),
+        ("四分之三视角", "three-quarter view"), ("全身", "full body"), ("半身", "half-body"),
+        ("中分发型", "center-parted hairstyle"), ("中分", "center-parted hairstyle"), ("白发", "white hair"), ("长发", "long hair"), ("短发", "short hair"), ("双马尾", "twin tails"),
+        ("背带裤", "overalls"), ("盔甲", "armor"), ("披风", "cape"), ("帽子", "hat"),
+        ("卡通", "cartoon"), ("像素", "pixel art"), ("手绘", "hand-drawn"), ("厚涂", "painterly"), ("扁平", "flat illustration"),
+        ("赛博朋克", "cyberpunk"), ("奇幻", "fantasy"), ("国风", "Chinese fantasy"), ("科幻", "sci-fi"),
+        ("中性背景", "neutral background"), ("透明背景", "transparent background"), ("纯色背景", "solid-color background"),
+        ("不要UI", "no UI"), ("不要界面", "no interface"), ("不要文字", "no text"),
+    };
+
     public static List<string> BuildGenerationArguments(
         GenerationRequest request,
         IEnumerable<string> inputPaths,
         string outputPath,
         string host)
     {
-        var mode = ResolveWorkflowMode((request.Mode ?? "page").Trim().ToLowerInvariant(), (request.Model ?? "auto").Trim().ToLowerInvariant());
+        var paths = inputPaths.ToList();
+        var generationMode = (request.Mode ?? "page").Trim().ToLowerInvariant();
+        var model = (request.Model ?? "auto").Trim().ToLowerInvariant();
+        var hasReferences = paths.Count > 0;
+        var mode = ResolveWorkflowMode(generationMode, model, hasReferences);
+        var prompt = BuildModePrompt(generationMode, request.Prompt, hasReferences);
+        var negative = BuildModeNegativePrompt(generationMode, request.NegativePrompt, request.Prompt, hasReferences);
         var args = new List<string>
         {
             mode,
             "--host", host,
-            "--prompt", request.Prompt,
+            "--prompt", prompt,
             "--output", outputPath,
             "--aspect", string.IsNullOrWhiteSpace(request.Aspect) ? "16:9" : request.Aspect,
             "--megapixels", request.Megapixels.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
@@ -26,12 +50,12 @@ public sealed partial class GenerationRunner
             "--timeout", "1200",
             "--force",
         };
-        if (!string.IsNullOrWhiteSpace(request.NegativePrompt))
+        if (!string.IsNullOrWhiteSpace(negative))
         {
             args.Add("--negative");
-            args.Add(request.NegativePrompt);
+            args.Add(negative);
         }
-        foreach (var inputPath in inputPaths)
+        foreach (var inputPath in paths)
         {
             if (!File.Exists(inputPath)) throw new FileNotFoundException("参考图不存在。", inputPath);
             args.Add("--image");
@@ -47,28 +71,104 @@ public sealed partial class GenerationRunner
         return args;
     }
 
-    public static string ResolveWorkflowMode(string generationMode, string model)
+    public static string ResolveWorkflowMode(string generationMode, string model, bool hasReferences = false)
     {
         var mode = string.IsNullOrWhiteSpace(generationMode) ? "page" : generationMode.Trim().ToLowerInvariant();
         var selected = string.IsNullOrWhiteSpace(model) ? "auto" : model.Trim().ToLowerInvariant();
         if (selected == "flux3")
         {
+            if (hasReferences) return "reference";
             return mode switch
             {
-                "qwen21" => "page",
+                "qwen21" or "character" => "page",
                 "qwen21-edit" => "reference",
                 _ => mode,
             };
         }
-        if (selected == "qwen21")
+        if (selected == "qwen21" || selected == "auto")
         {
+            if (hasReferences && mode is not "reference" and not "layout")
+                return "qwen21-edit";
+            if (selected == "qwen21")
+            {
+                return mode switch
+                {
+                    "reference" or "layout" or "qwen21-edit" => "qwen21-edit",
+                    _ => "qwen21",
+                };
+            }
             return mode switch
             {
-                "reference" or "layout" or "qwen21-edit" => "qwen21-edit",
-                _ => "qwen21",
+                "qwen21" or "character" => "qwen21",
+                _ => mode,
             };
         }
         return mode;
+    }
+
+    public static string BuildModePrompt(string mode, string prompt, bool hasReferences)
+    {
+        var normalizedMode = (mode ?? "").Trim().ToLowerInvariant();
+        var text = AppendEnglishPromptHints((prompt ?? "").Trim());
+        if (normalizedMode == "character")
+        {
+            var referenceRule = hasReferences
+                ? "Use the provided character image(s) for identity cues only. This is a reference-guided redesign, not a simple redraw. The requested concept must be clearly visible in the character body, silhouette, outfit and equipment, not merely in the background. Follow the requested camera angle, framing and pose. Preserve only the specific traits explicitly named by the user; redesign everything else boldly. "
+                : "Create an original character from the description below. ";
+            return "Single-character design illustration, full-body character sheet, centered composition, clear silhouette, professional 2D game character concept art. " +
+                "This is character design, not a game UI: no interface, no HUD, no menu, no buttons, no panels, no game screen, no card frame, no text, no logo, no watermark. " +
+                referenceRule +
+                "User request: " + text + ". Keep the complete character inside the frame with a clean neutral background.";
+        }
+        if (hasReferences && normalizedMode is not "reference" and not "layout")
+        {
+            return "Use the provided reference image(s) for identity and explicitly named features only. This is a bold reference-guided redesign, not a redraw. Follow the requested camera angle, framing, pose and design transformation instead of copying the reference composition. " +
+                "Reimagine the subject according to this requested concept: " + text + ". The requested concept must be clearly visible in the body, silhouette, outfit and equipment, not merely in the background. " +
+                "Preserve only the traits the user explicitly asks to keep; redesign everything else boldly. Do not keep the identical pose or unchanged outfit. " +
+                "Do not replace the reference with an unrelated UI screen or scene.";
+        }
+        return text;
+    }
+
+    public static string AppendEnglishPromptHints(string prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt)) return "";
+        var hints = new List<string>();
+        foreach (var (term, hint) in PromptKeywordHints)
+        {
+            if (prompt.Contains(term, StringComparison.OrdinalIgnoreCase) && !hints.Contains(hint, StringComparer.OrdinalIgnoreCase))
+                hints.Add(hint);
+        }
+        return hints.Count == 0 ? prompt : prompt + " English visual keywords: " + string.Join(", ", hints);
+    }
+
+    public static string BuildModeNegativePrompt(string mode, string? requestedNegative, string? prompt = null, bool hasReferences = false)
+    {
+        var normalizedMode = (mode ?? "").Trim().ToLowerInvariant();
+        var parts = new List<string>();
+        if (normalizedMode == "character")
+            parts.Add("game UI, interface, HUD, menu, button, panel, card frame, screen layout, text, letters, logo, watermark, cropped character, multiple characters");
+        if (hasReferences && RequestsTransformation(prompt))
+            parts.Add("unchanged reference, exact copy, identical pose, identical outfit, ignored transformation request");
+        if (!string.IsNullOrWhiteSpace(requestedNegative)) parts.Add(requestedNegative.Trim());
+        return string.Join(", ", parts);
+    }
+
+    public static bool RequestsTransformation(string? prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt)) return false;
+        return System.Text.RegularExpressions.Regex.IsMatch(
+            prompt,
+            @"(改成|修改为|变成|转换为|换成|改造|重设计|redesign|transform|convert|change .* into)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
+    public static bool RequiresReferenceForPrompt(string prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt)) return false;
+        return System.Text.RegularExpressions.Regex.IsMatch(
+            prompt,
+            @"(图中的|图中|这张图|该图|原图|参考图|保留.{0,8}(特征|形象|风格|构图)|基于这张|修改图中)");
     }
 
     private static List<string> BuildCutoutArguments(string inputPath, string outputPath, string host) => new()

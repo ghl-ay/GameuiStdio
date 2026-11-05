@@ -86,6 +86,8 @@ public sealed partial class GenerationRunner
             .Cast<StudioAssetRecord>()
             .ToList();
         var config = _configProvider();
+        var hasReferences = inputAssets.Count > 0;
+        var effectiveMode = ResolveWorkflowMode(request.Mode, request.Model, hasReferences);
         var arguments = BuildGenerationArguments(
             request,
             inputAssets.Select(asset => asset.FilePath),
@@ -110,6 +112,8 @@ public sealed partial class GenerationRunner
                 ["prompt"] = request.Prompt,
                 ["negativePrompt"] = request.NegativePrompt,
                 ["mode"] = request.Mode,
+                ["effectiveMode"] = effectiveMode,
+                ["effectivePrompt"] = BuildModePrompt(request.Mode, request.Prompt, hasReferences),
                 ["model"] = request.Model,
                 ["aspect"] = request.Aspect,
                 ["megapixels"] = request.Megapixels,
@@ -149,6 +153,71 @@ public sealed partial class GenerationRunner
                     ["jobId"] = job.Id,
                     ["tool"] = "crop",
                 });
+        }
+
+        if (request.Tool == "outpaint")
+        {
+            var tempRoot = Path.Combine(_store.RootDirectory, "tmp", job.Id);
+            Directory.CreateDirectory(tempRoot);
+            var basePath = Path.Combine(tempRoot, "outpaint-base.png");
+            var maskPath = Path.Combine(tempRoot, "outpaint-mask.png");
+            var generatedPath = Path.Combine(tempRoot, "outpaint-generated.png");
+            try
+            {
+                var ratio = string.IsNullOrWhiteSpace(request.OutpaintRatio) ? "16:9" : request.OutpaintRatio;
+                var layout = await WorkbenchImageTools.PrepareOutpaintAsync(
+                    source.FilePath,
+                    basePath,
+                    maskPath,
+                    ratio,
+                    cancellationToken).ConfigureAwait(false);
+                _store.UpdateJob(job.Id, item => item.Progress = 12);
+                var userPrompt = string.IsNullOrWhiteSpace(request.Prompt)
+                    ? "Extend the scene naturally beyond the original frame."
+                    : request.Prompt.Trim();
+                var styleHint = WorkbenchImageTools.DescribeInpaintStyle(source.FilePath);
+                var prompt = "Use the source image and grayscale mask. Extend and outpaint only the white masked border area. " +
+                    "Keep the original central image unchanged. Continue the existing scene with coherent perspective, architecture, lighting, shadows, reflections, texture and art style. " +
+                    "Requested direction: " + userPrompt + ". " + styleHint + " " +
+                    "Do not add borders, frames, panels, text, logos, UI or unrelated objects.";
+                const string negative = "border, frame, panel, letterbox, collage, text, watermark, logo, UI, duplicated subject, hard seam";
+                var arguments = BuildInpaintArguments(
+                    basePath,
+                    maskPath,
+                    prompt,
+                    negative,
+                    generatedPath,
+                    $"http://127.0.0.1:{config.ComfyUiPort}");
+                await RunComfyCommandAsync(job.Id, arguments, cancellationToken, progress =>
+                    _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(10 + progress * 0.72, 12, 78))).ConfigureAwait(false);
+                if (!File.Exists(generatedPath)) throw new FileNotFoundException("扩图完成，但没有找到输出图片。", generatedPath);
+                _store.UpdateJob(job.Id, item => item.Progress = 84);
+                await WorkbenchImageTools.CompositeOutpaintAsync(
+                    generatedPath,
+                    source.FilePath,
+                    outputPath,
+                    layout.SourceRect,
+                    layout.Width,
+                    layout.Height,
+                    cancellationToken).ConfigureAwait(false);
+                _store.UpdateJob(job.Id, item => item.Progress = 94);
+                return RegisterAsset(request.ProjectId, outputPath, "edit", $"生成式扩图 {DateTime.Now:MM-dd HH:mm}",
+                    new Dictionary<string, object?>
+                    {
+                        ["sourceAssetId"] = source.Id,
+                        ["sourceName"] = source.Name,
+                        ["prompt"] = request.Prompt,
+                        ["outpaintRatio"] = ratio,
+                        ["outputSize"] = new { layout.Width, layout.Height },
+                        ["jobId"] = job.Id,
+                        ["tool"] = "outpaint",
+                        ["method"] = "qwen21-inpaint",
+                    });
+            }
+            finally
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
         }
 
         if (request.Tool == "cutout")
