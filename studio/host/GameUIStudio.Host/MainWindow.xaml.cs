@@ -14,6 +14,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using GameUIStudio.Host.Services;
+using GameUIStudio.Host.Services.Workbench;
 using TextBox = System.Windows.Controls.TextBox;
 using Button = System.Windows.Controls.Button;
 using Orientation = System.Windows.Controls.Orientation;
@@ -48,6 +49,11 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _logFlushTimer;
     private readonly Task _logWriterTask;
     private ClientDistributionServer? _distribution;
+    private WorkbenchStore? _studioStore;
+    private GenerationRunner? _studioRunner;
+    private StudioServer? _studioServer;
+    private StudioWindow? _studioWindow;
+    private bool _studioInitializing;
     private HostConfig _config = new();
     private Forms.NotifyIcon? _tray;
     private bool _exitRequested;
@@ -76,7 +82,7 @@ public partial class MainWindow : Window
         _logWriterTask = Task.Run(WriteLogQueueAsync);
     }
 
-    private void Window_Loaded(object sender, RoutedEventArgs e)
+    private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
         AppPaths.EnsureDataDirectories();
         _config = _configStore.Load();
@@ -97,6 +103,10 @@ public partial class MainWindow : Window
         NavigateTo("overview");
         _configStore.Save(_config);
         SetButtonsForState(false);
+        _studioStore = new WorkbenchStore();
+        _studioRunner = new GenerationRunner(_studioStore, () => _config);
+        await _studioRunner.StartAsync();
+        AppendLog($"Workbench: {_studioStore.RootDirectory}");
     }
 
     private void PopulateControls()
@@ -443,11 +453,19 @@ public partial class MainWindow : Window
 
     private void NavigateTo(string page)
     {
+        if (page == "studio")
+        {
+            _ = OpenStudioWindowAsync();
+            NavOverview.IsChecked = true;
+            return;
+        }
+
         OverviewPanel.Visibility = page == "overview" ? Visibility.Visible : Visibility.Collapsed;
         ComfyPanel.Visibility = page == "comfy" ? Visibility.Visible : Visibility.Collapsed;
         ClientPanel.Visibility = page == "client" ? Visibility.Visible : Visibility.Collapsed;
         LogsPanel.Visibility = page == "logs" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPanel.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        PageHeaderPanel.Visibility = Visibility.Visible;
         (PageTitleText.Text, PageSubtitleText.Text) = page switch
         {
             "comfy" => ("ComfyUI", "配置安装目录、监听方式、局域网访问和 Qwen 工作流。"),
@@ -456,6 +474,56 @@ public partial class MainWindow : Window
             "settings" => ("设置", "查看本地数据、配置文件和日志位置。"),
             _ => ("概览", "查看 ComfyUI 服务、模型就绪状态和客户端入口。"),
         };
+    }
+
+    private async Task OpenStudioWindowAsync()
+    {
+        if (_studioInitializing) return;
+        _studioInitializing = true;
+        try
+        {
+            var url = await EnsureStudioServerAsync();
+            if (_studioWindow is { IsVisible: true })
+            {
+                _studioWindow.Activate();
+                return;
+            }
+            _studioWindow = new StudioWindow(url);
+            _studioWindow.Closed += (_, _) => _studioWindow = null;
+            _studioWindow.Show();
+        }
+        catch (Exception error)
+        {
+            AppendLog($"Workbench start failed: {error.Message}");
+            MessageBox.Show(error.Message, "无法打开 AI 创作台", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            _studioInitializing = false;
+        }
+    }
+
+    private async Task<string> EnsureStudioServerAsync()
+    {
+        if (_studioServer?.IsRunning == true) return _studioServer.Url;
+        _studioStore ??= new WorkbenchStore();
+        _studioRunner ??= new GenerationRunner(_studioStore, () => _config);
+        await _studioRunner.StartAsync();
+        _studioServer ??= new StudioServer(_studioStore, _studioRunner);
+        if (!_studioServer.IsRunning) await _studioServer.StartAsync();
+        AppendLog($"Workbench server: {_studioServer.Url}");
+
+        var health = await _studioRunner.GetHealthAsync();
+        if (health.Ok)
+        {
+            var healthyBrush = new SolidColorBrush(Color.FromRgb(46, 125, 90));
+            SidebarStatusText.Text = "ComfyUI 可用";
+            SidebarEndpointText.Text = health.ComfyUrl;
+            StatusText.Text = health.Message;
+            SidebarStatusDot.Fill = healthyBrush;
+            StatusDot.Fill = healthyBrush;
+        }
+        return _studioServer.Url;
     }
 
     private void UpdateServiceStatus(ServiceStatus status)
@@ -732,6 +800,9 @@ public partial class MainWindow : Window
         }
         try
         {
+            try { _studioWindow?.Close(); } catch { }
+            try { _studioServer?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3)); } catch { }
+            try { _studioRunner?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3)); } catch { }
             _comfy.Stop();
             AppendLog("Application exit requested.");
         }

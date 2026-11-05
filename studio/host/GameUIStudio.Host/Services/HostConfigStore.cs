@@ -14,12 +14,14 @@ public static class AppPaths
     public static string WorkflowsDirectory => Path.Combine(BaseDirectory, "Workflows");
     public static string ClientDistDirectory => Path.Combine(BaseDirectory, "client-dist");
     public static string DistributionTokenPath => Path.Combine(DataDirectory, "distribution-token.txt");
+    public static string WebViewDataDirectory => Path.Combine(DataDirectory, "WebView2");
     public static string FirewallScript => Path.Combine(BaseDirectory, "scripts", "setup_studio_firewall.ps1");
 
     public static void EnsureDataDirectories()
     {
         Directory.CreateDirectory(DataDirectory);
         Directory.CreateDirectory(LogsDirectory);
+        Directory.CreateDirectory(WebViewDataDirectory);
     }
 }
 

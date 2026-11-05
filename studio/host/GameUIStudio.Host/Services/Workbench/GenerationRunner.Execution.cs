@@ -1,0 +1,278 @@
+using System.Diagnostics;
+
+namespace GameUIStudio.Host.Services.Workbench;
+
+public sealed partial class GenerationRunner
+{
+    private async Task ExecuteJobAsync(string jobId)
+    {
+        var job = _store.GetJob(jobId);
+        if (job is null) return;
+        var startedAt = DateTimeOffset.UtcNow;
+        var stopwatch = Stopwatch.StartNew();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        _running[jobId] = cts;
+        _store.UpdateJob(jobId, item =>
+        {
+            item.Status = "running";
+            item.Progress = 2;
+            item.StartedAt = WorkbenchStore.Now();
+            item.LogPath = _store.GetJobLogPath(jobId);
+        });
+
+        try
+        {
+            var asset = job.Tool == "generate"
+                ? await ExecuteGenerationAsync(job, cts.Token).ConfigureAwait(false)
+                : await ExecuteToolAsync(job, cts.Token).ConfigureAwait(false);
+
+            if (cts.IsCancellationRequested)
+                throw new OperationCanceledException(cts.Token);
+
+            stopwatch.Stop();
+            _store.UpdateJob(jobId, item =>
+            {
+                item.Status = "succeeded";
+                item.Progress = 100;
+                item.FinishedAt = WorkbenchStore.Now();
+                item.Error = null;
+                item.Result = new JobResult
+                {
+                    Assets = new List<GeneratedAssetRef> { new() { Id = asset.Id, FileUrl = asset.FileUrl } },
+                    Message = "生成完成",
+                    DurationMs = stopwatch.ElapsedMilliseconds,
+                };
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            _store.UpdateJob(jobId, item =>
+            {
+                item.Status = "cancelled";
+                item.FinishedAt = WorkbenchStore.Now();
+                item.Progress = 0;
+                item.Error = "任务已取消。";
+            });
+        }
+        catch (Exception error)
+        {
+            _store.UpdateJob(jobId, item =>
+            {
+                item.Status = "failed";
+                item.FinishedAt = WorkbenchStore.Now();
+                item.Progress = 0;
+                item.Error = error.Message;
+            });
+        }
+        finally
+        {
+            _running.TryRemove(jobId, out _);
+            _cachedHealth = null;
+        }
+    }
+
+    private async Task<StudioAssetDto> ExecuteGenerationAsync(StudioJob job, CancellationToken cancellationToken)
+    {
+        var request = job.Generation ?? throw new InvalidOperationException("生成参数缺失。");
+        var outputDirectory = _store.GetAssetDirectory(request.ProjectId);
+        Directory.CreateDirectory(outputDirectory);
+        var outputPath = Path.Combine(
+            outputDirectory,
+            $"{DateTime.Now:yyyyMMdd-HHmmss}_{Sanitize(request.Mode)}_{(request.Seed < 0 ? "random" : request.Seed)}_{job.Id[^6..]}.png");
+
+        var inputAssets = request.InputAssetIds
+            .Select(id => _store.GetAssetRecord(id))
+            .Where(asset => asset is not null && File.Exists(asset.FilePath))
+            .Cast<StudioAssetRecord>()
+            .ToList();
+        var config = _configProvider();
+        var arguments = BuildGenerationArguments(
+            request,
+            inputAssets.Select(asset => asset.FilePath),
+            outputPath,
+            $"http://127.0.0.1:{config.ComfyUiPort}");
+
+        await RunComfyCommandAsync(job.Id, arguments, cancellationToken, progress =>
+        {
+            _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(progress, 3, 92));
+        }).ConfigureAwait(false);
+
+        if (!File.Exists(outputPath))
+            throw new FileNotFoundException("生成命令结束，但没有找到输出图片。", outputPath);
+
+        return RegisterAsset(
+            request.ProjectId,
+            outputPath,
+            "generation",
+            $"{ModeLabel(request.Mode)} {DateTime.Now:MM-dd HH:mm}",
+            new Dictionary<string, object?>
+            {
+                ["prompt"] = request.Prompt,
+                ["negativePrompt"] = request.NegativePrompt,
+                ["mode"] = request.Mode,
+                ["model"] = request.Model,
+                ["aspect"] = request.Aspect,
+                ["megapixels"] = request.Megapixels,
+                ["seed"] = request.Seed,
+                ["steps"] = request.Steps,
+                ["jobId"] = job.Id,
+                ["inputAssetIds"] = request.InputAssetIds,
+            });
+    }
+
+    private async Task<StudioAssetDto> ExecuteToolAsync(StudioJob job, CancellationToken cancellationToken)
+    {
+        var request = job.ToolRequest ?? throw new InvalidOperationException("工具参数缺失。");
+        var source = _store.GetAssetRecord(request.AssetId)
+            ?? throw new FileNotFoundException("源资产不存在。");
+        if (!File.Exists(source.FilePath))
+            throw new FileNotFoundException("源资产文件不存在。", source.FilePath);
+
+        var outputDirectory = _store.GetAssetDirectory(request.ProjectId);
+        Directory.CreateDirectory(outputDirectory);
+        var stem = $"{DateTime.Now:yyyyMMdd-HHmmss}_{Sanitize(request.Tool)}_{job.Id[^6..]}";
+        var outputPath = Path.Combine(outputDirectory, $"{stem}.png");
+        var config = _configProvider();
+
+        if (request.Tool == "cutout")
+        {
+            var arguments = BuildCutoutArguments(source.FilePath, outputPath, $"http://127.0.0.1:{config.ComfyUiPort}");
+            await RunComfyCommandAsync(job.Id, arguments, cancellationToken, progress =>
+                _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(progress, 3, 92))).ConfigureAwait(false);
+            if (!File.Exists(outputPath)) throw new FileNotFoundException("抠图完成，但没有找到输出图片。", outputPath);
+            return RegisterAsset(request.ProjectId, outputPath, "cutout", $"透明抠图 {DateTime.Now:MM-dd HH:mm}",
+                new Dictionary<string, object?>
+                {
+                    ["sourceAssetId"] = source.Id,
+                    ["sourceName"] = source.Name,
+                    ["jobId"] = job.Id,
+                });
+        }
+
+        if (request.Tool == "upscale")
+        {
+            _store.UpdateJob(job.Id, item => item.Progress = 22);
+            await WorkbenchImageTools.UpscaleAsync(source.FilePath, outputPath, request.Scale, cancellationToken).ConfigureAwait(false);
+            _store.UpdateJob(job.Id, item => item.Progress = 92);
+            return RegisterAsset(request.ProjectId, outputPath, "upscale", $"放大 {request.Scale:0.#}× {DateTime.Now:MM-dd HH:mm}",
+                new Dictionary<string, object?>
+                {
+                    ["sourceAssetId"] = source.Id,
+                    ["sourceName"] = source.Name,
+                    ["scale"] = request.Scale,
+                    ["jobId"] = job.Id,
+                    ["method"] = "high-quality-bicubic",
+                });
+        }
+
+        if (request.Tool == "restyle")
+        {
+            var arguments = BuildEditArguments(
+                source.FilePath,
+                request.Prompt ?? "",
+                outputPath,
+                $"http://127.0.0.1:{config.ComfyUiPort}");
+            await RunComfyCommandAsync(job.Id, arguments, cancellationToken, progress =>
+                _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(progress, 3, 92))).ConfigureAwait(false);
+            if (!File.Exists(outputPath)) throw new FileNotFoundException("重绘完成，但没有找到输出图片。", outputPath);
+            return RegisterAsset(request.ProjectId, outputPath, "edit", $"风格重绘 {DateTime.Now:MM-dd HH:mm}",
+                new Dictionary<string, object?>
+                {
+                    ["sourceAssetId"] = source.Id,
+                    ["sourceName"] = source.Name,
+                    ["prompt"] = request.Prompt,
+                    ["jobId"] = job.Id,
+                    ["tool"] = "restyle",
+                });
+        }
+
+        if (request.Tool == "local-edit")
+        {
+            var tempRoot = Path.Combine(_store.RootDirectory, "tmp", job.Id);
+            Directory.CreateDirectory(tempRoot);
+            var cropPath = Path.Combine(tempRoot, "crop.png");
+            var editedCropPath = Path.Combine(tempRoot, "edited-crop.png");
+            try
+            {
+                var region = request.Region ?? new RegionRect();
+                await WorkbenchImageTools.CropAsync(source.FilePath, cropPath, region, cancellationToken).ConfigureAwait(false);
+                _store.UpdateJob(job.Id, item => item.Progress = 12);
+                var prompt = $"Edit this cropped game asset region. Preserve perspective, silhouette and material language. {request.Prompt} No text, no logo, no watermark.";
+                var arguments = BuildEditArguments(
+                    cropPath,
+                    prompt,
+                    editedCropPath,
+                    $"http://127.0.0.1:{config.ComfyUiPort}");
+                await RunComfyCommandAsync(job.Id, arguments, cancellationToken, progress =>
+                    _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(10 + progress * 0.72, 12, 75))).ConfigureAwait(false);
+                if (!File.Exists(editedCropPath)) throw new FileNotFoundException("局部编辑完成，但没有找到输出图片。", editedCropPath);
+                _store.UpdateJob(job.Id, item => item.Progress = 82);
+                await WorkbenchImageTools.CompositeAsync(source.FilePath, editedCropPath, outputPath, region, cancellationToken).ConfigureAwait(false);
+                _store.UpdateJob(job.Id, item => item.Progress = 94);
+                return RegisterAsset(request.ProjectId, outputPath, "edit", $"局部重绘 {DateTime.Now:MM-dd HH:mm}",
+                    new Dictionary<string, object?>
+                    {
+                        ["sourceAssetId"] = source.Id,
+                        ["sourceName"] = source.Name,
+                        ["prompt"] = request.Prompt,
+                        ["region"] = new { region.X, region.Y, region.Width, region.Height },
+                        ["jobId"] = job.Id,
+                        ["tool"] = "local-edit",
+                    });
+            }
+            finally
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+        }
+
+        throw new InvalidOperationException($"未知图像工具：{request.Tool}");
+    }
+
+    private StudioAssetDto RegisterAsset(
+        string projectId,
+        string filePath,
+        string kind,
+        string name,
+        Dictionary<string, object?> metadata)
+    {
+        var file = new FileInfo(filePath);
+        var info = new FileInfo(filePath);
+        int? width = null;
+        int? height = null;
+        try
+        {
+            var size = WorkbenchImageTools.GetDimensions(filePath);
+            width = size.Width;
+            height = size.Height;
+        }
+        catch
+        {
+            // Metadata is helpful but must not block a successful generation.
+        }
+
+        var asset = new StudioAssetRecord
+        {
+            Id = WorkbenchStore.NewId("ast"),
+            ProjectId = projectId,
+            Name = name,
+            Kind = kind,
+            FileName = file.Name,
+            FilePath = file.FullName,
+            MimeType = "image/png",
+            Width = width,
+            Height = height,
+            FileSize = info.Length,
+            Metadata = metadata,
+            CreatedAt = WorkbenchStore.Now(),
+        };
+        return _store.AddAsset(asset);
+    }
+
+    private static string Sanitize(string value)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var clean = new string(value.Select(ch => invalid.Contains(ch) ? '-' : ch).ToArray()).Trim();
+        return string.IsNullOrWhiteSpace(clean) ? "asset" : clean;
+    }
+}

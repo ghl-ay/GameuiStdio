@@ -1,7 +1,7 @@
 <Window x:Class="GameUIStudio.Host.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Game UI Studio" Height="780" Width="1200" MinHeight="700" MinWidth="1000" WindowStartupLocation="CenterScreen"
+        Title="Game UI Studio" Height="900" Width="1520" MinHeight="760" MinWidth="1120" WindowStartupLocation="CenterScreen"
         Background="#F4F1E9" Foreground="#19221B"
         FontFamily="Segoe UI Variable, Microsoft YaHei UI, Segoe UI"
         Loaded="Window_Loaded" Closing="Window_Closing">
@@ -156,6 +156,9 @@
                     <RadioButton x:Name="NavOverview" GroupName="Navigation" IsChecked="True" Tag="overview" Checked="Nav_Checked" Style="{StaticResource NavButton}">
                         <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE80F;" Style="{StaticResource NavIcon}"/><TextBlock Text="概览" VerticalAlignment="Center"/></StackPanel>
                     </RadioButton>
+                    <RadioButton x:Name="NavStudio" GroupName="Navigation" Tag="studio" Checked="Nav_Checked" Style="{StaticResource NavButton}">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8A5;" Style="{StaticResource NavIcon}"/><TextBlock Text="AI 创作台" VerticalAlignment="Center"/></StackPanel>
+                    </RadioButton>
                     <RadioButton x:Name="NavComfy" GroupName="Navigation" Tag="comfy" Checked="Nav_Checked" Style="{StaticResource NavButton}">
                         <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE950;" Style="{StaticResource NavIcon}"/><TextBlock Text="ComfyUI" VerticalAlignment="Center"/></StackPanel>
                     </RadioButton>
@@ -192,7 +195,7 @@
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <Grid Grid.Row="0" Margin="2,0,2,22">
+            <Grid x:Name="PageHeaderPanel" Grid.Row="0" Margin="2,0,2,22">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <StackPanel>
                     <TextBlock x:Name="PageTitleText" Text="概览" FontFamily="Georgia, Microsoft YaHei UI" FontSize="34" Foreground="{StaticResource InkBrush}"/>

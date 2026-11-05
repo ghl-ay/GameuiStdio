@@ -12,3 +12,7 @@ studio/**/.next/
 studio/node_modules/
 studio/**/node_modules/
 .vs/
+studio/web/dist/
+studio/web/*.tsbuildinfo
+studio/web/vite.config.js
+studio/web/vite.config.d.ts

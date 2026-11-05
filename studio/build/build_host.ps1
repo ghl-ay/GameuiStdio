@@ -7,6 +7,21 @@ param(
 $ErrorActionPreference = "Stop"
 $Studio = Split-Path -Parent $PSScriptRoot
 $Repo = Split-Path -Parent $Studio
+$Web = Join-Path $Studio "web"
+
+Push-Location $Web
+try {
+    if (Test-Path -LiteralPath (Join-Path $Web "package-lock.json")) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Web "node_modules"))) { npm ci; if ($LASTEXITCODE -ne 0) { throw "npm ci failed with $LASTEXITCODE" } }
+    } else {
+        npm install; if ($LASTEXITCODE -ne 0) { throw "npm install failed with $LASTEXITCODE" }
+    }
+    npm run build; if ($LASTEXITCODE -ne 0) { throw "Web build failed with $LASTEXITCODE" }
+}
+finally {
+    Pop-Location
+}
+
 if (-not $ClientDist) { $ClientDist = Join-Path $Studio "dist\client" }
 if (-not $Output) { $Output = Join-Path $Studio "dist\host" }
 if (-not (Test-Path -LiteralPath (Join-Path $ClientDist "catalog.json"))) {

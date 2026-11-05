@@ -5,6 +5,16 @@ Game UI Studio 由两个部分组成：
 - **Windows 主机启动器**：管理已有 ComfyUI，配置本机或局域网监听，检查 Qwen-Image 2.1，并生成客户端安装提示词。
 - **跨平台客户端安装器**：在每个使用者的 macOS 或 Windows 机器上安装 9 个 Game UI skills、image-master App 和 MCP。
 
+## AI 创作台
+
+Windows 主机新增独立的 WebView2 创作台窗口，也可在默认浏览器中打开，提供：
+
+- UI 页面、组件、九宫格、通用生图、参考构图和参考改图。
+- 项目、资产库、任务队列和历史记录。
+- BiRefNet 一键抠图、本地高质量放大、Qwen 风格重绘、框选局部重绘。
+
+工作台数据保存在 `~/.game-ui-studio/workbench/`。API 默认监听 `127.0.0.1:8191`，任务默认串行执行。
+
 ## 固定版本
 
 依赖版本记录在 `dependencies.json`：

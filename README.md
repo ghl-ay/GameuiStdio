@@ -1,8 +1,9 @@
 # Game UI Studio
 
-Game UI Studio 由两个部分组成：
+Game UI Studio 由三部分组成：
 
 - **Windows 主机启动器**：管理已有 ComfyUI，配置本机或局域网监听，检查 Qwen-Image 2.1，并生成客户端安装提示词。
+- **AI 创作台**：独立 WebView2 窗口，也可直接在浏览器打开；支持项目、资产库、串行生成队列、抠图、放大、风格重绘和局部重绘。
 - **跨平台客户端安装器**：在每个使用者的 macOS 或 Windows 机器上安装 9 个 Game UI skills、image-master App 和 MCP。
 
 ## 固定版本
@@ -41,6 +42,8 @@ python -X utf8 studio\build\build_client_bundles.py `
 
 ## 构建 Windows 主机
 
+构建脚本会先构建 `studio/web`，再发布 WPF 主机：
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File studio\build\build_host.ps1
 ```
@@ -48,6 +51,7 @@ powershell -ExecutionPolicy Bypass -File studio\build\build_host.ps1
 产物：
 
 - `studio/dist/host/GameUIStudioHost.exe`
+- `studio/dist/host/Web/`
 - `studio/dist/host/client-dist/`
 - `studio/dist/GameUIStudioHost-win-x64.zip`
 
@@ -56,10 +60,25 @@ powershell -ExecutionPolicy Bypass -File studio\build\build_host.ps1
 1. Windows 上运行 `GameUIStudioHost.exe`。
 2. 选择已有 ComfyUI 根目录。
 3. 选择“仅本机”或“局域网”，启动服务。
-4. 局域网模式点击“配置局域网防火墙”。
-5. 在客户端安装区选择目标平台和 Codex/Cursor。
-6. 点击“复制安装提示词”，粘贴到目标电脑的 AI 客户端。
-7. 安装完成后重启目标 AI 客户端。
+4. 点击左侧「AI 创作台」打开独立创作台窗口；窗口右上角可切换到默认浏览器。
+5. 在创作台中选择生成模式、填写提示词、添加参考图并提交任务。
+6. 在「资产库」和「图像工具」中继续抠图、放大、重绘或下载。
+7. 局域网模式可回到「客户端安装」生成安装提示词，让目标电脑的 AI 自动部署技能与 MCP。
+
+## AI 创作台
+
+当前支持：
+
+- UI 页面、组件、九宫格面板、通用生图、参考构图、参考改图。
+- 生成前可选择自动、FLUX 3 Klein 或 Qwen-Image 2.1。
+- 项目切换、资产库、生成历史、串行任务队列。
+- 生成完成后不会强制切换当前预览图。
+- 一键抠图（BiRefNet）。
+- 快速放大（本地高质量重采样，最高 4×）。
+- 风格重绘（Qwen-Image 2.1 参考改图）。
+- 局部重绘（框选区域裁切、AI 编辑后回贴）。
+
+创作台 API 默认监听 `127.0.0.1:8191`；端口被占用时自动改用随机端口，可通过独立窗口右上角的「浏览器打开」获取当前地址。任务默认串行执行，避免 12GB 显存同时运行多个生成任务导致 OOM。
 
 ## 客户端安装位置
 
@@ -71,7 +90,7 @@ powershell -ExecutionPolicy Bypass -File studio\build\build_host.ps1
 - ComfyUI host config: `~/.config/game-ui-comfyui/host.json`
 - 输出目录: `~/.game-ui-studio/workspace/output`
 
-所有配置文件在修改前备份到 `~/.game-ui-studio/backups/`。image-master 始终只监听 `127.0.0.1:3000`。
+AI 创作台数据默认保存在 `~/.game-ui-studio/workbench/`：项目元数据在 `workbench.json`，任务日志在 `jobs/`，图片资产在 `projects/<project-id>/assets/`。所有配置文件在修改前备份到 `~/.game-ui-studio/backups/`。image-master 始终只监听 `127.0.0.1:3000`。
 
 ## 手动客户端安装
 
@@ -121,9 +140,11 @@ Windows：
 - 首版不支持 Claude Code。
 - 不实现自动更新。
 - 不随包分发 ComfyUI、CUDA 或模型。
-- image-master 的 AI 超分、AI 抠图和 Inpaint 需要 Edge 或 Chrome。
-- 不要在公网暴露 ComfyUI 或客户端分发端口。
+- 首版「快速放大」使用本地高质量重采样，不是 Real-ESRGAN 模型超分。
+- 中文文字生成不可靠，正式 UI 建议生成无文字底板后人工排版。
+- 自由视角、3D 转换、模型训练、云端账号、社区和算力付费不在当前范围。
+- 不要在公网暴露 ComfyUI、创作台 API 或客户端分发端口。
 
 ## Repository scope
 
-This repository is self-contained for building the Windows launcher and cross-platform client installer. Skill and workflow sources are vendored from a pinned upstream commit recorded in `UPSTREAM.md`. Models, generated images and build artifacts are not committed.
+This repository is self-contained for building the Windows launcher, local AI workbench and cross-platform client installer. Skill and workflow sources are vendored from a pinned upstream commit recorded in `UPSTREAM.md`. Models, generated images and build artifacts are not committed.
