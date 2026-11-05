@@ -23,7 +23,9 @@ type IconName =
   | "settings"
   | "cpu"
   | "palette"
-  | "brush";
+  | "brush"
+  | "sun"
+  | "moon";
 
 export function Icon({
   name,
@@ -88,6 +90,10 @@ export function Icon({
       return <svg {...common}><path d="M12 3a9 9 0 0 0 0 18h1.3a2.2 2.2 0 0 0 1.7-3.7 1.9 1.9 0 0 1 1.4-3.2H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3z"/><circle cx="7.5" cy="9" r="1"/><circle cx="10" cy="6.5" r="1"/><circle cx="14" cy="6.5" r="1"/><circle cx="16.5" cy="9" r="1"/></svg>;
     case "brush":
       return <svg {...common}><path d="M14 4l6 6-9.5 9.5H4v-6.5L14 4z"/><path d="M12 6l6 6"/><path d="M4 20c2.2 0 3-1 3-2.5S6 15 4 15v5z"/></svg>;
+    case "sun":
+      return <svg {...common}><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>;
+    case "moon":
+      return <svg {...common}><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2z"/></svg>;
     default:
       return null;
   }

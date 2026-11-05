@@ -70,6 +70,7 @@ powershell -ExecutionPolicy Bypass -File studio\build\build_host.ps1
 当前支持：
 
 - UI 页面、组件、九宫格面板、通用生图、参考构图、参考改图。
+- 明亮 / 暗色双主题，可记忆上次选择；关键文字整体放大。
 - 生成前可选择自动、FLUX 3 Klein 或 Qwen-Image 2.1。
 - 项目切换、资产库、生成历史、串行任务队列。
 - 生成完成后不会强制切换当前预览图。

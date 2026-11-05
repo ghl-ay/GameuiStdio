@@ -26,8 +26,14 @@ const nav: Array<{ key: ViewKey; label: string; icon: "spark" | "grid" | "wand" 
   { key: "templates", label: "模板配方", icon: "layers", hint: "快速起步" },
 ];
 
+type Theme = "dark" | "light";
+
 export default function App() {
   const [view, setView] = useState<ViewKey>("create");
+  const [theme, setTheme] = useState<Theme>(() => {
+    const stored = window.localStorage.getItem("game-ui-studio-theme");
+    return stored === "light" || stored === "dark" ? stored : "dark";
+  });
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [projects, setProjects] = useState<StudioProject[]>([]);
   const [activeProject, setActiveProject] = useState<StudioProject | undefined>();
@@ -41,6 +47,11 @@ export default function App() {
 
   const serverReady = Boolean(health?.ok);
   const isWebView = Boolean((window as unknown as { chrome?: { webview?: unknown } }).chrome?.webview);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem("game-ui-studio-theme", theme);
+  }, [theme]);
 
   useEffect(() => {
     let cancelled = false;
@@ -216,6 +227,14 @@ export default function App() {
         <header className="topbar">
           <ProjectSwitcher projects={projects} activeProject={activeProject} onSelect={setActiveProject} onCreate={createProject} />
           <div className="topbar-right">
+            <button
+              className="top-action theme-toggle"
+              onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
+              aria-label={theme === "dark" ? "切换到明亮主题" : "切换到暗色主题"}
+            >
+              <Icon name={theme === "dark" ? "sun" : "moon"} size={16} />
+              {theme === "dark" ? "明亮" : "暗色"}
+            </button>
             <button
               className="top-action"
               onClick={async () => {

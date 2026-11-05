@@ -516,7 +516,7 @@ public partial class MainWindow : Window
         var health = await _studioRunner.GetHealthAsync();
         if (health.Ok)
         {
-            var healthyBrush = new SolidColorBrush(Color.FromRgb(46, 125, 90));
+            var healthyBrush = new SolidColorBrush(Color.FromRgb(49, 88, 214));
             SidebarStatusText.Text = "ComfyUI 可用";
             SidebarEndpointText.Text = health.ComfyUrl;
             StatusText.Text = health.Message;
@@ -531,11 +531,11 @@ public partial class MainWindow : Window
         StatusText.Text = status.Message;
         SidebarStatusText.Text = status.Message;
         OverviewHeadlineText.Text = status.Healthy ? "ComfyUI 正在运行" : status.Running ? "ComfyUI 正在启动" : "准备启动";
-        var color = status.Healthy ? Color.FromRgb(46, 125, 90) : status.Running ? Color.FromRgb(183, 121, 40) : Color.FromRgb(152, 161, 154);
+        var color = status.Healthy ? Color.FromRgb(49, 88, 214) : status.Running ? Color.FromRgb(166, 106, 36) : Color.FromRgb(139, 152, 174);
         var brush = new SolidColorBrush(color);
         StatusDot.Fill = brush;
         SidebarStatusDot.Fill = brush;
-        StatusBadge.Background = status.Healthy ? new SolidColorBrush(Color.FromRgb(234, 243, 237)) : status.Running ? new SolidColorBrush(Color.FromRgb(250, 242, 226)) : new SolidColorBrush(Color.FromRgb(239, 241, 236));
+        StatusBadge.Background = status.Healthy ? new SolidColorBrush(Color.FromRgb(234, 238, 255)) : status.Running ? new SolidColorBrush(Color.FromRgb(250, 242, 226)) : new SolidColorBrush(Color.FromRgb(237, 241, 248));
         UpdateEndpointLabels();
     }
 
@@ -552,7 +552,7 @@ public partial class MainWindow : Window
     private static void SetReadiness(TextBlock target, bool ready)
     {
         target.Text = ready ? "Ready" : "不可用";
-        target.Foreground = new SolidColorBrush(ready ? Color.FromRgb(46, 125, 90) : Color.FromRgb(179, 77, 77));
+        target.Foreground = new SolidColorBrush(ready ? Color.FromRgb(49, 88, 214) : Color.FromRgb(200, 75, 86));
     }
 
     private void OpenDataFolderButton_Click(object sender, RoutedEventArgs e) => OpenFolder(AppPaths.DataDirectory);
