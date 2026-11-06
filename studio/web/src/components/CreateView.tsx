@@ -13,6 +13,7 @@ import {
   type Viewport,
 } from "@xyflow/react";
 import type { GenerationRequest, StudioAsset, StudioTemplate, ToolRunRequest } from "../types";
+import { studioTemplates } from "../templates";
 import { kindLabel } from "./AssetCard";
 import { Spinner } from "./Common";
 import { Icon } from "./Icons";
@@ -68,6 +69,8 @@ const modelOptions: Array<{ value: GenerationRequest["model"]; label: string; ba
 
 const favoriteStorageKey = "game-ui-studio-prompt-favorites";
 const canvasStoragePrefix = "game-ui-studio-canvas-v2";
+
+const modeLabelMap = Object.fromEntries(modes.map((item) => [item.value, item.label])) as Record<string, string>;
 
 interface PromptFavorite {
   id: string;
@@ -169,21 +172,22 @@ function ImageCardNode({ data, selected }: NodeProps<ImageCanvasNode>) {
 
   return (
     <div className={`canvas-image-card ${selected ? "is-selected" : ""} ${context.activeAssetId === asset.id ? "is-active" : ""}`}>
-      <div className="canvas-image-head">
-        <span>{kindLabel(asset.kind)}</span>
-        <span>{asset.width && asset.height ? `${asset.width} × ${asset.height}` : "IMAGE"}</span>
-      </div>
       <img src={asset.fileUrl} alt={asset.name} draggable={false} loading="lazy" />
-      <div className="canvas-image-caption">{asset.name}</div>
+      {selected || context.activeAssetId === asset.id ? (
+        <div className="canvas-detail-chip nodrag nopan" onPointerDown={(event) => event.stopPropagation()}>
+          <Icon name="info" size={13} />
+          查看详情 · {kindLabel(asset.kind)}{asset.width && asset.height ? ` · ${asset.width}×${asset.height}` : ""}
+        </div>
+      ) : null}
       <div className="canvas-image-actions nodrag nopan" onPointerDown={(event) => event.stopPropagation()}>
-        <button title="用作参考图" onClick={action("reference")}><Icon name="layers" size={14} /></button>
-        <button title="生成变体" onClick={action("variant")}><Icon name="refresh" size={14} /></button>
-        <button title="一键抠图" onClick={action("cutout")}><Icon name="scissors" size={14} /></button>
-        <button title="高清放大" onClick={action("upscale")}><Icon name="grid" size={14} /></button>
-        <button title="风格调整" onClick={action("style")}><Icon name="palette" size={14} /></button>
-        <button title="生成式扩图" onClick={action("outpaint")}><Icon name="expand" size={14} /></button>
-        <button title="局部重绘" onClick={action("local-edit")}><Icon name="brush" size={14} /></button>
-        <a href={asset.fileUrl} download={asset.fileName} title="下载" onPointerDown={(event) => event.stopPropagation()}><Icon name="download" size={14} /></a>
+        <button title="用作参考图" onClick={action("reference")}><Icon name="layers" size={14} /><small>参考</small></button>
+        <button title="生成变体" onClick={action("variant")}><Icon name="refresh" size={14} /><small>变体</small></button>
+        <button title="一键抠图" onClick={action("cutout")}><Icon name="scissors" size={14} /><small>抠图</small></button>
+        <button title="高清放大" onClick={action("upscale")}><Icon name="grid" size={14} /><small>放大</small></button>
+        <button title="风格调整" onClick={action("style")}><Icon name="palette" size={14} /><small>风格</small></button>
+        <button title="生成式扩图" onClick={action("outpaint")}><Icon name="expand" size={14} /><small>扩图</small></button>
+        <button title="局部重绘" onClick={action("local-edit")}><Icon name="brush" size={14} /><small>重绘</small></button>
+        <a href={asset.fileUrl} download={asset.fileName} title="下载原图" onPointerDown={(event) => event.stopPropagation()}><Icon name="download" size={14} /><small>下载</small></a>
       </div>
     </div>
   );
@@ -266,6 +270,9 @@ function CanvasWorkspace({
   const [toolPanel, setToolPanel] = useState<{ kind: "style" | "outpaint"; assetId: string; prompt: string; ratio: string } | null>(null);
   const [toolBusy, setToolBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [inspireOpen, setInspireOpen] = useState(() => typeof window === "undefined" ? false : window.innerWidth >= 1366);
+  const [inspireTab, setInspireTab] = useState<"inspire" | "templates">("templates");
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fitOnceRef = useRef(Boolean(initialLayout?.viewport));
@@ -442,6 +449,21 @@ function CanvasWorkspace({
     focusPrompt();
   }
 
+  function clearAll() {
+    setPrompt("");
+    setNegativePrompt("");
+    setReferenceIds([]);
+    focusPrompt();
+  }
+
+  function applyTemplate(preset: StudioTemplate) {
+    setMode(preset.mode);
+    setAspect(preset.aspect);
+    setPrompt(preset.prompt);
+    setError("");
+    focusPrompt();
+  }
+
   async function generateVariation(asset: StudioAsset) {
     setActionBusy(asset.id);
     setError("");
@@ -565,30 +587,30 @@ function CanvasWorkspace({
           className="studio-flow"
         >
           <Background variant={BackgroundVariant.Dots} gap={26} size={1.2} color="var(--canvas-dot)" />
-          {!queueOpen ? <MiniMap pannable zoomable className="canvas-minimap" nodeColor={() => "#5879a5"} maskColor="rgba(7,10,16,0.62)" /> : null}
+          {!queueOpen ? <MiniMap pannable zoomable className="canvas-minimap" nodeColor={() => "#8b7cf8"} maskColor="rgba(9,10,14,0.66)" /> : null}
         </ReactFlow>
 
-        <div className="canvas-topbar">
-          <div className="canvas-topbar-group">
-            <button className={`canvas-tool-button ${libraryOpen ? "active" : ""}`} onClick={() => setLibraryOpen((value) => !value)}>
-              <Icon name="image" size={15} /> 素材
-            </button>
-            <button className="canvas-tool-button" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-              <Icon name="upload" size={15} /> {uploading ? "上传中" : "添加图片"}
-            </button>
-            <button className="canvas-tool-button" onClick={() => rf.fitView({ padding: 0.22, duration: 300 })}>
-              <Icon name="expand" size={15} /> 适配
-            </button>
-            <button className="canvas-tool-button" onClick={arrangeNodes}>
-              <Icon name="grid" size={15} /> 整理
-            </button>
-          </div>
-          <div className="canvas-topbar-group">
-            <span className={`canvas-runtime ${serverReady ? "online" : ""}`}><i />{serverReady ? "后端就绪" : "后端离线"}</span>
-            <button className={`canvas-tool-button queue-toggle ${queueOpen ? "active" : ""}`} onClick={onToggleQueue}>
-              <Icon name="history" size={15} /> 任务 {runningJobs > 0 ? <b>{runningJobs}</b> : null}
-            </button>
-          </div>
+        <div className="canvas-rail">
+          <button className={`rail-button ${libraryOpen ? "active" : ""}`} data-tip="素材库 · 拖入画布" onClick={() => setLibraryOpen((value) => !value)}>
+            <Icon name="image" size={17} />
+          </button>
+          <button className="rail-button" data-tip="添加图片" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+            <Icon name="upload" size={17} />
+          </button>
+          <button className="rail-button" data-tip="适配画布" onClick={() => rf.fitView({ padding: 0.22, duration: 300 })}>
+            <Icon name="expand" size={17} />
+          </button>
+          <button className="rail-button" data-tip="整理排列" onClick={arrangeNodes}>
+            <Icon name="grid" size={17} />
+          </button>
+          <span className="rail-divider" />
+          <button className={`rail-button ${queueOpen ? "active" : ""}`} data-tip="任务队列" onClick={onToggleQueue}>
+            <Icon name="history" size={17} />
+            {runningJobs > 0 ? <b className="rail-badge">{runningJobs}</b> : null}
+          </button>
+          <span className={`rail-status ${serverReady ? "online" : ""}`} data-tip={serverReady ? `后端就绪 · ${readyBackends.join(" + ") || "默认"}` : "后端离线 · 可在 ComfyUI 查看服务"}>
+            <i />
+          </span>
         </div>
 
         <div className="canvas-zoom-stack">
@@ -618,6 +640,46 @@ function CanvasWorkspace({
             </div>
           </aside>
         ) : null}
+
+        {inspireOpen ? (
+          <aside className="canvas-inspire-panel">
+            <header className="inspire-head">
+              <div className="inspire-tabs">
+                <button className={inspireTab === "inspire" ? "active" : ""} onClick={() => setInspireTab("inspire")}>灵感</button>
+                <button className={inspireTab === "templates" ? "active" : ""} onClick={() => setInspireTab("templates")}>模板</button>
+              </div>
+              <button className="inspire-close" onClick={() => setInspireOpen(false)}><Icon name="close" size={14} /></button>
+            </header>
+            <div className="inspire-scroll">
+              {inspireTab === "inspire" ? (
+                <>
+                  <button className="inspire-roll" onClick={inspiration}><Icon name="wand" size={14} />随机来一条灵感</button>
+                  {favorites.length ? favorites.map((favorite) => (
+                    <button key={favorite.id} className="inspire-card" onClick={() => useFavorite(favorite)} title={favorite.prompt}>
+                      <strong>{favorite.name}</strong>
+                      <small>{modeLabelMap[favorite.mode] || favorite.mode}</small>
+                    </button>
+                  )) : (
+                    <div className="inspire-empty">还没有收藏的提示词。<br />在下方输入框写好描述后，点「收藏」保存到这里。</div>
+                  )}
+                </>
+              ) : (
+                studioTemplates.map((tpl) => (
+                  <button key={tpl.id} className="inspire-card template" onClick={() => applyTemplate(tpl)}>
+                    <span className={`inspire-accent ${tpl.accent}`} />
+                    <strong>{tpl.title}</strong>
+                    <small>{tpl.subtitle}</small>
+                  </button>
+                ))
+              )}
+            </div>
+          </aside>
+        ) : (
+          <button className="canvas-inspire-toggle" onClick={() => setInspireOpen(true)}>
+            <Icon name="palette" size={17} />
+            <span>风格</span>
+          </button>
+        )}
 
         {toolPanel && toolAsset ? (
           <div className="canvas-tool-popover">
@@ -652,8 +714,26 @@ function CanvasWorkspace({
           </div>
         ) : null}
 
-        <div className="prompt-dock-wrap">
+        <div className="dock-stack">
+          <button
+            type="button"
+            className={`dock-collapse ${dockCollapsed ? "collapsed" : ""}`}
+            onClick={() => setDockCollapsed((value) => !value)}
+            aria-label={dockCollapsed ? "展开生成面板" : "收起生成面板"}
+          >
+            <Icon name="chevron" size={15} />
+          </button>
+          {!dockCollapsed ? (
           <form className="prompt-dock" onSubmit={(event) => { event.preventDefault(); void submitGeneration(); }}>
+            <div className="dock-tabs">
+              {modes.map((item) => (
+                <button type="button" key={item.value} className={mode === item.value ? "active" : ""} title={item.note} onClick={() => chooseMode(item.value)}>
+                  {item.label}
+                  {item.needsRef ? <i>需参考</i> : null}
+                </button>
+              ))}
+            </div>
+
             {referenceAssets.length ? (
               <div className="dock-reference-row">
                 <span>参考图</span>
@@ -668,7 +748,11 @@ function CanvasWorkspace({
               </div>
             ) : null}
 
-            <div className="dock-prompt-row">
+            <div className="dock-input-row">
+              <button type="button" className="dock-add-card" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+                <span className="dock-add-glyph"><Icon name="plus" size={15} /></span>
+                <small>{uploading ? "上传中" : "图片"}</small>
+              </button>
               <textarea
                 ref={promptRef}
                 value={prompt}
@@ -679,63 +763,61 @@ function CanvasWorkspace({
                     void submitGeneration();
                   }
                 }}
-                placeholder={mode === "character" ? "描述角色、服装、视角与画风。Ctrl + Enter 生成" : "输入画面描述。Ctrl + Enter 生成"}
+                placeholder={mode === "character" ? "描述角色、服装、视角与画风。Ctrl + Enter 生成" : "输入画面描述：风格、材质、构图与光线。Ctrl + Enter 生成"}
                 maxLength={2000}
               />
-              <button type="submit" className="dock-generate" disabled={!canGenerate}>
-                {submitting ? <Spinner label="提交中" /> : <><Icon name="spark" size={17} /><span>生成</span><b>{count}</b></>}
-              </button>
             </div>
 
-            <div className="dock-controls-row">
-              <div className="dock-controls-left">
-                <label className="dock-select-wrap">
-                  <span>模式</span>
-                  <select value={mode} onChange={(event) => chooseMode(event.target.value as GenerationRequest["mode"])}>
-                    {modes.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                  </select>
-                </label>
-                <label className="dock-select-wrap">
-                  <span>模型</span>
+            <div className="dock-chips-row">
+              <div className="dock-chips-left">
+                <label className="dock-chip" title="生成模型">
+                  <Icon name="cpu" size={13} />
+                  <span className="dock-chip-static">{modelReady ? selectedModel.label : `${selectedModel.label} 未就绪`}</span>
                   <select value={model} onChange={(event) => setModel(event.target.value as GenerationRequest["model"])}>
                     {modelOptions.map((item) => (
-                      <option key={item.value} value={item.value} disabled={Boolean(item.backend && !readyBackends.includes(item.backend))}>{item.label}</option>
+                      <option key={item.value} value={item.value} disabled={Boolean(item.backend && !readyBackends.includes(item.backend))}>
+                        {item.label}{item.backend && !readyBackends.includes(item.backend) ? "（未就绪）" : ""}
+                      </option>
                     ))}
                   </select>
                 </label>
-                <button type="button" className="dock-mini-button" onClick={inspiration}><Icon name="wand" size={14} /> 灵感</button>
-                <button type="button" className="dock-mini-button" onClick={saveFavorite} disabled={!prompt.trim()}><Icon name="spark" size={14} /> 收藏</button>
-                <button type="button" className={`dock-mini-button ${advanced ? "active" : ""}`} onClick={() => setAdvanced((value) => !value)}><Icon name="settings" size={14} /> 设置</button>
+                <label className="dock-chip" title="画面比例">
+                  <span className="dock-chip-static">{aspect}</span>
+                  <select value={aspect} onChange={(event) => setAspect(event.target.value)}>
+                    {aspects.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                  </select>
+                </label>
+                <label className="dock-chip" title="生成数量">
+                  <span className="dock-chip-static">×{count}</span>
+                  <select value={count} onChange={(event) => setCount(Number(event.target.value))}>
+                    <option value={1}>1</option><option value={2}>2</option><option value={3}>3</option><option value={4}>4</option>
+                  </select>
+                </label>
+                <button type="button" className="dock-chip dock-chip-button" onClick={inspiration}><Icon name="wand" size={13} />灵感</button>
+                <button type="button" className="dock-chip dock-chip-button" onClick={saveFavorite} disabled={!prompt.trim()}><Icon name="spark" size={13} />收藏</button>
+                <button type="button" className={`dock-chip dock-chip-button ${advanced ? "active" : ""}`} onClick={() => setAdvanced((value) => !value)}><Icon name="settings" size={13} />高级</button>
               </div>
-              <div className="dock-controls-right">
-                <span>{aspect} · {megapixels} MP · seed {seed}</span>
-                <button type="button" className="dock-mini-button" onClick={() => fileInputRef.current?.click()}><Icon name="plus" size={14} /> 参考图</button>
+              <div className="dock-chips-right">
+                <button type="button" className="dock-clear" onClick={clearAll}>全部清空</button>
+                <button type="submit" className="dock-generate" disabled={!canGenerate}>
+                  {submitting ? <Spinner label="提交中" /> : <><Icon name="spark" size={15} /><span>生成</span><b>×{count}</b></>}
+                </button>
               </div>
             </div>
 
-            {favorites.length ? (
-              <div className="dock-favorites">
-                {favorites.slice(0, 6).map((favorite) => <button type="button" key={favorite.id} onClick={() => useFavorite(favorite)} title={favorite.prompt}>{favorite.name}</button>)}
-              </div>
-            ) : null}
+            {needsReferenceForPrompt ? <div className="dock-error"><Icon name="alert" size={13} /> 这段描述需要参考图，请上传图片或切换到参考改图。</div> : null}
+            {error ? <div className="dock-error"><Icon name="alert" size={13} /> {error}</div> : null}
 
             {advanced ? (
               <div className="dock-advanced">
-                <div className="dock-advanced-group">
-                  <label>比例</label>
-                  <div className="dock-aspects">{aspects.map((item) => <button type="button" key={item.value} className={aspect === item.value ? "active" : ""} onClick={() => setAspect(item.value)}>{item.label}</button>)}</div>
-                </div>
-                <label>数量<select value={count} onChange={(event) => setCount(Number(event.target.value))}><option value={1}>1</option><option value={2}>2</option><option value={3}>3</option><option value={4}>4</option></select></label>
                 <label>分辨率<select value={megapixels} onChange={(event) => setMegapixels(Number(event.target.value))}><option value={0.7}>0.7 MP</option><option value={1}>1 MP</option><option value={1.2}>1.2 MP</option></select></label>
                 <label>种子<input type="number" value={seed} onChange={(event) => setSeed(Number(event.target.value))} /></label>
                 <label>步数<input type="number" min={4} max={80} value={steps} onChange={(event) => setSteps(Number(event.target.value))} /></label>
                 <label className="dock-negative">负向提示词<textarea value={negativePrompt} onChange={(event) => setNegativePrompt(event.target.value)} /></label>
               </div>
             ) : null}
-
-            {needsReferenceForPrompt ? <div className="dock-error"><Icon name="alert" size={13} /> 这段描述需要参考图，请上传图片或切换到参考改图。</div> : null}
-            {error ? <div className="dock-error"><Icon name="alert" size={13} /> {error}</div> : null}
           </form>
+          ) : null}
         </div>
 
         <input ref={fileInputRef} type="file" accept="image/*" hidden multiple onChange={(event) => {

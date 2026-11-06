@@ -204,8 +204,8 @@ export default function App() {
   }, []);
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
+    <div className={`app-shell ${view === "create" ? "rail-mode" : ""}`}>
+      <aside className={`sidebar ${view === "create" ? "is-rail" : ""}`}>
         <div className="brand-block">
           <div className="brand-glyph"><span>G</span></div>
           <div><strong>GAME UI</strong><small>STUDIO / AI WORKBENCH</small></div>
@@ -224,8 +224,7 @@ export default function App() {
         </nav>
 
         <div className="sidebar-spacer" />
-        <div className="sidebar-stats">
-          <span className="eyebrow">LOCAL RUNTIME</span>
+        <div className="sidebar-stats">          <span className="eyebrow">LOCAL RUNTIME</span>
           <div className={`runtime-card ${serverReady ? "online" : "offline"}`}>
             <span className="runtime-dot" />
             <div><strong>{serverReady ? "ComfyUI 已就绪" : "ComfyUI 未连接"}</strong><small>{health?.gpu || "等待服务状态"}</small></div>
@@ -241,7 +240,7 @@ export default function App() {
       </aside>
 
       <main className="main-shell">
-        <header className="topbar">
+        <header className={`topbar ${view === "create" ? "is-overlay" : ""}`}>
           <ProjectSwitcher projects={projects} activeProject={activeProject} onSelect={setActiveProject} onCreate={createProject} />
           <div className="topbar-right">
             <button
