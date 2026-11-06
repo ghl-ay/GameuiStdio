@@ -276,9 +276,12 @@ export function ToolsView({
     const handle = (event.target as HTMLElement).closest<HTMLElement>("[data-handle]")?.dataset.handle as ResizeHandle | undefined;
     previousRegion.current = origin;
 
+    // Shift 强制重画：即使按在选区/角点上，也从当前位置开始框一个全新选区。
+    const forceCreate = event.shiftKey;
+
     let mode: DragMode;
-    if (handle) mode = "resize";
-    else if (insideRegion(point, origin)) mode = "move";
+    if (handle && !forceCreate) mode = "resize";
+    else if (!forceCreate && insideRegion(point, origin)) mode = "move";
     else mode = "create";
 
     if (mode === "create") setRegion({ x: point.x, y: point.y, width: 0, height: 0 });
@@ -501,7 +504,7 @@ export function ToolsView({
                       </div>
 
                       <div className="selection-hint">
-                        {needsRegion ? "滚轮缩放 · 拖动框选 · 拖选区移动 · 拖角点缩放" : "滚轮缩放 · 中键拖动画布"}
+                        {needsRegion ? "滚轮缩放 · 拖动框选 · 拖选区移动 · 拖角点缩放 · Shift+拖动重画" : "滚轮缩放 · 中键拖动画布"}
                       </div>
                     </div>
                   ) : null}
