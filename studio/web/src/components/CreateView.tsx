@@ -160,7 +160,7 @@ function makeImageNode(asset: StudioAsset, position: { x: number; y: number }, s
   };
 }
 
-function ImageCardNode({ data, selected }: NodeProps<ImageCanvasNode>) {
+function ImageCardNode({ data }: NodeProps<ImageCanvasNode>) {
   const context = useContext(CanvasActionContext);
   const asset = context?.assetMap.get(data.assetId);
   if (!context || !asset) return null;
@@ -171,9 +171,9 @@ function ImageCardNode({ data, selected }: NodeProps<ImageCanvasNode>) {
   };
 
   return (
-    <div className={`canvas-image-card ${selected ? "is-selected" : ""} ${context.activeAssetId === asset.id ? "is-active" : ""}`}>
+    <div className={`canvas-image-card ${context.activeAssetId === asset.id ? "is-active" : ""}`}>
       <img src={asset.fileUrl} alt={asset.name} draggable={false} loading="lazy" />
-      {selected || context.activeAssetId === asset.id ? (
+      {context.activeAssetId === asset.id ? (
         <div className="canvas-detail-chip nodrag nopan" onPointerDown={(event) => event.stopPropagation()}>
           <Icon name="info" size={13} />
           查看详情 · {kindLabel(asset.kind)}{asset.width && asset.height ? ` · ${asset.width}×${asset.height}` : ""}
@@ -324,7 +324,7 @@ function CanvasWorkspace({
           : { x: canvasCenter.x - size.width / 2 + index * 34, y: canvasCenter.y - size.height / 2 + index * 28 };
         return makeImageNode(asset, position, index === missing.length - 1);
       });
-      return [...kept, ...additions];
+      return [...kept.map((node) => (node.selected ? { ...node, selected: false } : node)), ...additions];
     });
   }, [assets, rf, setNodes]);
 
@@ -392,6 +392,7 @@ function CanvasWorkspace({
     try {
       const asset = await onUploadReference(file);
       addReference(asset);
+      onSelectAsset(asset);
       const size = nodeDimensions(asset);
       const position = dropPoint || { x: window.innerWidth * 0.5 - size.width / 2, y: window.innerHeight * 0.45 - size.height / 2 };
       setNodes((current) => current.some((node) => node.id === asset.id) ? current : [...current, makeImageNode(asset, position, true)]);
@@ -553,6 +554,7 @@ function CanvasWorkspace({
       if (asset) {
         setNodes((current) => current.some((node) => node.id === asset.id) ? current : [...current, makeImageNode(asset, position, true)]);
         addReference(asset);
+        onSelectAsset(asset);
       }
       return;
     }
@@ -571,7 +573,7 @@ function CanvasWorkspace({
           nodes={nodes}
           nodeTypes={nodeTypes}
           onNodesChange={onNodesChange}
-          elementsSelectable={false}
+          elementsSelectable
           onNodeClick={(_, node) => {
             const asset = assetMap.get(node.id);
             if (asset) onSelectAsset(asset);
@@ -715,16 +717,27 @@ function CanvasWorkspace({
         ) : null}
 
         <div className="dock-stack">
-          <button
-            type="button"
-            className={`dock-collapse ${dockCollapsed ? "collapsed" : ""}`}
-            onClick={() => setDockCollapsed((value) => !value)}
-            aria-label={dockCollapsed ? "展开生成面板" : "收起生成面板"}
-          >
-            <Icon name="chevron" size={15} />
-          </button>
+          {dockCollapsed ? (
+            <button
+              type="button"
+              className="dock-collapse collapsed"
+              onClick={() => setDockCollapsed(false)}
+              aria-label="展开生成面板"
+            >
+              <Icon name="chevron" size={15} />
+            </button>
+          ) : null}
           {!dockCollapsed ? (
           <form className="prompt-dock" onSubmit={(event) => { event.preventDefault(); void submitGeneration(); }}>
+            <button
+              type="button"
+              className="dock-minimize"
+              onClick={() => setDockCollapsed(true)}
+              aria-label="收起生成面板"
+              title="收起面板"
+            >
+              <Icon name="chevron" size={14} />
+            </button>
             <div className="dock-tabs">
               {modes.map((item) => (
                 <button type="button" key={item.value} className={mode === item.value ? "active" : ""} title={item.note} onClick={() => chooseMode(item.value)}>

@@ -119,7 +119,7 @@ export default function App() {
           setAssets(assetList);
           const newestId = succeeded[succeeded.length - 1]?.id;
           const newest = assetList.find((asset) => asset.id === newestId);
-          if (newest) setActiveAsset((current) => current ?? newest);
+          if (newest) setActiveAsset(newest);
         }
       } catch {
         // Polling failures should not interrupt the current workflow.
@@ -204,8 +204,8 @@ export default function App() {
   }, []);
 
   return (
-    <div className={`app-shell ${view === "create" ? "rail-mode" : ""}`}>
-      <aside className={`sidebar ${view === "create" ? "is-rail" : ""}`}>
+    <div className="app-shell rail-mode">
+      <aside className="sidebar is-rail">
         <div className="brand-block">
           <div className="brand-glyph"><span>G</span></div>
           <div><strong>GAME UI</strong><small>STUDIO / AI WORKBENCH</small></div>
@@ -224,6 +224,27 @@ export default function App() {
         </nav>
 
         <div className="sidebar-spacer" />
+        <div className="rail-foot">
+          <span
+            className={`rail-foot-status ${serverReady ? "online" : ""}`}
+            data-tip={serverReady
+              ? `ComfyUI 已就绪 · ${health?.gpu || ""}`
+              : health?.message || "ComfyUI 未连接"}
+          >
+            <i />
+          </span>
+          <button
+            className="rail-foot-button"
+            data-tip={theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"}
+            onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
+            aria-label="切换主题"
+          >
+            <Icon name={theme === "dark" ? "sun" : "moon"} size={16} />
+          </button>
+          <a className="rail-foot-button" data-tip="打开 ComfyUI" href="http://127.0.0.1:8188" target="_blank" rel="noreferrer">
+            <Icon name="cpu" size={16} />
+          </a>
+        </div>
         <div className="sidebar-stats">          <span className="eyebrow">LOCAL RUNTIME</span>
           <div className={`runtime-card ${serverReady ? "online" : "offline"}`}>
             <span className="runtime-dot" />
