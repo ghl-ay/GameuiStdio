@@ -391,6 +391,8 @@ public sealed class WorkbenchStore
             AssetId = source.ToolRequest.AssetId,
             Prompt = source.ToolRequest.Prompt,
             Scale = source.ToolRequest.Scale,
+            OutpaintRatio = source.ToolRequest.OutpaintRatio,
+            Method = source.ToolRequest.Method,
             Region = source.ToolRequest.Region is null ? null : new RegionRect
             {
                 X = source.ToolRequest.Region.X,
@@ -398,6 +400,16 @@ public sealed class WorkbenchStore
                 Width = source.ToolRequest.Region.Width,
                 Height = source.ToolRequest.Region.Height,
             },
+            Boxes = source.ToolRequest.Boxes is null
+                ? null
+                : source.ToolRequest.Boxes.Select(box => new ComponentBox
+                {
+                    X = box.X,
+                    Y = box.Y,
+                    Width = box.Width,
+                    Height = box.Height,
+                    Kind = box.Kind,
+                }).ToList(),
         },
         Result = source.Result is null ? null : new JobResult
         {

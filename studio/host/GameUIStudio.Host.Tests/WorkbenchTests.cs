@@ -1,4 +1,5 @@
-﻿using GameUIStudio.Host.Services.Workbench;
+﻿using GameUIStudio.Host;
+using GameUIStudio.Host.Services.Workbench;
 using Xunit;
 
 namespace GameUIStudio.Host.Tests;
@@ -45,7 +46,7 @@ public sealed class WorkbenchStoreTests
     }
 
     [Fact]
-    public void DeleteAssetRemovesFileAndMetadata()
+    public void DeleteAssetMarksTrashedAndPurgeRemovesFile()
     {
         using var temp = new TempDirectory();
         var store = new WorkbenchStore(temp.Path);
@@ -64,7 +65,13 @@ public sealed class WorkbenchStoreTests
             CreatedAt = WorkbenchStore.Now(),
         });
 
+        // 删除是软删除：进入回收站，文件与元数据保留，仅标记 DeletedAt。
         Assert.True(store.DeleteAsset(asset.Id));
+        Assert.True(File.Exists(file));
+        Assert.NotNull(store.GetAsset(asset.Id)?.DeletedAt);
+
+        // 彻底删除才移除文件与元数据。
+        Assert.True(store.PurgeAsset(asset.Id));
         Assert.False(File.Exists(file));
         Assert.Null(store.GetAsset(asset.Id));
     }
@@ -336,5 +343,101 @@ public sealed class GenerationArgumentsTests
         Assert.Contains("--cache-device", args);
         Assert.Contains("cpu", args);
         Assert.Contains(output, args);
+    }
+}
+
+public sealed class DecomposeToolTests
+{
+    private static (WorkbenchStore Store, GenerationRunner Runner, string ProjectId, string AssetId) CreateRunner()
+    {
+        var temp = new TempDirectory();
+        var store = new WorkbenchStore(temp.Path);
+        store.Initialize();
+        var project = store.ListProjects().Single();
+        var file = Path.Combine(temp.Path, "screenshot.png");
+        File.WriteAllBytes(file, new byte[] { 1, 2, 3 });
+        var asset = store.AddAsset(new StudioAssetRecord
+        {
+            Id = WorkbenchStore.NewId("ast"),
+            ProjectId = project.Id,
+            Name = "screenshot",
+            Kind = "reference",
+            FileName = "screenshot.png",
+            FilePath = file,
+            FileSize = 3,
+            CreatedAt = WorkbenchStore.Now(),
+        });
+        var runner = new GenerationRunner(store, () => new HostConfig());
+        return (store, runner, project.Id, asset.Id);
+    }
+
+    [Fact]
+    public async Task DecomposeRequiresBoxSelection()
+    {
+        var (_, runner, projectId, assetId) = CreateRunner();
+        var request = new ToolRunRequest
+        {
+            ProjectId = projectId,
+            Tool = "decompose",
+            AssetId = assetId,
+        };
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => runner.EnqueueToolAsync(request));
+        Assert.Contains("框选", error.Message);
+    }
+
+    [Fact]
+    public async Task DecomposeNormalizesBoxesAndDefaultsToAiMethod()
+    {
+        var (_, runner, projectId, assetId) = CreateRunner();
+        var request = new ToolRunRequest
+        {
+            ProjectId = projectId,
+            Tool = "decompose",
+            AssetId = assetId,
+            Boxes = new List<ComponentBox>
+            {
+                new() { X = -0.2, Y = 0.1, Width = 1.6, Height = 0.2, Kind = "ICON" },
+            },
+        };
+
+        var job = await runner.EnqueueToolAsync(request);
+
+        var stored = job.ToolRequest!;
+        var box = Assert.Single(stored.Boxes!);
+        Assert.Equal(1, box.Width);
+        Assert.Equal(0, box.X);
+        Assert.Equal("icon", box.Kind);
+        Assert.Equal("ai", stored.Method);
+        Assert.Contains("组件拆解", job.Label);
+        Assert.Contains("图标", job.Label);
+    }
+
+    [Fact]
+    public async Task DecomposeRejectsUnknownComponentKind()
+    {
+        var (_, runner, projectId, assetId) = CreateRunner();
+        var request = new ToolRunRequest
+        {
+            ProjectId = projectId,
+            Tool = "decompose",
+            AssetId = assetId,
+            Boxes = new List<ComponentBox>
+            {
+                new() { X = 0.1, Y = 0.1, Width = 0.3, Height = 0.3, Kind = "spaceship" },
+            },
+        };
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => runner.EnqueueToolAsync(request));
+        Assert.Contains("不支持的组件类别", error.Message);
+    }
+
+    [Fact]
+    public void ComponentPromptTracesReferenceOnMagenta()
+    {
+        var prompt = GenerationRunner.BuildComponentPrompt("button");
+        Assert.Contains("game UI button", prompt);
+        Assert.Contains("FF00FF", prompt);
+        Assert.Contains("Remove any text", prompt);
     }
 }

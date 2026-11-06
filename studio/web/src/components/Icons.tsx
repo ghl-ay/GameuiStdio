@@ -29,7 +29,8 @@ export type IconName =
   | "crop"
   | "move"
   | "compare"
-  | "info";
+  | "info"
+  | "slice";
 
 export function Icon({
   name,
@@ -106,6 +107,8 @@ export function Icon({
       return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/><path d="M7 9.5L5 12l2 2.5M17 9.5l2 2.5-2 2.5"/></svg>;
     case "info":
       return <svg {...common}><circle cx="12" cy="12" r="9"/><path d="M12 8h.01"/><path d="M12 11v5"/></svg>;
+    case "slice":
+      return <svg {...common}><rect x="3" y="3" width="18" height="18" rx="2" strokeDasharray="4 3"/><path d="M12 3v5M12 16v5M3 12h5M16 12h5"/><circle cx="12" cy="12" r="1.6"/></svg>;
     default:
       return null;
   }

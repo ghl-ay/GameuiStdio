@@ -12,7 +12,12 @@ public sealed partial class GenerationRunner : IAsyncDisposable
 
     private static readonly HashSet<string> ToolModes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "cutout", "upscale", "restyle", "local-edit", "crop", "outpaint",
+        "cutout", "upscale", "restyle", "local-edit", "crop", "outpaint", "decompose",
+    };
+
+    private static readonly HashSet<string> ComponentKinds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "button", "panel", "card", "icon", "badge", "progress", "popup", "control", "currency", "character", "decoration", "background",
     };
 
     private static readonly HashSet<string> GenerationModels = new(StringComparer.OrdinalIgnoreCase)
@@ -134,6 +139,28 @@ public sealed partial class GenerationRunner : IAsyncDisposable
             throw new InvalidOperationException("源资产不存在或不属于当前项目。");
         if ((tool is "restyle" or "local-edit") && string.IsNullOrWhiteSpace(request.Prompt))
             throw new InvalidOperationException("请填写编辑描述。");
+        if (tool == "decompose" && (request.Boxes is null || request.Boxes.Count == 0))
+            throw new InvalidOperationException("请先在截图上框选至少一个组件。");
+
+        var boxes = request.Boxes is null ? null : request.Boxes.Select(box =>
+        {
+            var width = Math.Clamp(box.Width, 0.02, 1);
+            var height = Math.Clamp(box.Height, 0.02, 1);
+            var kind = (box.Kind ?? "").Trim().ToLowerInvariant();
+            if (kind.Length == 0) kind = "button";
+            if (!ComponentKinds.Contains(kind))
+                throw new InvalidOperationException($"不支持的组件类别：{box.Kind}");
+            return new ComponentBox
+            {
+                X = Math.Clamp(box.X, 0, 1 - width),
+                Y = Math.Clamp(box.Y, 0, 1 - height),
+                Width = width,
+                Height = height,
+                Kind = kind,
+            };
+        }).ToList();
+        var method = (request.Method ?? "").Trim().ToLowerInvariant();
+        if (method is not "quick") method = "ai";
 
         var job = new StudioJob
         {
@@ -141,7 +168,9 @@ public sealed partial class GenerationRunner : IAsyncDisposable
             ProjectId = request.ProjectId,
             Tool = tool,
             Status = "queued",
-            Label = ToolLabel(tool),
+            Label = tool == "decompose"
+                ? $"{ToolLabel(tool)} · {ComponentKindLabel(boxes![0].Kind)}"
+                : ToolLabel(tool),
             Progress = 0,
             ToolRequest = new ToolRunRequest
             {
@@ -151,6 +180,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
                 Prompt = string.IsNullOrWhiteSpace(request.Prompt) ? null : request.Prompt.Trim(),
                 Scale = Math.Clamp(request.Scale <= 0 ? 4 : request.Scale, 1, 8),
                 OutpaintRatio = string.IsNullOrWhiteSpace(request.OutpaintRatio) ? null : request.OutpaintRatio.Trim(),
+                Method = method,
                 Region = request.Region is null ? null : new RegionRect
                 {
                     X = Math.Clamp(request.Region.X, 0, 0.98),
@@ -158,6 +188,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
                     Width = Math.Clamp(request.Region.Width, 0.02, 1),
                     Height = Math.Clamp(request.Region.Height, 0.02, 1),
                 },
+                Boxes = boxes,
             },
             CreatedAt = WorkbenchStore.Now(),
         };
@@ -262,7 +293,25 @@ public sealed partial class GenerationRunner : IAsyncDisposable
         "local-edit" => "局部重绘",
         "crop" => "裁切",
         "outpaint" => "生成式扩图",
+        "decompose" => "组件拆解",
         _ => tool,
+    };
+
+    internal static string ComponentKindLabel(string kind) => kind switch
+    {
+        "button" => "按钮",
+        "panel" => "面板",
+        "card" => "卡片",
+        "icon" => "图标",
+        "badge" => "徽章",
+        "progress" => "进度条",
+        "popup" => "弹窗",
+        "control" => "控件",
+        "currency" => "货币",
+        "character" => "角色头像",
+        "decoration" => "装饰",
+        "background" => "背景",
+        _ => "组件",
     };
 
     private static HealthResponse CloneHealth(HealthResponse source) => new()

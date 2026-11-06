@@ -6,6 +6,9 @@
     <IsTestProject>true</IsTestProject>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 宿主工程是自包含单文件发布，这些属性会经 ProjectReference 流入，破坏框架依赖的测试宿主。 -->
+    <SelfContained>false</SelfContained>
+    <RuntimeIdentifier />
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />

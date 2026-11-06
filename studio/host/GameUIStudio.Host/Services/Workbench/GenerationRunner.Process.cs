@@ -214,6 +214,49 @@ public sealed partial class GenerationRunner
         "--force",
     };
 
+    /// <summary>组件拆解：把截图中裁出的区域重绘为干净、无文字、纯洋红底的独立 UI 组件。</summary>
+    public static string BuildComponentPrompt(string kind)
+    {
+        var subject = kind switch
+        {
+            "button" => "game UI button",
+            "panel" => "game UI panel frame",
+            "card" => "game UI item card",
+            "icon" => "game UI icon",
+            "badge" => "game UI badge emblem",
+            "progress" => "game UI progress bar",
+            "popup" => "game UI popup dialog frame",
+            "control" => "game UI control (slider, checkbox or toggle)",
+            "currency" => "game currency icon",
+            "character" => "game character portrait avatar",
+            "decoration" => "game UI decoration ornament",
+            "background" => "game UI background plate",
+            _ => "game UI component",
+        };
+        return "Use the provided reference image as the component to trace. Redraw this " + subject + " as a single complete isolated game UI component, centered with a small even margin. " +
+            "Keep its original shape, proportions, materials, colors, gradients, borders, bevels and lighting exactly consistent with the reference. " +
+            "Fill the entire background with pure magenta color (hex FF00FF), nothing else. " +
+            "Remove any text, letters and numbers from the component; keep decorative glyphs and emblems that are part of the component design itself. " +
+            "Clean crisp edges, polished 2D game asset quality, no scene, no screenshot artifacts, no watermark, no extra components.";
+    }
+
+    private static List<string> BuildComponentEditArguments(string inputPath, string prompt, string negative, string outputPath, string host) => new()
+    {
+        "qwen21-edit",
+        "--host", host,
+        "--image", inputPath,
+        "--prompt", prompt,
+        "--negative", negative,
+        "--output", outputPath,
+        "--megapixels", "1.0",
+        "--steps", "25",
+        "--seed", "42",
+        "--cache-device", "cpu",
+        "--cache-dtype", "int8",
+        "--timeout", "1200",
+        "--force",
+    };
+
     private async Task RunComfyCommandAsync(
         string jobId,
         IReadOnlyList<string> arguments,

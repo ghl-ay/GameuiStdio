@@ -8,6 +8,7 @@ import { Icon } from "./Icons";
 const filters = [
   { value: "all", label: "全部" },
   { value: "generation", label: "生成" },
+  { value: "component", label: "组件" },
   { value: "cutout", label: "抠图" },
   { value: "upscale", label: "放大" },
   { value: "edit", label: "编辑" },
@@ -179,7 +180,7 @@ export function AssetLibrary({
                         <Icon name="compare" size={16} /> 对比原图
                       </button>
                     ) : null}
-                    <AssetDownload asset={selected} className="btn btn-primary" />
+                    <AssetDownload asset={selected} className="btn"> 下载</AssetDownload>
                     <button className="btn" onClick={() => { onUseAsReference(selected); setSelected(null); }}>
                       <Icon name="layers" size={16} /> 用作参考
                     </button>

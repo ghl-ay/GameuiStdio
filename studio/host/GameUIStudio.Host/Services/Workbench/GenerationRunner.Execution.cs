@@ -352,6 +352,92 @@ public sealed partial class GenerationRunner
             }
         }
 
+        if (request.Tool == "decompose")
+        {
+            var box = request.Boxes?.FirstOrDefault()
+                ?? throw new InvalidOperationException("缺少组件框选区域。");
+            var kind = string.IsNullOrWhiteSpace(box.Kind) ? "button" : box.Kind.Trim().ToLowerInvariant();
+            var quick = string.Equals(request.Method, "quick", StringComparison.OrdinalIgnoreCase);
+            var tempRoot = Path.Combine(_store.RootDirectory, "tmp", job.Id);
+            Directory.CreateDirectory(tempRoot);
+            try
+            {
+                // 1. 裁切组件区域（裁切工具自带最小 32px 保护与边界收敛）。
+                var cropPath = Path.Combine(tempRoot, "component-crop.png");
+                _store.UpdateJob(job.Id, item => item.Progress = 8);
+                await WorkbenchImageTools.CropAsync(
+                    source.FilePath,
+                    cropPath,
+                    new RegionRect { X = box.X, Y = box.Y, Width = box.Width, Height = box.Height },
+                    cancellationToken).ConfigureAwait(false);
+
+                var componentSource = cropPath;
+                var promptUsed = request.Prompt;
+                if (!quick)
+                {
+                    // 2. 小区域先放大到可用分辨率，再走 Qwen-Image 参考重绘，得到干净的独立组件。
+                    var (cropWidth, cropHeight) = WorkbenchImageTools.GetDimensions(cropPath);
+                    var factor = Math.Clamp(512.0 / Math.Max(1, Math.Min(cropWidth, cropHeight)), 1, 8);
+                    componentSource = cropPath;
+                    if (factor > 1.01)
+                    {
+                        var preparedPath = Path.Combine(tempRoot, "component-prepared.png");
+                        await WorkbenchImageTools.UpscaleAsync(cropPath, preparedPath, factor, cancellationToken).ConfigureAwait(false);
+                        componentSource = preparedPath;
+                    }
+                    var editedPath = Path.Combine(tempRoot, "component-edited.png");
+                    var prompt = BuildComponentPrompt(kind);
+                    var negative = "text, letters, numbers, watermark, logo, screenshot, scene, photo background, complex background, jpeg artifacts, noise, cropped edges, frame border";
+                    var arguments = BuildComponentEditArguments(
+                        componentSource,
+                        prompt,
+                        negative,
+                        editedPath,
+                        $"http://127.0.0.1:{config.ComfyUiPort}");
+                    _store.UpdateJob(job.Id, item => item.Progress = 14);
+                    await RunComfyCommandAsync(job.Id, arguments, cancellationToken, progress =>
+                        _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(14 + progress * 0.62, 14, 76))).ConfigureAwait(false);
+                    if (!File.Exists(editedPath))
+                        throw new FileNotFoundException("组件重绘完成，但没有找到输出图片。", editedPath);
+                    componentSource = editedPath;
+                    promptUsed = prompt;
+                    _store.UpdateJob(job.Id, item => item.Progress = 80);
+                }
+                else
+                {
+                    _store.UpdateJob(job.Id, item => item.Progress = 55);
+                }
+
+                // 3. BiRefNet 去底，输出透明 PNG 组件。
+                await RunComfyCommandAsync(
+                    job.Id,
+                    BuildCutoutArguments(componentSource, outputPath, $"http://127.0.0.1:{config.ComfyUiPort}"),
+                    cancellationToken,
+                    progress => _store.UpdateJob(job.Id, item =>
+                        item.Progress = Math.Clamp((quick ? 58 : 80) + progress * 0.14, quick ? 58 : 80, 94))).ConfigureAwait(false);
+                if (!File.Exists(outputPath))
+                    throw new FileNotFoundException("组件抠图完成，但没有找到输出图片。", outputPath);
+
+                return RegisterAsset(request.ProjectId, outputPath, "component",
+                    $"{ComponentKindLabel(kind)}组件 {DateTime.Now:MM-dd HH:mm}",
+                    new Dictionary<string, object?>
+                    {
+                        ["sourceAssetId"] = source.Id,
+                        ["sourceName"] = source.Name,
+                        ["componentKind"] = kind,
+                        ["method"] = quick ? "quick-cutout" : "ai-redraw",
+                        ["region"] = new { box.X, box.Y, box.Width, box.Height },
+                        ["prompt"] = promptUsed,
+                        ["jobId"] = job.Id,
+                        ["tool"] = "decompose",
+                    });
+            }
+            finally
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+        }
+
         throw new InvalidOperationException($"未知图像工具：{request.Tool}");
     }
 

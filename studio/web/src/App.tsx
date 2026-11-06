@@ -15,13 +15,15 @@ import { JobQueue } from "./components/JobQueue";
 import { AssetLibrary } from "./components/AssetLibrary";
 import { ToolsView } from "./components/ToolsView";
 import { TemplatesView } from "./components/TemplatesView";
+import { DecomposeView } from "./components/DecomposeView";
 import { ProjectSwitcher } from "./components/ProjectSwitcher";
 import { Icon } from "./components/Icons";
 import { Spinner } from "./components/Common";
 
-const nav: Array<{ key: ViewKey; label: string; icon: "spark" | "grid" | "wand" | "layers"; hint: string }> = [
+const nav: Array<{ key: ViewKey; label: string; icon: "spark" | "grid" | "wand" | "layers" | "slice"; hint: string }> = [
   { key: "create", label: "AI 创作台", icon: "spark", hint: "生成与画布" },
   { key: "assets", label: "资产库", icon: "grid", hint: "浏览与管理" },
+  { key: "decompose", label: "拆解生成", icon: "slice", hint: "截图 → 组件素材" },
   { key: "tools", label: "图像工具", icon: "wand", hint: "抠图 / 放大 / 编辑" },
   { key: "templates", label: "模板配方", icon: "layers", hint: "快速起步" },
 ];
@@ -379,6 +381,9 @@ export default function App() {
               />
             ) : null}
             {view === "tools" && activeProject ? <ToolsView projectId={activeProject.id} assets={assets} onRun={runTool} preset={toolPreset} /> : null}
+            {view === "decompose" && activeProject ? (
+              <DecomposeView projectId={activeProject.id} assets={assets} onRun={runTool} onUpload={uploadReference} />
+            ) : null}
             {view === "templates" ? <TemplatesView onUse={useTemplate} /> : null}
           </div>
         )}

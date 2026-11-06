@@ -1,4 +1,4 @@
-export type ViewKey = "create" | "assets" | "tools" | "templates";
+export type ViewKey = "create" | "assets" | "tools" | "templates" | "decompose";
 
 export interface StudioProject {
   id: string;
@@ -78,14 +78,40 @@ export interface GenerationRequest {
   inputAssetIds: string[];
 }
 
+export type ComponentKind =
+  | "button"
+  | "panel"
+  | "card"
+  | "icon"
+  | "badge"
+  | "progress"
+  | "popup"
+  | "control"
+  | "currency"
+  | "character"
+  | "decoration"
+  | "background";
+
+export interface ComponentBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  kind: ComponentKind;
+}
+
 export interface ToolRunRequest {
   projectId: string;
-  tool: "cutout" | "upscale" | "restyle" | "local-edit" | "crop" | "outpaint";
+  tool: "cutout" | "upscale" | "restyle" | "local-edit" | "crop" | "outpaint" | "decompose";
   assetId: string;
   prompt?: string;
   scale?: number;
   region?: { x: number; y: number; width: number; height: number };
   outpaintRatio?: string;
+  /** decompose：组件框选区域（归一化 0-1），当前每次请求提交一个框 */
+  boxes?: ComponentBox[];
+  /** decompose：ai = Qwen 重绘后抠图（默认）；quick = 直接裁切抠图 */
+  method?: "ai" | "quick";
 }
 
 export interface StudioTemplate {

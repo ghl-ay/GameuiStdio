@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { StudioAsset } from "../types";
 import { Icon } from "./Icons";
 import { formatBytes, formatTime } from "./Common";
@@ -26,10 +27,11 @@ export function AssetCard({
   );
 }
 
-export function AssetDownload({ asset, className = "icon-btn" }: { asset: StudioAsset; className?: string }) {
+export function AssetDownload({ asset, className = "icon-btn", children }: { asset: StudioAsset; className?: string; children?: ReactNode }) {
   return (
     <a className={className} href={asset.fileUrl} download={asset.fileName} title="下载">
       <Icon name="download" size={16} />
+      {children}
     </a>
   );
 }
@@ -43,6 +45,7 @@ export function kindLabel(kind: string) {
     edit: "编辑",
     crop: "裁切",
     upload: "上传",
+    component: "组件",
   };
   return labels[kind] || kind;
 }

@@ -110,6 +110,19 @@ public sealed class ToolRunRequest
     public double Scale { get; set; } = 4;
     public RegionRect? Region { get; set; }
     public string? OutpaintRatio { get; set; }
+    /// <summary>decompose：组件框选区域（归一化 0-1）。当前每次请求携带一个框。</summary>
+    public List<ComponentBox>? Boxes { get; set; }
+    /// <summary>decompose：ai = 重绘后抠图（默认）；quick = 直接裁切抠图。</summary>
+    public string? Method { get; set; }
+}
+
+public sealed class ComponentBox
+{
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Width { get; set; }
+    public double Height { get; set; }
+    public string Kind { get; set; } = "button";
 }
 
 public sealed class RegionRect
