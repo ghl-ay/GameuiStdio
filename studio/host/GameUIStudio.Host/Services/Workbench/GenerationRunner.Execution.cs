@@ -176,18 +176,18 @@ public sealed partial class GenerationRunner
                     ? "Extend the scene naturally beyond the original frame."
                     : request.Prompt.Trim();
                 var styleHint = WorkbenchImageTools.DescribeInpaintStyle(source.FilePath);
-                var prompt = "Use the source image and grayscale mask. Extend and outpaint only the white masked border area. " +
-                    "Keep the original central image unchanged. Continue the existing scene with coherent perspective, architecture, lighting, shadows, reflections, texture and art style. " +
-                    "Requested direction: " + userPrompt + ". " + styleHint + " " +
-                    "Do not add borders, frames, panels, text, logos, UI or unrelated objects.";
+                var prompt = BuildOutpaintPrompt(userPrompt, styleHint);
                 const string negative = "border, frame, panel, letterbox, collage, text, watermark, logo, UI, duplicated subject, hard seam";
+                // 扩图同样是「创造新内容」任务：cfg 1.0 会复读输入（白边/黑边复现），提高到 2.5。
+                const double outpaintCfg = 2.5;
                 var arguments = BuildInpaintArguments(
                     basePath,
                     maskPath,
                     prompt,
                     negative,
                     generatedPath,
-                    $"http://127.0.0.1:{config.ComfyUiPort}");
+                    $"http://127.0.0.1:{config.ComfyUiPort}",
+                    outpaintCfg);
                 await RunComfyCommandAsync(job.Id, arguments, cancellationToken, progress =>
                     _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(10 + progress * 0.72, 12, 78))).ConfigureAwait(false);
                 if (!File.Exists(generatedPath)) throw new FileNotFoundException("扩图完成，但没有找到输出图片。", generatedPath);
@@ -290,10 +290,13 @@ public sealed partial class GenerationRunner
                 _store.UpdateJob(job.Id, item => item.Progress = 12);
 
                 var userPrompt = string.IsNullOrWhiteSpace(request.Prompt)
-                    ? "Replace the selected subject with the requested new subject."
+                    ? "the requested new subject"
                     : request.Prompt.Trim();
                 var removal = WantsRemoval(userPrompt);
-                var styleHint = removal ? "" : WorkbenchImageTools.DescribeInpaintStyle(source.FilePath);
+                // 替换意图用更高的 CFG 让指令真正生效（默认 1.0 时模型复读原图，真机实验定参 2.5）；
+                // 擦除意图要延续背景，保持 1.0。
+                const double replaceCfg = 2.5;
+                var cfg = removal ? 1.0 : replaceCfg;
                 var prompt = removal
                     ? "Inpaint task: erase the selected content completely. " +
                       "The mask marks the area to be replaced by the surrounding background. " +
@@ -302,24 +305,18 @@ public sealed partial class GenerationRunner
                       "Do not add any new object, character, tool, text, border, logo or watermark. " +
                       "Match the original artwork medium, lighting direction and grain. " +
                       "User request: " + userPrompt
-                    : "Use the source image and grayscale mask. Edit only the selected area. " +
-                      "Requested replacement: " + userPrompt + ". " +
-                      styleHint + " " +
-                      "The selected area must contain only the requested new subject and the existing scene elements. Remove the old subject completely. " +
-                      "Render the replacement as part of the original artwork, not as a pasted photo, isolated cutout or standalone object. " +
-                      "Match the source medium, linework, texture, stylization, lighting direction, shadows, highlights, reflections, perspective, film grain and level of detail. " +
-                      "The replacement must receive the scene's existing rim lighting and local color spill. " +
-                      "Do not restyle or brighten the whole image. Do not add a white background, blank background, neutral studio background, border, frame, panel, text, watermark, collage, UI, duplicate subject or extra objects.";
+                    : BuildInpaintReplacementPrompt(userPrompt);
                 var negative = removal
                     ? "leftover object, outline, hard edge, shadow, tool, weapon, text, watermark, border, frame, collage, duplicate subject, new character"
-                    : "duplicate subject, white background, blank background, neutral studio background, studio lighting, flat lighting, isolated cutout, border, frame, panel, text, watermark, collage";
+                    : "unchanged original, identical to source, empty background, text, watermark, border, frame, collage, duplicate subject";
                 var arguments = BuildInpaintArguments(
                     source.FilePath,
                     maskPath,
                     prompt,
                     negative,
                     generatedPath,
-                    $"http://127.0.0.1:{config.ComfyUiPort}");
+                    $"http://127.0.0.1:{config.ComfyUiPort}",
+                    cfg);
                 await RunComfyCommandAsync(job.Id, arguments, cancellationToken, progress =>
                     _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(10 + progress * 0.72, 12, 78))).ConfigureAwait(false);
                 if (!File.Exists(generatedPath)) throw new FileNotFoundException("局部重绘完成，但没有找到输出图片。", generatedPath);

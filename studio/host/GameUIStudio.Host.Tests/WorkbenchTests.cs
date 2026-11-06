@@ -1,4 +1,6 @@
-﻿using GameUIStudio.Host;
+﻿using System.Drawing;
+using System.Drawing.Imaging;
+using GameUIStudio.Host;
 using GameUIStudio.Host.Services.Workbench;
 using Xunit;
 
@@ -439,5 +441,57 @@ public sealed class DecomposeToolTests
         Assert.Contains("game UI button", prompt);
         Assert.Contains("FF00FF", prompt);
         Assert.Contains("Remove any text", prompt);
+    }
+
+    [Fact]
+    public void ZebraPromptGetsEnglishVisualKeywordHints()
+    {
+        var hinted = GenerationRunner.AppendEnglishPromptHints("生成斑马");
+        Assert.Contains("zebra", hinted);
+    }
+
+    [Fact]
+    public void ReplacementPromptDemandsVisibleChange()
+    {
+        var prompt = GenerationRunner.BuildInpaintReplacementPrompt("生成斑马");
+        Assert.Contains("must clearly change", prompt);
+        Assert.Contains("zebra", prompt);
+        Assert.DoesNotContain("exact palette", prompt);
+    }
+
+    [Fact]
+    public void OutpaintPromptAsksForSceneContinuationNotWhiteBorder()
+    {
+        var prompt = GenerationRunner.BuildOutpaintPrompt("自然延续原图场景", "dominant colors #A22921");
+        Assert.Contains("masked border region", prompt);
+        Assert.Contains("自然延续原图场景", prompt);
+        Assert.DoesNotContain("white masked border", prompt);
+    }
+
+    [Fact]
+    public async Task PrepareOutpaintMirrorsEdgesIntoBorder()
+    {
+        using var temp = new TempDirectory();
+        var sourcePath = Path.Combine(temp.Path, "src.png");
+        using (var src = new Bitmap(64, 64, PixelFormat.Format32bppArgb))
+        {
+            for (var y = 0; y < 64; y++)
+                for (var x = 0; x < 64; x++)
+                    src.SetPixel(x, y, Color.FromArgb(255, (x * 4) % 256, (y * 4) % 256, 99));
+            src.Save(sourcePath, ImageFormat.Png);
+        }
+        var basePath = Path.Combine(temp.Path, "base.png");
+        var maskPath = Path.Combine(temp.Path, "mask.png");
+
+        var layout = await WorkbenchImageTools.PrepareOutpaintAsync(sourcePath, basePath, maskPath, "16:9", CancellationToken.None);
+
+        Assert.Equal(120, layout.Width);
+        var padX = layout.SourceRect.X;
+        Assert.Equal(28, padX);
+        using var baseImage = new Bitmap(basePath);
+        // 左侧扩展带是水平镜像：dest x=5 ← src x=padX-1-5=22（紧邻源边的列镜像第 0 列）；中心 1:1 保留源图。
+        var mirroredPx = padX - 1 - 5;
+        Assert.InRange(baseImage.GetPixel(5, 32).R, (mirroredPx * 4) % 256 - 2, (mirroredPx * 4) % 256 + 2);
+        Assert.InRange(baseImage.GetPixel(30, 32).R, (2 * 4) % 256 - 2, (2 * 4) % 256 + 2);
     }
 }

@@ -11,6 +11,9 @@ public sealed partial class GenerationRunner
         ("角色设计", "character design"), ("角色立绘", "full-body character illustration"), ("立绘", "full-body character illustration"),
         ("角色", "character"), ("人物", "character"), ("主角", "main character"), ("NPC", "NPC"),
         ("小鸡", "chick"), ("小鸭", "duckling"), ("猫", "cat"), ("狗", "dog"), ("龙", "dragon"),
+        ("斑马", "zebra, black-and-white striped animal"), ("长颈鹿", "giraffe"), ("大象", "elephant"),
+        ("狮子", "lion"), ("老虎", "tiger"), ("熊猫", "panda"), ("兔子", "rabbit"), ("恐龙", "dinosaur"),
+        ("独角兽", "unicorn"), ("凤凰", "phoenix"), ("鲨鱼", "shark"), ("鲸鱼", "whale"),
         ("机器人", "robot"), ("机甲", "mecha"), ("战斗机", "fighter jet"), ("飞机", "aircraft"),
         ("战士", "warrior"), ("骑士", "knight"), ("法师", "mage"), ("弓箭手", "archer"), ("忍者", "ninja"), ("海盗", "pirate"),
         ("篮球", "basketball"), ("足球", "soccer ball"), ("剑", "sword"), ("盾牌", "shield"),
@@ -181,7 +184,7 @@ public sealed partial class GenerationRunner
         "--force",
     };
 
-    private static List<string> BuildInpaintArguments(string inputPath, string maskPath, string prompt, string negative, string outputPath, string host) => new()
+    private static List<string> BuildInpaintArguments(string inputPath, string maskPath, string prompt, string negative, string outputPath, string host, double cfg = 1.0) => new()
     {
         "qwen21-inpaint",
         "--host", host,
@@ -192,11 +195,43 @@ public sealed partial class GenerationRunner
         "--output", outputPath,
         "--steps", "30",
         "--seed", "7",
+        "--cfg", cfg.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
         "--cache-device", "cpu",
         "--cache-dtype", "int8",
         "--timeout", "1200",
         "--force",
     };
+
+    /// <summary>
+    /// 扩图提示词：原来的 "white masked border area" 会被图像条件模型按字面理解成
+    /// 「把边框涂白」（真机复现：左右扩展带 83% 纯白像素），改为描述场景延伸意图。
+    /// </summary>
+    public static string BuildOutpaintPrompt(string userPrompt, string styleHint)
+    {
+        var text = (userPrompt ?? "").Trim();
+        return "Outpainting task: fill the masked border region around the original image with a natural continuation of the scene. " +
+            "Keep the original central image exactly unchanged. " +
+            "Continue the existing scene outward with coherent perspective, architecture, lighting, shadows, reflections, texture and art style, as if the camera captured a wider view of the same moment. " +
+            "Requested direction: " + text + ". " + styleHint + " " +
+            "The masked border must become a seamless part of the scene, never plain, white, black or letterboxed. " +
+            "Do not add borders, frames, panels, text, logos, UI or unrelated objects.";
+    }
+
+    /// <summary>
+    /// 局部重绘「替换」意图的提示词：用户指令前置、要求选区明显变化，
+    /// 压缩「保持原样」类描述。原模板把指令埋在长段落里且 CFG=1.0，
+    /// 模型会复读原图（真机实验：cfg1.0 差异 2.8/255，cfg2.5 出完整主体）。
+    /// </summary>
+    public static string BuildInpaintReplacementPrompt(string userPrompt)
+    {
+        var text = AppendEnglishPromptHints((userPrompt ?? "").Trim());
+        return "Inpainting task: replace the content of the masked area with the requested subject. " +
+            "The masked area must clearly change: the requested subject must be prominent, complete and unmistakable. " +
+            "User request: " + text + ". " +
+            "Blend the new subject into the scene: match the original artwork medium, linework, lighting direction, shadows and grain. " +
+            "Keep pixels outside the mask exactly unchanged. " +
+            "Do not restyle or brighten the whole image. Do not add text, watermark, logo, border, frame, panel, UI or unrelated objects.";
+    }
 
     private static List<string> BuildEditArguments(string inputPath, string prompt, string outputPath, string host) => new()
     {

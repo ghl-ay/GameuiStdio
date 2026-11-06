@@ -294,13 +294,31 @@ public static class WorkbenchImageTools
             var (width, height, sourceRect) = CalculateOutpaintLayout(source.Width, source.Height, ratio);
             using var baseImage = new Bitmap(width, height, PixelFormat.Format32bppArgb);
             using (var graphics = Graphics.FromImage(baseImage))
-            using (var attributes = new ImageAttributes())
             {
                 graphics.CompositingMode = CompositingMode.SourceCopy;
-                graphics.CompositingQuality = CompositingQuality.HighQuality;
                 graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                attributes.SetWrapMode(WrapMode.TileFlipXY);
-                graphics.DrawImage(source, new Rectangle(0, 0, width, height), 0, 0, source.Width, source.Height, GraphicsUnit.Pixel, attributes);
+                // 扩展区用镜像瓦片填充：整图拉伸会把主体压扁复制到边框（模型会照抄这种坏先验），
+                // 镜像能延续边缘结构，给模型一个自然可延展的起点。
+                var tilesLeft = (int)Math.Ceiling(sourceRect.X / (double)source.Width);
+                var tilesRight = (int)Math.Ceiling((width - sourceRect.X) / (double)source.Width);
+                var tilesUp = (int)Math.Ceiling(sourceRect.Y / (double)source.Height);
+                var tilesDown = (int)Math.Ceiling((height - sourceRect.Y) / (double)source.Height);
+                for (var ty = -tilesUp; ty <= tilesDown; ty++)
+                {
+                    for (var tx = -tilesLeft; tx <= tilesRight; tx++)
+                    {
+                        if (tx == 0 && ty == 0) continue;
+                        var flipX = Mod(tx, 2) == 1 ? -1 : 1;
+                        var flipY = Mod(ty, 2) == 1 ? -1 : 1;
+                        var state = graphics.Save();
+                        graphics.TranslateTransform(
+                            sourceRect.X + tx * source.Width + (flipX < 0 ? source.Width : 0),
+                            sourceRect.Y + ty * source.Height + (flipY < 0 ? source.Height : 0));
+                        graphics.ScaleTransform(flipX, flipY);
+                        graphics.DrawImage(source, 0, 0);
+                        graphics.Restore(state);
+                    }
+                }
                 graphics.DrawImage(source, sourceRect);
             }
             baseImage.Save(basePath, ImageFormat.Png);
@@ -476,8 +494,13 @@ public static class WorkbenchImageTools
         _ => "crimson",
     };
 
-    private static Rectangle ToRectangle(int width, int height, RegionRect region, int minimumSize)
+    /// <summary>周期镜像取模：负数瓦片序号也能得到正确的 0/1 交替。</summary>
+    private static int Mod(int value, int modulus)
     {
+        return ((value % modulus) + modulus) % modulus;
+    }
+
+    private static Rectangle ToRectangle(int width, int height, RegionRect region, int minimumSize)    {
         var x = (int)Math.Round(Math.Clamp(region.X, 0, 0.99) * width);
         var y = (int)Math.Round(Math.Clamp(region.Y, 0, 0.99) * height);
         var w = (int)Math.Round(Math.Clamp(region.Width, 0.02, 1) * width);
