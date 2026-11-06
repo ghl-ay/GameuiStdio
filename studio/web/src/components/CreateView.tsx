@@ -347,13 +347,38 @@ function CanvasWorkspace({
 
       const canvasCenter = rf.screenToFlowPosition({ x: window.innerWidth * 0.52, y: window.innerHeight * 0.48 });
       const useGrid = kept.length === 0;
-      const additions = missing.map((asset, index) => {
-        const size = nodeDimensions(asset);
-        const position = useGrid
+      // 新批次按网格摆放（最多 3 列），若压到已有节点则向下（再向右）平移找空位
+      const sizes = missing.map(nodeDimensions);
+      const gap = 36;
+      const cellWidth = Math.max(...sizes.map((size) => size.width)) + gap;
+      const cellHeight = Math.max(...sizes.map((size) => size.height)) + gap;
+      const columns = missing.length > 1 ? Math.min(3, missing.length) : 1;
+      const batchWidth = columns * cellWidth - gap;
+      const batchHeight = Math.ceil(missing.length / columns) * cellHeight - gap;
+      let origin = { x: canvasCenter.x - batchWidth / 2, y: canvasCenter.y - batchHeight / 2 };
+      if (!useGrid) {
+        const overlapsExisting = (point: { x: number; y: number }) => kept.some((node) => {
+          const width = (typeof node.style?.width === "number" ? node.style.width : node.measured?.width) || 320;
+          const height = (typeof node.style?.height === "number" ? node.style.height : node.measured?.height) || 260;
+          return point.x < node.position.x + width + 24
+            && point.x + batchWidth > node.position.x - 24
+            && point.y < node.position.y + height + 24
+            && point.y + batchHeight > node.position.y - 24;
+        });
+        for (let row = 1; row <= 24 && overlapsExisting(origin); row += 1) {
+          origin = { x: canvasCenter.x - batchWidth / 2, y: canvasCenter.y - batchHeight / 2 + row * (batchHeight + gap) };
+        }
+        for (let column = 1; column <= 24 && overlapsExisting(origin); column += 1) {
+          origin = { x: canvasCenter.x - batchWidth / 2 + column * (batchWidth + gap), y: canvasCenter.y - batchHeight / 2 };
+        }
+      }
+      const additions = missing.map((asset, index) => makeImageNode(
+        asset,
+        useGrid
           ? { x: 90 + (index % 4) * 360, y: 100 + Math.floor(index / 4) * 390 }
-          : { x: canvasCenter.x - size.width / 2 + index * 34, y: canvasCenter.y - size.height / 2 + index * 28 };
-        return makeImageNode(asset, position, index === missing.length - 1);
-      });
+          : { x: origin.x + (index % columns) * cellWidth, y: origin.y + Math.floor(index / columns) * cellHeight },
+        index === missing.length - 1,
+      ));
       return [...kept.map((node) => (node.selected ? { ...node, selected: false } : node)), ...additions];
     });
   }, [assets, hiddenIds, rf, setNodes]);
