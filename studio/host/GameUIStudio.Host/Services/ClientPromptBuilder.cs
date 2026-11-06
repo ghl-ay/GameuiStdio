@@ -41,7 +41,7 @@ public sealed class ClientPromptBuilder
             unpack = $"mkdir -p /tmp/game-ui-studio-client && unzip -q /tmp/{entry.Archive} -d /tmp/game-ui-studio-client";
             install = "cd /tmp/game-ui-studio-client\n" +
                       "chmod +x install.sh runtime/bun/bun runtime/uv/uv\n" +
-                      $"bash install.sh --client {client} --comfyui-url '{uri.GetLeftPart(UriPartial.Authority)}{uri.AbsolutePath.TrimEnd('/')}' --non-interactive";
+                      $"bash install.sh --client {client} --comfyui-url '{uri.GetLeftPart(UriPartial.Authority)}{uri.AbsolutePath.TrimEnd('/')}' --studio-url 'http://127.0.0.1:8191' --non-interactive";
         }
         else
         {
@@ -49,7 +49,7 @@ public sealed class ClientPromptBuilder
                        $"Get-FileHash \"$env:TEMP\\{entry.Archive}\" -Algorithm SHA256";
             unpack = $"Expand-Archive -LiteralPath \"$env:TEMP\\{entry.Archive}\" -DestinationPath \"$env:TEMP\\game-ui-studio-client\" -Force";
             install = "Set-Location \"$env:TEMP\\game-ui-studio-client\"\n" +
-                      $".\\install.ps1 --client {client} --comfyui-url '{uri.GetLeftPart(UriPartial.Authority)}{uri.AbsolutePath.TrimEnd('/')}' --non-interactive";
+                      $".\\install.ps1 --client {client} --comfyui-url '{uri.GetLeftPart(UriPartial.Authority)}{uri.AbsolutePath.TrimEnd('/')}' --studio-url 'http://127.0.0.1:8191' --non-interactive";
         }
 
         var text = $"""
@@ -67,10 +67,10 @@ public sealed class ClientPromptBuilder
 1. 下载安装包并校验 SHA256。结果不一致时立即停止，不要继续安装。
 2. 解压到临时目录。
 3. 执行包内固定安装器；不要手工复制 skill、不要从其他仓库重新下载、不要全局覆盖 MCP 配置。
-4. 安装器需要合并 Codex/Cursor 配置时，只允许替换 `image-master` 条目并保留其他 MCP、模型、项目配置。
+4. 安装器需要合并 Codex/Cursor 配置时，只允许替换 `image-master` 和 `game-ui-studio` 条目并保留其他 MCP、模型、项目配置。
 5. image-master 必须只监听 `127.0.0.1:3000`，不要改成 `0.0.0.0`。
 6. 安装完成后，把安装器输出的 JSON 原样汇总给我；如果失败，报告失败阶段和完整错误。
-7. 不要结束在“已安装”：必须确认 report.ok=true、Python 依赖检查通过、image-master 核心工具检查通过、ComfyUI 自检通过。
+7. 不要结束在“已安装”：必须确认 report.ok=true、Python 依赖检查通过、image-master 核心工具检查通过、game-ui-studio MCP 已写入配置、ComfyUI 自检通过。
 
 下载与校验：
 ```text

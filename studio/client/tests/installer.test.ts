@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtempSync } from "node:fs";
 import {
+  buildGameUiStudioMcpConfig,
   buildMcpServerConfig,
   detectBrowserChannel,
   mergeCodexConfig,
@@ -61,6 +62,18 @@ describe("client config merging", () => {
 
   test("invalid cursor JSON is rejected", () => {
     expect(() => mergeCursorConfig("{", mcp)).toThrow("invalid JSON");
+  });
+
+  test("merge installs both Game UI Studio MCP servers", () => {
+    const studioMcp = buildGameUiStudioMcpConfig("/tmp/studio");
+    const merged = mergeCodexConfig('[mcp_servers.other]\ncommand = "other"\n', [mcp, studioMcp]);
+    expect(merged).toContain("[mcp_servers.other]");
+    expect(merged).toContain("[mcp_servers.image-master]");
+    expect(merged).toContain("[mcp_servers.game-ui-studio]");
+    expect(merged).toContain("GAME_UI_STUDIO_API_URL");
+    const cursor = JSON.parse(mergeCursorConfig("{}", [mcp, studioMcp]));
+    expect(cursor.mcpServers["image-master"]).toBeDefined();
+    expect(cursor.mcpServers["game-ui-studio"].command).toBe(studioMcp.command);
   });
 });
 
@@ -158,6 +171,9 @@ describe("client paths and environment", () => {
     expect(config.env.IMAGE_MASTER_BASE_URL).toBe("http://127.0.0.1:3000");
     expect(config.env.IMAGE_MASTER_BROWSER_CHANNEL).toBe("chrome");
     expect(config.env.IMAGE_MASTER_AUTOSTART).toBe("false");
+    const studio = buildGameUiStudioMcpConfig("/tmp/studio", "http://127.0.0.1:8191/");
+    expect(studio.name).toBe("game-ui-studio");
+    expect(studio.env.GAME_UI_STUDIO_API_URL).toBe("http://127.0.0.1:8191");
   });
 
   test("detects browser channel in order", () => {
@@ -182,6 +198,7 @@ describe("dry run", () => {
       "src/installer.ts",
       "src/types.ts",
       "mcp/image-master-mcp.ts",
+      "mcp/game-ui-studio-mcp.ts",
       "image-master/mcp/server.ts",
       "skills/game-ui-comfyui/SKILL.md",
       "fixture/pixel.png",

@@ -107,6 +107,16 @@ public partial class MainWindow : Window
         _studioRunner = new GenerationRunner(_studioStore, () => _config);
         await _studioRunner.StartAsync();
         AppendLog($"Workbench: {_studioStore.RootDirectory}");
+        try
+        {
+            _studioServer = new StudioServer(_studioStore, _studioRunner);
+            await _studioServer.StartAsync();
+            AppendLog($"Workbench server: {_studioServer.Url}");
+        }
+        catch (Exception error)
+        {
+            AppendLog($"Workbench server auto-start failed: {error.Message}");
+        }
     }
 
     private void PopulateControls()

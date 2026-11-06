@@ -6,6 +6,10 @@
 
 ### Added
 
+- 新增 `game-ui-studio` stdio MCP Server，Agent 可调用项目、资产、生成、任务和图像工具 API。
+- MCP 新增 `studio_optimize_prompt`，支持本地结构化提示词改写及可选 OpenAI 兼容云端模型。
+- 客户端安装器会同时注册 `image-master` 与 `game-ui-studio` MCP，并保留其他 MCP 配置。
+- Host 启动时自动启动创作台 API，并写入 `~/.game-ui-studio/workbench/runtime.json`。
 - `game-ui-comfyui` 执行层：真实调用本机 ComfyUI 的 FLUX 3 Klein 与 BiRefNet，支持整屏、组件、九宫格、参考图、灰模布局、抠图和批量生成。
 - ComfyUI API 适配器、项目运行时 bootstrap、自包含 Codex skill bundle 与生成清单示例。
 - Qwen-Image 2.1 INT8 文生图与多参考编辑后端，含官方 ComfyUI 工作流、低显存 KV cache 配置和实际生成测试。

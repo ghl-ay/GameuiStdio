@@ -4,7 +4,7 @@ Game UI Studio 由三部分组成：
 
 - **Windows 主机启动器**：管理已有 ComfyUI，配置本机或局域网监听，检查 Qwen-Image 2.1，并生成客户端安装提示词。
 - **AI 创作台**：独立 WebView2 窗口，也可直接在浏览器打开；支持项目、资产库、串行生成队列、抠图、放大、风格重绘和局部重绘。
-- **跨平台客户端安装器**：在每个使用者的 macOS 或 Windows 机器上安装 9 个 Game UI skills、image-master App 和 MCP。
+- **跨平台客户端安装器**：在每个使用者的 macOS 或 Windows 机器上安装 9 个 Game UI skills、image-master App，以及 image-master 与 Game UI Studio 两个 MCP。
 
 ## 固定版本
 
@@ -86,6 +86,27 @@ powershell -ExecutionPolicy Bypass -File studio\build\build_host.ps1
 
 创作台 API 默认监听 `127.0.0.1:8191`；端口被占用时自动改用随机端口，可通过独立窗口右上角的「浏览器打开」获取当前地址。任务默认串行执行，避免 12GB 显存同时运行多个生成任务导致 OOM。
 
+## Agent MCP
+
+Game UI Studio 会随 Host 自动启动本地 API，并把实际地址写入 `~/.game-ui-studio/workbench/runtime.json`。安装器会向 Codex/Cursor 注册 `game-ui-studio` MCP，Agent 可直接调用：
+
+- `studio_health` / `studio_capabilities`
+- 项目与资产 CRUD、上传与下载
+- `studio_generate_image`
+- `studio_run_image_tool`
+- `studio_list_jobs` / `studio_get_job` / `studio_wait_job` / `studio_cancel_job`
+- `studio_optimize_prompt`
+
+删除资产和取消任务必须显式传入 `confirm=true`。API 仍只监听 `127.0.0.1`。
+
+`studio_optimize_prompt` 默认使用本地结构化改写；配置以下环境变量后会调用 OpenAI 兼容的云端模型：
+
+```text
+GAME_UI_STUDIO_LLM_BASE_URL=https://your-endpoint/v1
+GAME_UI_STUDIO_LLM_API_KEY=...
+GAME_UI_STUDIO_LLM_MODEL=...
+```
+
 ## 客户端安装位置
 
 - Studio runtime: `~/.game-ui-studio/`
@@ -96,7 +117,7 @@ powershell -ExecutionPolicy Bypass -File studio\build\build_host.ps1
 - ComfyUI host config: `~/.config/game-ui-comfyui/host.json`
 - 输出目录: `~/.game-ui-studio/workspace/output`
 
-AI 创作台数据默认保存在 `~/.game-ui-studio/workbench/`：项目元数据在 `workbench.json`，任务日志在 `jobs/`，图片资产在 `projects/<project-id>/assets/`。所有配置文件在修改前备份到 `~/.game-ui-studio/backups/`。image-master 始终只监听 `127.0.0.1:3000`。
+AI 创作台数据默认保存在 `~/.game-ui-studio/workbench/`：项目元数据在 `workbench.json`，任务日志在 `jobs/`，图片资产在 `projects/<project-id>/assets/`。所有配置文件在修改前备份到 `~/.game-ui-studio/backups/`。image-master 始终只监听 `127.0.0.1:3000`，Game UI Studio API 始终只监听 `127.0.0.1`。
 
 ## 手动客户端安装
 
@@ -118,6 +139,7 @@ Windows:
 ```text
 --client codex|cursor|both|auto
 --comfyui-url URL
+--studio-url URL
 --home DIR
 --force
 --dry-run

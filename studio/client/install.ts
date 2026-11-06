@@ -15,6 +15,7 @@ export function parseArgs(argv: string[]): InstallOptions {
   let dryRun = false;
   let nonInteractive = false;
   let browserProxy: string | undefined;
+  let studioUrl: string | undefined;
   let skipDependencies = false;
   let skipSelfCheck = false;
   let uninstall = false;
@@ -30,6 +31,8 @@ export function parseArgs(argv: string[]): InstallOptions {
       home = resolve(argv[++index] ?? homedir());
     } else if (arg === "--browser-proxy") {
       browserProxy = argv[++index];
+    } else if (arg === "--studio-url") {
+      studioUrl = argv[++index];
     } else if (arg === "--force") {
       force = true;
     } else if (arg === "--dry-run") {
@@ -45,7 +48,7 @@ export function parseArgs(argv: string[]): InstallOptions {
     } else if (arg === "--allow-python-download") {
       allowPythonDownload = true;
     } else if (arg === "-h" || arg === "--help") {
-      console.log("Usage: bun install.ts --client codex|cursor|both|auto --comfyui-url URL [--home DIR] [--force] [--dry-run] [--non-interactive] [--browser-proxy URL] [--uninstall] [--allow-python-download]");
+      console.log("Usage: bun install.ts --client codex|cursor|both|auto --comfyui-url URL [--studio-url URL] [--home DIR] [--force] [--dry-run] [--non-interactive] [--browser-proxy URL] [--uninstall] [--allow-python-download]");
       process.exit(0);
     } else {
       throw new Error(`unknown argument: ${arg}`);
@@ -67,6 +70,7 @@ export function parseArgs(argv: string[]): InstallOptions {
     uninstall,
     allowPythonDownload,
     browserProxy,
+    studioUrl,
     skipDependencies,
     skipSelfCheck,
   };

@@ -219,6 +219,12 @@ public sealed class StudioServer : IAsyncDisposable
         var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses;
         Url = addresses?.FirstOrDefault()?.Replace("://[::]:", "://127.0.0.1:", StringComparison.Ordinal) ?? "http://127.0.0.1";
         _app = app;
+        try
+        {
+            var runtimePath = Path.Combine(_store.RootDirectory, "runtime.json");
+            File.WriteAllText(runtimePath, JsonSerializer.Serialize(new { url = Url, pid = Environment.ProcessId, startedAt = DateTimeOffset.Now }, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
     }
 
     private static bool IsPortAvailable(int port)

@@ -23,8 +23,7 @@ import type {
   McpServerConfig,
 } from "./types";
 
-const CODEX_MARKER_START = "# >>> game-ui-studio image-master >>>";
-const CODEX_MARKER_END = "# <<< game-ui-studio image-master <<<";
+const MANAGED_MCP_SERVERS = ["image-master", "game-ui-studio"] as const;
 const REQUIRED_SKILLS = [
   "game-ui-asset-pipeline",
   "game-ui-comfyui",
@@ -65,6 +64,11 @@ export function normalizeComfyUrl(value: string): string {
   return parsed.toString().replace(/\/$/, "");
 }
 
+export function normalizeStudioUrl(value: string): string {
+  const normalized = normalizeComfyUrl(value);
+  return normalized || "http://127.0.0.1:8191";
+}
+
 export function resolveClientTargets(home: string, client: InstallOptions["client"]): ClientTarget[] {
   let kinds: ClientKind[];
   if (client === "both") {
@@ -98,50 +102,72 @@ export function toTomlString(value: string): string {
   return JSON.stringify(value);
 }
 
+function serverName(config: McpServerConfig): string {
+  return config.name ?? "image-master";
+}
+
+function markerStart(name: string): string {
+  return `# >>> game-ui-studio ${name} >>>`;
+}
+
+function markerEnd(name: string): string {
+  return `# <<< game-ui-studio ${name} <<<`;
+}
+
 export function renderCodexMcpBlock(config: McpServerConfig): string {
+  const name = serverName(config);
   const envLines = Object.entries(config.env)
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([key, value]) => `${key} = ${toTomlString(value)}`);
   return [
-    CODEX_MARKER_START,
-    "[mcp_servers.image-master]",
+    markerStart(name),
+    `[mcp_servers.${name}]`,
     `command = ${toTomlString(config.command)}`,
     `args = [${config.args.map(toTomlString).join(", ")}]`,
     `startup_timeout_sec = ${config.startup_timeout_sec ?? 120}`,
     "",
-    "[mcp_servers.image-master.env]",
+    `[mcp_servers.${name}.env]`,
     ...envLines,
-    CODEX_MARKER_END,
+    markerEnd(name),
   ].join("\n");
 }
 
-function stripImageMasterTomlSections(text: string): string[] {
+function stripManagedTomlSections(text: string): string[] {
   const output: string[] = [];
   let skipping = false;
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim() === CODEX_MARKER_START || line.trim() === CODEX_MARKER_END) continue;
+    if (MANAGED_MCP_SERVERS.some((name) => line.trim() === markerStart(name) || line.trim() === markerEnd(name))) continue;
     const table = /^\s*\[([^\]]+)\]\s*$/.exec(line);
     if (table) {
       const name = table[1].trim();
-      skipping = name === "mcp_servers.image-master" || name.startsWith("mcp_servers.image-master.");
+      skipping = MANAGED_MCP_SERVERS.some((server) => name === `mcp_servers.${server}` || name.startsWith(`mcp_servers.${server}.`));
     }
     if (!skipping) output.push(line);
   }
   return output;
 }
 
-export function mergeCodexConfig(existing: string, config: McpServerConfig): string {
-  const markerPattern = new RegExp(
-    `${CODEX_MARKER_START.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?${CODEX_MARKER_END.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
-    "g",
-  );
-  const withoutMarked = existing.replace(markerPattern, "");
-  const preserved = stripImageMasterTomlSections(withoutMarked).join("\n").trimEnd();
-  const block = renderCodexMcpBlock(config);
-  return `${preserved}${preserved ? "\n\n" : ""}${block}\n`;
+function withoutManagedMarkers(existing: string): string {
+  let text = existing;
+  for (const name of MANAGED_MCP_SERVERS) {
+    const pattern = new RegExp(
+      `${markerStart(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?${markerEnd(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+      "g",
+    );
+    text = text.replace(pattern, "");
+  }
+  return text;
 }
 
-export function mergeCursorConfig(existing: string, config: McpServerConfig): string {
+export function mergeCodexConfig(existing: string, input: McpServerConfig | McpServerConfig[]): string {
+  const configs = Array.isArray(input) ? input : [input];
+  const preserved = stripManagedTomlSections(withoutManagedMarkers(existing)).join("\n").trimEnd();
+  const blocks = configs.map(renderCodexMcpBlock).join("\n\n");
+  return `${preserved}${preserved ? "\n\n" : ""}${blocks}\n`;
+}
+
+export function mergeCursorConfig(existing: string, input: McpServerConfig | McpServerConfig[]): string {
+  const configs = Array.isArray(input) ? input : [input];
   let parsed: Record<string, unknown> = {};
   if (existing.trim()) {
     try {
@@ -154,20 +180,15 @@ export function mergeCursorConfig(existing: string, config: McpServerConfig): st
   if (servers !== undefined && (servers === null || typeof servers !== "object" || Array.isArray(servers))) {
     throw new Error("Cursor config field mcpServers must be an object");
   }
-  parsed.mcpServers = {
-    ...(servers as Record<string, unknown> | undefined),
-    "image-master": config,
-  };
+  const mergedServers = { ...(servers as Record<string, unknown> | undefined) };
+  for (const config of configs) mergedServers[serverName(config)] = config;
+  parsed.mcpServers = mergedServers;
   return JSON.stringify(parsed, null, 2) + "\n";
 }
 
 export function removeImageMasterFromCodex(existing: string): string {
-  const markerPattern = new RegExp(
-    `${CODEX_MARKER_START.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?${CODEX_MARKER_END.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
-    "g",
-  );
-  const withoutMarked = existing.replace(markerPattern, "");
-  return stripImageMasterTomlSections(withoutMarked).join("\n").trimEnd() + "\n";
+  const withoutMarked = withoutManagedMarkers(existing);
+  return stripManagedTomlSections(withoutMarked).join("\n").trimEnd() + "\n";
 }
 
 export function removeImageMasterFromCursor(existing: string): string {
@@ -176,7 +197,7 @@ export function removeImageMasterFromCursor(existing: string): string {
   const servers = parsed.mcpServers;
   if (servers && typeof servers === "object" && !Array.isArray(servers)) {
     const record = servers as Record<string, unknown>;
-    delete record["image-master"];
+    for (const name of MANAGED_MCP_SERVERS) delete record[name];
   }
   return JSON.stringify(parsed, null, 2) + "\n";
 }
@@ -220,10 +241,27 @@ export function buildMcpServerConfig(
   if (browserChannel) env.IMAGE_MASTER_BROWSER_CHANNEL = browserChannel;
   if (browserProxy) env.IMAGE_MASTER_BROWSER_PROXY = browserProxy;
   return {
+    name: "image-master",
     command: bun,
     args: [join(studioHome, "bin", "image-master-mcp.ts")],
     env,
     startup_timeout_sec: 120,
+  };
+}
+
+export function buildGameUiStudioMcpConfig(studioHome: string, studioUrl = "http://127.0.0.1:8191"): McpServerConfig {
+  const windows = currentPlatform() === "win32";
+  const bun = join(studioHome, "runtime", "bun", windows ? "bun.exe" : "bun");
+  return {
+    name: "game-ui-studio",
+    command: bun,
+    args: [join(studioHome, "bin", "game-ui-studio-mcp.ts")],
+    env: {
+      GAME_UI_STUDIO_HOME: studioHome,
+      GAME_UI_STUDIO_API_URL: normalizeStudioUrl(studioUrl),
+      NO_PROXY: "localhost,127.0.0.1,::1",
+    },
+    startup_timeout_sec: 60,
   };
 }
 
@@ -320,6 +358,7 @@ function writeRuntimeFiles(
   const windows = currentPlatform() === "win32";
   ensureDir(binDir);
   cpSync(join(archiveRoot, "mcp", "image-master-mcp.ts"), join(binDir, "image-master-mcp.ts"));
+  cpSync(join(archiveRoot, "mcp", "game-ui-studio-mcp.ts"), join(binDir, "game-ui-studio-mcp.ts"));
 
   if (windows) {
     writeFileSync(
@@ -426,7 +465,7 @@ function installSkills(
 
 function writeConfig(
   target: ClientTarget,
-  config: McpServerConfig,
+  configs: McpServerConfig[],
   backupDir: string,
   backups: string[],
   dryRun: boolean,
@@ -441,8 +480,8 @@ function writeConfig(
     backups.push(backup);
   }
   const merged = target.client === "codex"
-    ? mergeCodexConfig(existing, config)
-    : mergeCursorConfig(existing, config);
+    ? mergeCodexConfig(existing, configs)
+    : mergeCursorConfig(existing, configs);
   writeFileSync(target.configPath, merged, "utf8");
 }
 
@@ -457,6 +496,7 @@ function validateArchive(archiveRoot: string, manifest: ArchiveManifest): void {
     join(archiveRoot, "src", "installer.ts"),
     join(archiveRoot, "src", "types.ts"),
     join(archiveRoot, "mcp", "image-master-mcp.ts"),
+    join(archiveRoot, "mcp", "game-ui-studio-mcp.ts"),
     join(archiveRoot, "image-master", "mcp", "server.ts"),
     join(archiveRoot, "skills", "game-ui-comfyui", "SKILL.md"),
     join(archiveRoot, "fixture", "pixel.png"),
@@ -496,6 +536,7 @@ export function uninstallClient(options: InstallOptions, manifest: ArchiveManife
       python: "",
       bun: "",
       mcp_server: "",
+      studio_mcp_server: "",
       backups,
       warnings: ["Game UI Studio is not installed for this home directory"],
       checks: { installed: false },
@@ -556,6 +597,7 @@ export function uninstallClient(options: InstallOptions, manifest: ArchiveManife
     python: "",
     bun: "",
     mcp_server: "",
+    studio_mcp_server: "",
     backups,
     warnings,
     checks,
@@ -596,6 +638,7 @@ export function installClient(options: InstallOptions, manifest: ArchiveManifest
       python: python.venvPython,
       bun: runtime.bun,
       mcp_server: join(studioHome, "bin", "image-master-mcp.ts"),
+    studio_mcp_server: join(studioHome, "bin", "game-ui-studio-mcp.ts"),
       backups,
       warnings: actions,
       checks: { dry_run: true },
@@ -701,8 +744,12 @@ export function installClient(options: InstallOptions, manifest: ArchiveManifest
     installSkills(archiveRoot, target, manifest.product_version, options.force, backupDir, backups, runtimeDoc, options.dryRun);
   }
   writeSharedHostConfig(home, comfyuiUrl, backupDir, backups);
-  const mcpConfig = buildMcpServerConfig(studioHome, browserChannel, options.browserProxy);
-  for (const target of targets) writeConfig(target, mcpConfig, backupDir, backups, options.dryRun);
+  const studioUrl = normalizeStudioUrl(options.studioUrl ?? "http://127.0.0.1:8191");
+  const mcpConfigs = [
+    buildMcpServerConfig(studioHome, browserChannel, options.browserProxy),
+    buildGameUiStudioMcpConfig(studioHome, studioUrl),
+  ];
+  for (const target of targets) writeConfig(target, mcpConfigs, backupDir, backups, options.dryRun);
 
   const checks: Record<string, boolean> = {};
   if (!options.skipSelfCheck) {
@@ -739,6 +786,7 @@ export function installClient(options: InstallOptions, manifest: ArchiveManifest
     studio_home: studioHome,
     comfyui_url: comfyuiUrl,
     mcp_server: join(studioHome, "bin", "image-master-mcp.ts"),
+    studio_mcp_server: join(studioHome, "bin", "game-ui-studio-mcp.ts"),
     python: python.venvPython,
     bun: runtime.bun,
     output_dir: outputDir,
@@ -763,6 +811,7 @@ export function installClient(options: InstallOptions, manifest: ArchiveManifest
     python: python.venvPython,
     bun: runtime.bun,
     mcp_server: join(studioHome, "bin", "image-master-mcp.ts"),
+    studio_mcp_server: join(studioHome, "bin", "game-ui-studio-mcp.ts"),
     backups,
     warnings,
     checks,

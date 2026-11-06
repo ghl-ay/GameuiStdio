@@ -20,6 +20,7 @@ export interface InstallOptions {
   archiveRoot: string;
   client: "codex" | "cursor" | "both" | "auto";
   comfyuiUrl: string;
+  studioUrl?: string;
   home: string;
   force: boolean;
   dryRun: boolean;
@@ -55,6 +56,7 @@ export interface InstallReport {
   python: string;
   bun: string;
   mcp_server: string;
+  studio_mcp_server: string;
   backups: string[];
   warnings: string[];
   checks: Record<string, boolean>;
@@ -62,6 +64,7 @@ export interface InstallReport {
 }
 
 export interface McpServerConfig {
+  name?: string;
   command: string;
   args: string[];
   env: Record<string, string>;
