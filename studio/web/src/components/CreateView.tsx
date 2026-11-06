@@ -25,6 +25,7 @@ import {
 import type { GenerationRequest, StudioAsset, StudioTemplate, ToolRunRequest } from "../types";
 import { studioTemplates } from "../templates";
 import { kindLabel } from "./AssetCard";
+import { AssetDetailModal } from "./AssetDetailModal";
 import { Spinner } from "./Common";
 import { CanvasContextMenu, type ContextMenuEntry, type ContextMenuHeader } from "./ContextMenu";
 import { Icon } from "./Icons";
@@ -118,6 +119,7 @@ interface CanvasActionContextValue {
   assetMap: Map<string, StudioAsset>;
   activeAssetId?: string;
   onAction: (action: ImageAction, asset: StudioAsset) => void;
+  onOpenDetail: (asset: StudioAsset) => void;
 }
 
 const CanvasActionContext = createContext<CanvasActionContextValue | null>(null);
@@ -196,7 +198,16 @@ function ImageCardNode({ data }: NodeProps<ImageCanvasNode>) {
     <div className={`canvas-image-card ${context.activeAssetId === asset.id ? "is-active" : ""}`}>
       <img src={asset.fileUrl} alt={asset.name} draggable={false} loading="lazy" />
       {context.activeAssetId === asset.id ? (
-        <div className="canvas-detail-chip nodrag nopan" onPointerDown={(event) => event.stopPropagation()}>
+        <div
+          className="canvas-detail-chip nodrag nopan"
+          role="button"
+          title="查看资产详情"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            context.onOpenDetail(asset);
+          }}
+        >
           <Icon name="info" size={13} />
           查看详情 · {kindLabel(asset.kind)}{asset.width && asset.height ? ` · ${asset.width}×${asset.height}` : ""}
         </div>
@@ -299,6 +310,7 @@ function CanvasWorkspace({
   const [toolBusy, setToolBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [menu, setMenu] = useState<CanvasMenuState | null>(null);
+  const [detailAsset, setDetailAsset] = useState<StudioAsset | null>(null);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [inspireOpen, setInspireOpen] = useState(() => typeof window === "undefined" ? false : window.innerWidth >= 1366);
   const [inspireTab, setInspireTab] = useState<"inspire" | "templates">("templates");
@@ -601,7 +613,7 @@ function CanvasWorkspace({
     if (action === "delete") void onDeleteAsset(asset);
   }, [onDeleteAsset, onOpenTool, referenceIds, model, aspect, megapixels, steps, queueOpen, prompt]);
 
-  const actionContext = useMemo(() => ({ assetMap, activeAssetId: activeAsset?.id, onAction: handleImageAction }), [activeAsset?.id, assetMap, handleImageAction]);
+  const actionContext = useMemo(() => ({ assetMap, activeAssetId: activeAsset?.id, onAction: handleImageAction, onOpenDetail: (asset: StudioAsset) => setDetailAsset(asset) }), [activeAsset?.id, assetMap, handleImageAction]);
 
   function arrangeNodes() {
     const ordered = [...nodes].sort((a, b) => a.id.localeCompare(b.id));
@@ -845,6 +857,10 @@ function CanvasWorkspace({
           onNodeClick={(_, node) => {
             const asset = assetMap.get(node.id);
             if (asset) onSelectAsset(asset);
+          }}
+          onNodeDoubleClick={(_, node) => {
+            const asset = assetMap.get(node.id);
+            if (asset) setDetailAsset(asset);
           }}
           onMoveEnd={(_, nextViewport) => setViewport(nextViewport)}
           onMoveStart={closeMenu}
@@ -1130,6 +1146,17 @@ function CanvasWorkspace({
             header={contextMenuContent.header}
             entries={contextMenuContent.entries}
             onClose={closeMenu}
+          />
+        ) : null}
+
+        {detailAsset ? (
+          <AssetDetailModal
+            asset={detailAsset}
+            assets={assets}
+            onClose={() => setDetailAsset(null)}
+            onDelete={onDeleteAsset}
+            onContinue={(asset, tool) => { setDetailAsset(null); onOpenTool(asset, tool); }}
+            onUseAsReference={(asset) => { addReference(asset); setDetailAsset(null); }}
           />
         ) : null}
       </section>

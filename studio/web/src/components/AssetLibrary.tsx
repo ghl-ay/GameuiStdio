@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { StudioAsset } from "../types";
-import { AssetCard, AssetDownload, kindLabel } from "./AssetCard";
-import { EmptyState, Modal, formatBytes, formatTime } from "./Common";
-import { CompareViewer } from "./CompareViewer";
+import { AssetCard } from "./AssetCard";
+import { EmptyState } from "./Common";
+import { AssetDetailModal } from "./AssetDetailModal";
 import { Icon } from "./Icons";
 
 const filters = [
@@ -41,17 +41,6 @@ export function AssetLibrary({
   const [query, setQuery] = useState("");
   const [trashMode, setTrashMode] = useState(false);
   const [selected, setSelected] = useState<StudioAsset | null>(null);
-  const [compareOpen, setCompareOpen] = useState(false);
-
-  const compareSource = useMemo(() => {
-    const sourceId = selected?.metadata?.sourceAssetId;
-    if (typeof sourceId !== "string") return undefined;
-    return assets.find((asset) => asset.id === sourceId);
-  }, [assets, selected]);
-
-  useEffect(() => {
-    setCompareOpen(false);
-  }, [selected?.id]);
 
   const source = trashMode ? trashAssets : assets;
   const visible = useMemo(() => {
@@ -61,24 +50,6 @@ export function AssetLibrary({
       return true;
     });
   }, [source, trashMode, filter, query]);
-
-  async function remove() {
-    if (!selected) return;
-    await onDelete(selected);
-    setSelected(null);
-  }
-
-  async function restore() {
-    if (!selected) return;
-    await onRestore(selected);
-    setSelected(null);
-  }
-
-  async function purge() {
-    if (!selected) return;
-    await onPurge(selected);
-    setSelected(null);
-  }
 
   return (
     <section className="view-stack">
@@ -142,58 +113,17 @@ export function AssetLibrary({
       )}
 
       {selected ? (
-        <Modal title={selected.name} onClose={() => setSelected(null)} wide>
-          <div className="asset-detail">
-            <div className="asset-detail-image">
-              <img src={selected.fileUrl} alt={selected.name} />
-            </div>
-            <aside className="asset-detail-side">
-              <div className="detail-badge">{trashMode ? "回收站 · " : ""}{kindLabel(selected.kind)}</div>
-              <dl>
-                <div><dt>尺寸</dt><dd>{selected.width && selected.height ? `${selected.width} × ${selected.height}` : "未知"}</dd></div>
-                <div><dt>文件</dt><dd>{formatBytes(selected.fileSize)}</dd></div>
-                <div><dt>{trashMode ? "删除时间" : "创建"}</dt><dd>{formatTime(trashMode ? (selected.deletedAt || selected.createdAt) : selected.createdAt)}</dd></div>
-                <div><dt>格式</dt><dd>{selected.mimeType}</dd></div>
-              </dl>
-              {typeof selected.metadata.prompt === "string" ? (
-                <div className="prompt-preview"><span>生成提示词</span><p>{selected.metadata.prompt}</p></div>
-              ) : null}
-              {trashMode ? (
-                <div className="detail-actions">
-                  <button className="btn btn-primary" onClick={restore}><Icon name="refresh" size={16} /> 恢复资产</button>
-                  <button className="btn btn-danger" onClick={purge}><Icon name="trash" size={16} /> 彻底删除</button>
-                </div>
-              ) : (
-                <>
-                  <div className="continue-block">
-                    <span>继续处理</span>
-                    <div className="continue-grid">
-                      <button className="btn" onClick={() => { onContinue(selected, "crop"); setSelected(null); }}><Icon name="crop" size={16} /> 裁切</button>
-                      <button className="btn" onClick={() => { onContinue(selected, "cutout"); setSelected(null); }}><Icon name="scissors" size={16} /> 抠图</button>
-                      <button className="btn" onClick={() => { onContinue(selected, "upscale"); setSelected(null); }}><Icon name="expand" size={16} /> 放大</button>
-                      <button className="btn" onClick={() => { onContinue(selected, "local-edit"); setSelected(null); }}><Icon name="brush" size={16} /> 局部重绘</button>
-                    </div>
-                  </div>
-                  <div className="detail-actions">
-                    {compareSource ? (
-                      <button className="btn" onClick={() => setCompareOpen(true)}>
-                        <Icon name="compare" size={16} /> 对比原图
-                      </button>
-                    ) : null}
-                    <AssetDownload asset={selected} className="btn"> 下载</AssetDownload>
-                    <button className="btn" onClick={() => { onUseAsReference(selected); setSelected(null); }}>
-                      <Icon name="layers" size={16} /> 用作参考
-                    </button>
-                    <button className="btn btn-danger" onClick={remove}><Icon name="trash" size={16} /> 删除</button>
-                  </div>
-                </>
-              )}
-            </aside>
-          </div>
-        </Modal>
-      ) : null}
-      {compareOpen && selected && compareSource ? (
-        <CompareViewer before={compareSource} after={selected} onClose={() => setCompareOpen(false)} />
+        <AssetDetailModal
+          asset={selected}
+          assets={assets}
+          trashMode={trashMode}
+          onClose={() => setSelected(null)}
+          onDelete={onDelete}
+          onRestore={onRestore}
+          onPurge={onPurge}
+          onContinue={onContinue}
+          onUseAsReference={onUseAsReference}
+        />
       ) : null}
     </section>
   );
