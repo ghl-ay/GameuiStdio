@@ -966,13 +966,14 @@ html[data-theme="light"] .dock-minimize { background: rgba(31, 42, 61, 0.04); bo
 .prompt-dock { position: relative; width: min(880px, calc(100vw - 400px)); min-width: 540px; padding: 10px 14px 13px; border-radius: 22px; border: 1px solid rgba(255,255,255,0.09); background: var(--glass); box-shadow: 0 30px 80px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.045); backdrop-filter: blur(26px); }
 .dock-tabs { display: flex; align-items: center; gap: 4px; padding: 2px 30px 9px 2px; overflow-x: auto; scrollbar-width: none; }
 .dock-tabs::-webkit-scrollbar { display: none; }
-.dock-tabs button { position: relative; height: 30px; display: inline-flex; align-items: center; gap: 6px; padding: 0 13px; border-radius: 999px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 600; transition: background 180ms, color 180ms; flex: none; }
-.dock-tabs button i { font-style: normal; font-size: 8px; padding: 1.5px 5px; border-radius: 999px; background: rgba(255,255,255,0.07); color: var(--muted-2); }
+.dock-tabs button { position: relative; height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 13px; border-radius: 999px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; transition: background 180ms, color 180ms; flex: none; }
+.dock-tabs button i { font-style: normal; font-size: 9.5px; padding: 1.5px 5px; border-radius: 999px; background: rgba(255,255,255,0.07); color: var(--muted-2); }
 .dock-tabs button:hover { color: var(--text); background: rgba(255,255,255,0.05); }
 .dock-tabs button.active { background: linear-gradient(130deg, #8f7bfa, #6d4ef0); color: #fff; box-shadow: 0 6px 18px rgba(124,92,248,0.38); }
 .dock-tabs button.active i { background: rgba(255,255,255,0.2); color: rgba(255,255,255,0.85); }
 .dock-reference-row { display: flex; align-items: center; gap: 6px; padding: 0 2px 9px; }
-.dock-reference-row > span { color: var(--muted-2); font-size: 9px; margin-right: 2px; }
+.dock-reference-row > span { color: var(--muted-2); font-size: 11px; margin-right: 2px; }
+.dock-reference-hint { color: var(--placeholder); font-size: 10.5px; }
 .dock-reference { position: relative; width: 42px; height: 42px; flex: none; border-radius: 9px; overflow: hidden; border: 1px solid var(--line-soft); background: var(--canvas-image); }
 .dock-reference img { width: 100%; height: 100%; object-fit: cover; }
 .dock-reference b { position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; display: grid; place-items: center; border-radius: 5px; background: rgba(8,11,17,0.8); color: #fff; font-size: 8px; }
@@ -980,17 +981,12 @@ html[data-theme="light"] .dock-minimize { background: rgba(31, 42, 61, 0.04); bo
 .dock-add-reference { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 9px; border: 1px dashed var(--line-2); background: transparent; color: var(--muted); }
 .dock-add-reference:hover { color: var(--accent); border-color: var(--accent); }
 .dock-input-row { display: flex; align-items: stretch; gap: 10px; }
-.dock-add-card { width: 52px; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; border-radius: 13px; border: 1px dashed rgba(255,255,255,0.15); background: rgba(255,255,255,0.028); color: var(--muted); transition: border-color 180ms, color 180ms, background 180ms; }
-.dock-add-card:hover:not(:disabled) { border-color: rgba(139,124,248,0.55); background: rgba(139,124,248,0.09); color: var(--accent); }
-.dock-add-card:disabled { opacity: 0.45; cursor: default; }
-.dock-add-glyph { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 7px; background: rgba(255,255,255,0.07); }
-.dock-add-card small { font-size: 9px; font-weight: 600; letter-spacing: 0.04em; }
-.dock-input-row textarea { flex: 1; min-height: 66px; max-height: 130px; resize: vertical; padding: 12px 4px 8px 2px; border: 0; background: transparent; color: var(--text); outline: none; font-size: 13px; line-height: 1.65; }
-.dock-input-row textarea::placeholder { color: var(--placeholder); font-size: 12.5px; }
+.dock-input-row textarea { flex: 1; min-height: 66px; max-height: 130px; resize: vertical; padding: 12px 4px 8px 2px; border: 0; background: transparent; color: var(--text); outline: none; font-size: 14.5px; line-height: 1.65; }
+.dock-input-row textarea::placeholder { color: var(--placeholder); font-size: 14px; }
 .dock-chips-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 2px 2px; }
 .dock-chips-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
 .dock-chips-right { display: flex; align-items: center; gap: 8px; flex: none; }
-.dock-chip { position: relative; height: 30px; display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.085); background: rgba(255,255,255,0.035); color: var(--text-soft); font-size: 10.5px; font-weight: 550; transition: border-color 160ms, background 160ms, color 160ms; flex: none; }
+.dock-chip { position: relative; height: 31px; display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.085); background: rgba(255,255,255,0.035); color: var(--text-soft); font-size: 12px; font-weight: 550; transition: border-color 160ms, background 160ms, color 160ms; flex: none; }
 .dock-chip select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .dock-chip select option { color: #14151a; background: #f4f5f8; }
 .dock-chip:hover { border-color: rgba(255,255,255,0.18); background: rgba(255,255,255,0.06); }
@@ -999,15 +995,15 @@ html[data-theme="light"] .dock-minimize { background: rgba(31, 42, 61, 0.04); bo
 .dock-chip-button.active { border-color: rgba(139,124,248,0.42); background: rgba(139,124,248,0.13); color: var(--accent); }
 .dock-chip-button:disabled { opacity: 0.35; cursor: default; }
 .dock-chip-static { font-weight: 650; letter-spacing: 0.01em; }
-.dock-clear { height: 34px; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 999px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.07); color: var(--muted); font-size: 11px; }
+.dock-clear { height: 34px; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 999px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.07); color: var(--muted); font-size: 12px; }
 .dock-clear:hover { color: var(--text); background: rgba(255,255,255,0.08); }
-.dock-generate { height: 34px; display: inline-flex; align-items: center; gap: 7px; padding: 0 17px; border-radius: 999px; background: linear-gradient(130deg, #8f7bfa, #6d4ef0); color: #fff; font-size: 12px; font-weight: 750; box-shadow: 0 10px 28px rgba(124,92,248,0.42), inset 0 1px 0 rgba(255,255,255,0.28); transition: transform 180ms, box-shadow 180ms, opacity 180ms; }
+.dock-generate { height: 36px; display: inline-flex; align-items: center; gap: 7px; padding: 0 17px; border-radius: 999px; background: linear-gradient(130deg, #8f7bfa, #6d4ef0); color: #fff; font-size: 13px; font-weight: 750; box-shadow: 0 10px 28px rgba(124,92,248,0.42), inset 0 1px 0 rgba(255,255,255,0.28); transition: transform 180ms, box-shadow 180ms, opacity 180ms; }
 .dock-generate:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 14px 34px rgba(124,92,248,0.52), inset 0 1px 0 rgba(255,255,255,0.3); }
-.dock-generate b { font-size: 10.5px; font-weight: 600; opacity: 0.82; }
+.dock-generate b { font-size: 11.5px; font-weight: 600; opacity: 0.82; }
 .dock-generate:disabled { opacity: 0.35; cursor: default; box-shadow: none; transform: none; }
 .dock-advanced { position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); display: grid; grid-template-columns: 0.8fr 0.8fr 0.8fr 1.5fr; gap: 9px; padding: 13px; border-radius: 17px; border: 1px solid rgba(255,255,255,0.09); background: var(--glass-strong); box-shadow: 0 20px 60px rgba(0,0,0,0.42); backdrop-filter: blur(22px); }
-.dock-advanced label { display: flex; flex-direction: column; gap: 5px; color: var(--muted-2); font-size: 9px; font-weight: 650; }
-.dock-advanced input, .dock-advanced select, .dock-advanced textarea { width: 100%; border-radius: 9px; border: 1px solid var(--line); background: var(--input-bg); color: var(--text-soft); padding: 7px 9px; font-size: 10px; outline: none; }
+.dock-advanced label { display: flex; flex-direction: column; gap: 5px; color: var(--muted-2); font-size: 10.5px; font-weight: 650; }
+.dock-advanced input, .dock-advanced select, .dock-advanced textarea { width: 100%; border-radius: 9px; border: 1px solid var(--line); background: var(--input-bg); color: var(--text-soft); padding: 7px 9px; font-size: 11.5px; outline: none; }
 .dock-advanced input:focus, .dock-advanced select:focus, .dock-advanced textarea:focus { border-color: var(--accent); }
 .dock-negative textarea { min-height: 52px; resize: vertical; }
 .dock-error { display: flex; align-items: center; gap: 5px; margin: 8px 2px 0; color: var(--red); font-size: 10px; }
@@ -1060,7 +1056,7 @@ html[data-theme="light"] .prompt-dock, html[data-theme="light"] .canvas-tool-pop
 html[data-theme="light"] .dock-chip { border-color: var(--line); background: rgba(31,42,61,0.035); }
 html[data-theme="light"] .dock-chip:hover { background: rgba(31,42,61,0.06); border-color: var(--line-2); }
 html[data-theme="light"] .dock-chip-button.active { border-color: rgba(109,80,247,0.4); background: rgba(109,80,247,0.1); color: var(--accent); }
-html[data-theme="light"] .dock-add-card { border-color: var(--line-2); background: rgba(31,42,61,0.03); }
+
 html[data-theme="light"] .dock-clear { background: rgba(31,42,61,0.05); border-color: var(--line-soft); color: var(--muted); }
 html[data-theme="light"] .inspire-tabs { background: var(--panel-3); }
 html[data-theme="light"] .inspire-card { background: rgba(31,42,61,0.028); }

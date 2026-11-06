@@ -450,7 +450,10 @@ function CanvasWorkspace({
 
   function addReference(asset: StudioAsset) {
     setReferenceIds((current) => current.includes(asset.id) ? current : [...current, asset.id]);
-    chooseMode("qwen21-edit");
+    // 仅在当前模式不支持参考图时才切换：参考构图 / 布局生成 / 参考改图本身吃参考图，不跳走。
+    if (mode !== "reference" && mode !== "layout" && mode !== "qwen21-edit") {
+      chooseMode("qwen21-edit");
+    }
     focusPrompt();
   }
 
@@ -1046,7 +1049,7 @@ function CanvasWorkspace({
               ))}
             </div>
 
-            {referenceAssets.length ? (
+            {(referenceAssets.length > 0 || activeMode.needsRef) ? (
               <div className="dock-reference-row">
                 <span>参考图</span>
                 {referenceAssets.map((asset, index) => (
@@ -1056,15 +1059,14 @@ function CanvasWorkspace({
                     <button type="button" onClick={() => setReferenceIds((current) => current.filter((id) => id !== asset.id))}><Icon name="close" size={10} /></button>
                   </div>
                 ))}
-                <button type="button" className="dock-add-reference" onClick={() => fileInputRef.current?.click()}><Icon name="plus" size={14} /></button>
+                <button type="button" className="dock-add-reference" title="上传参考图" aria-label="上传参考图" onClick={() => fileInputRef.current?.click()}><Icon name="plus" size={14} /></button>
+                {!referenceAssets.length ? (
+                  <span className="dock-reference-hint">点击「+」上传参考图，或把画布/素材库里的图片点「参考」加入</span>
+                ) : null}
               </div>
             ) : null}
 
             <div className="dock-input-row">
-              <button type="button" className="dock-add-card" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-                <span className="dock-add-glyph"><Icon name="plus" size={15} /></span>
-                <small>{uploading ? "上传中" : "图片"}</small>
-              </button>
               <textarea
                 ref={promptRef}
                 value={prompt}
