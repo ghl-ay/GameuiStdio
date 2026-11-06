@@ -6,8 +6,12 @@
 
 ### Added
 
-- 新增 `game-ui-studio` stdio MCP Server，Agent 可调用项目、资产、生成、任务和图像工具 API。
+- 新增 `game-ui-studio` MCP Server，Agent 可调用项目、资产、生成、任务和图像工具 API。
+- MCP 迁入 Host 进程：新增 Streamable HTTP 端点 `POST /mcp`（initialize 版本协商 + Mcp-Session-Id 会话 + tools/list + tools/call），工具定义唯一事实源为 C# 注册表，Host 升级即全端生效；局域网模式自动绑定 LAN 地址、防火墙开放 8191，非回环请求要求 Bearer Token（自动生成，写入 runtime.json 与安装提示词）。
+- 客户机 stdio MCP 重写为哑代理薄桥：工具列表与调用全部转发 Host `/mcp`，仅保留 `studio_upload_asset_file` / `studio_download_asset_file` 两个本地文件工具；`studio_upload_asset` 改为 base64 内联、`studio_download_asset` 改为返回取件 URL（破坏性变更），安装器与安装提示词新增 `--mcp-token`。
 - MCP 新增 `studio_optimize_prompt`，支持本地结构化提示词改写及可选 OpenAI 兼容云端模型。
+- MCP 工具扩充至 20 个：`studio_run_image_tool` 支持 `decompose` 拆解生成（`boxes` 归一化坐标 + 组件类别 + `method` 生成方式），新增 `studio_restore_asset` / `studio_purge_asset` 回收站工具，`studio_delete_asset` 如实标注为软删除。
+- 新增「拆解生成」视图：上传参考 UI 截图拖拽框选组件（12 类组件类别），AI 重绘（Qwen-Image 2.1，纯洋红底去文字）或快速抠图（BiRefNet）批量生成透明底独立素材，血缘关联源图并支持画布双击查看详情；规范见 `specs/decompose-ui/`。
 - 客户端安装器会同时注册 `image-master` 与 `game-ui-studio` MCP，并保留其他 MCP 配置。
 - Host 启动时自动启动创作台 API，并写入 `~/.game-ui-studio/workbench/runtime.json`。
 - `game-ui-comfyui` 执行层：真实调用本机 ComfyUI 的 FLUX 3 Klein 与 BiRefNet，支持整屏、组件、九宫格、参考图、灰模布局、抠图和批量生成。
@@ -48,6 +52,8 @@
 - 参考改图新增“大胆重设计”约束：只保留用户明确点名的特征，避免仅把参考图原样重画。
 - 局部重绘改为原图 + 灰度蒙版 + Qwen-Image 2.1 Inpaint，只重建选区内像素并羽化回贴；自动提取原图主色、强调色和明暗对比写入提示词，修复白底棚拍感及风格漂移。
 - 修复生成模式只改变任务标签、参考图却被文生图工作流忽略的问题；现在根据是否上传参考图自动选择参考改图或参考构图工作流。
+- 修复局部重绘替换意图复读原图的问题：替换类编辑 CFG 提高到 2.5（擦除意图保持 1.0），用户指令前置并压缩「保持原样」模板，英文视觉关键词机制（斑马→zebra 等）扩展到局部重绘；真机实验验证 cfg 1.0 选区差异仅 2.8/255、cfg 2.5 可生成完整主体。
+- 修复生成式扩图输出白边/黑边的问题：删除会被模型按字面执行的 "white masked border area" 措辞、扩图 CFG 提高到 2.5，扩图底图由整图拉伸填充改为边缘镜像瓦片填充，扩展区不再复现压扁复制带与黑底。
 
 ### Fixed
 

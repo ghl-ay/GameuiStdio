@@ -3,7 +3,7 @@
 Game UI Studio 由三部分组成：
 
 - **Windows 主机启动器**：管理已有 ComfyUI，配置本机或局域网监听，检查 Qwen-Image 2.1，并生成客户端安装提示词。
-- **AI 创作台**：独立 WebView2 窗口，也可直接在浏览器打开；支持项目、资产库、串行生成队列、抠图、放大、风格重绘和局部重绘。
+- **AI 创作台**：独立 WebView2 窗口，也可直接在浏览器打开；支持项目、资产库、串行生成队列、抠图、放大、风格重绘、局部重绘、生成式扩图和参考图拆解生成。
 - **跨平台客户端安装器**：在每个使用者的 macOS 或 Windows 机器上安装 9 个 Game UI skills、image-master App，以及 image-master 与 Game UI Studio 两个 MCP。
 
 ## 固定版本
@@ -62,7 +62,7 @@ powershell -ExecutionPolicy Bypass -File studio\build\build_host.ps1
 3. 选择“仅本机”或“局域网”，启动服务。
 4. 点击左侧「AI 创作台」打开独立创作台窗口；窗口右上角可切换到默认浏览器。
 5. 在创作台中选择生成模式、填写提示词、添加参考图并提交任务。
-6. 在「资产库」和「图像工具」中继续抠图、放大、重绘或下载。
+6. 在「资产库」和「图像工具」中继续抠图、放大、重绘、扩图、拆解生成或下载；画布中双击图片可查看资产详情。
 7. 局域网模式可回到「客户端安装」生成安装提示词，让目标电脑的 AI 自动部署技能与 MCP。
 
 ## AI 创作台
@@ -82,7 +82,9 @@ powershell -ExecutionPolicy Bypass -File studio\build\build_host.ps1
 - 一键抠图（BiRefNet）。
 - 快速放大（本地高质量重采样，最高 4×）。
 - 风格重绘（Qwen-Image 2.1 参考改图）。
-- 局部重绘（图片上按住左键框选，自动分析原图主色与强调色，生成蒙版后只重绘选区内并羽化回贴）。
+- 局部重绘（图片上按住左键框选，Shift+拖动可在已有选区内原地重画；替换类编辑提高 CFG 引导并前置用户指令，避免模型复读原图，移除物体仍按擦除语义处理）。
+- 生成式扩图（按目标比例外扩画布，底图边缘镜像填充，CFG 2.5 引导场景自然延伸，杜绝白边/黑边）。
+- 拆解生成（「拆解」视图：上传参考 UI 截图拖拽框选组件并指定类别，AI 重绘去文字杂质或快速抠图，批量生成透明底独立素材并与源图保留血缘）。
 
 创作台 API 默认监听 `127.0.0.1:8191`；端口被占用时自动改用随机端口，可通过独立窗口右上角的「浏览器打开」获取当前地址。任务默认串行执行，避免 12GB 显存同时运行多个生成任务导致 OOM。
 
@@ -90,14 +92,25 @@ powershell -ExecutionPolicy Bypass -File studio\build\build_host.ps1
 
 Game UI Studio 会随 Host 自动启动本地 API，并把实际地址写入 `~/.game-ui-studio/workbench/runtime.json`。安装器会向 Codex/Cursor 注册 `game-ui-studio` MCP，Agent 可直接调用：
 
-- `studio_health` / `studio_capabilities`
-- 项目与资产 CRUD、上传与下载
-- `studio_generate_image`
-- `studio_run_image_tool`
+**双传输架构**（工具定义只存在于 Host，升级即全端生效）：
+
+- **Streamable HTTP（首选）**：Host 进程内建 `POST http://<host>:8191/mcp` 端点，实现 initialize（版本协商 + `Mcp-Session-Id` 会话）、`tools/list`、`tools/call`；局域网模式自动绑定 LAN 地址并在防火墙开放 8191
+- **stdio 薄桥（兼容层）**：客户机仍注册本地 stdio MCP，但它是哑代理——工具列表与调用全部转发到 Host `/mcp`，仅额外实现 2 个必须访问 Agent 本地磁盘的文件工具（`studio_upload_asset_file` / `studio_download_asset_file`）
+- **鉴权**：非回环请求要求 `Authorization: Bearer <McpToken>`（Host 首次启动自动生成并持久化，可从 `runtime.json` 或主界面安装提示词获取）；本机回环免鉴权
+
+安装提示词与安装器支持 `--studio-url` / `--mcp-token` 参数（主机生成的提示词会自动带上 LAN 地址与 Token）。工具清单（20 个，经薄桥另加 2 个文件工具 = 22 个）：
+
+- `studio_health` / `studio_capabilities`（能力清单含拆解生成）
+- 项目与资产 CRUD、上传（base64 内容内联）与下载（返回取文件 URL）
+- `studio_generate_image`（8 种生成模式）
+- `studio_run_image_tool`：`cutout` / `upscale` / `restyle` / `local-edit` / `crop` / `outpaint` / `decompose`（拆解生成，传 `boxes` 归一化坐标与 `kind` 组件类别、`method` 生成方式）
 - `studio_list_jobs` / `studio_get_job` / `studio_wait_job` / `studio_cancel_job`
+- `studio_restore_asset` / `studio_purge_asset`（回收站恢复与彻底删除）
 - `studio_optimize_prompt`
 
-删除资产和取消任务必须显式传入 `confirm=true`。API 仍只监听 `127.0.0.1`。
+> 破坏性变更：`studio_upload_asset` 改为 base64 内容内联（不再收 `localPath`），`studio_download_asset` 改为返回取件 URL（不再落盘）；本地文件场景请改用 `studio_upload_asset_file` / `studio_download_asset_file`。
+
+删除/彻底删除等破坏性操作必须显式传入 `confirm=true`；`studio_delete_asset` 是软删除（进回收站），可用 `studio_restore_asset` 恢复。局域网暴露时请妥善保管 MCP Token。
 
 `studio_optimize_prompt` 默认使用本地结构化改写；配置以下环境变量后会调用 OpenAI 兼容的云端模型：
 
@@ -140,6 +153,7 @@ Windows:
 --client codex|cursor|both|auto
 --comfyui-url URL
 --studio-url URL
+--mcp-token TOKEN
 --home DIR
 --force
 --dry-run

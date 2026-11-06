@@ -29,7 +29,7 @@ public sealed class FirewallService
             "-File", AppPaths.FirewallScript,
             "-InterfaceAlias", config.LanInterfaceAlias,
             "-RemoteAddress", config.LanSubnet,
-            "-Ports", $"{config.ComfyUiPort},{config.DistributionPort}",
+            "-Ports", $"{config.ComfyUiPort},{config.DistributionPort},{Workbench.StudioServer.PreferredPort}",
             "-LogPath", logPath,
             "-SetPrivate",
         };

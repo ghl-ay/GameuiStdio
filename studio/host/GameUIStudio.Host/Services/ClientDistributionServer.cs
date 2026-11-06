@@ -16,12 +16,14 @@ public sealed class ClientDistributionServer : IAsyncDisposable
     private string _clientDirectory = "";
     private string _publicBaseUrl = "";
     private int _comfyUiPort = 8188;
+    private string _studioUrl = "http://127.0.0.1:8191";
+    private string _mcpToken = "";
 
     public bool IsRunning => _listener is not null;
     public string Token { get; private set; } = "";
     public string PageUrl => $"{_publicBaseUrl.TrimEnd('/')}/{Token}/";
 
-    public async Task StartAsync(IPAddress bindAddress, int port, string clientDirectory, string publicHost, int comfyUiPort, string? stableToken = null, CancellationToken cancellationToken = default)
+    public async Task StartAsync(IPAddress bindAddress, int port, string clientDirectory, string publicHost, int comfyUiPort, string? stableToken = null, string? studioUrl = null, string? mcpToken = null, CancellationToken cancellationToken = default)
     {
         if (IsRunning) return;
         _clientDirectory = Path.GetFullPath(clientDirectory);
@@ -37,6 +39,8 @@ public sealed class ClientDistributionServer : IAsyncDisposable
             : Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
         _publicBaseUrl = $"http://{publicHost}:{port}";
         _comfyUiPort = comfyUiPort;
+        _studioUrl = string.IsNullOrWhiteSpace(studioUrl) ? "http://127.0.0.1:8191" : studioUrl;
+        _mcpToken = mcpToken ?? "";
         _listener = new TcpListener(bindAddress, port);
         _listener.Start();
         _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -54,7 +58,7 @@ public sealed class ClientDistributionServer : IAsyncDisposable
     {
         if (!_catalog.Entries.TryGetValue(platform, out var entry))
             throw new ArgumentException($"没有适用于 {platform} 的客户端安装包。");
-        return _promptBuilder.Build(entry, client, comfyuiUrl, _publicBaseUrl.TrimEnd('/') + "/" + Token);
+        return _promptBuilder.Build(entry, client, comfyuiUrl, _publicBaseUrl.TrimEnd('/') + "/" + Token, _studioUrl, _mcpToken);
     }
 
     private async Task AcceptLoopAsync(CancellationToken cancellationToken)

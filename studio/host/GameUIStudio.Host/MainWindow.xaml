@@ -165,6 +165,9 @@
                     <RadioButton x:Name="NavClient" GroupName="Navigation" Tag="client" Checked="Nav_Checked" Style="{StaticResource NavButton}">
                         <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C8;" Style="{StaticResource NavIcon}"/><TextBlock Text="客户端安装" VerticalAlignment="Center"/></StackPanel>
                     </RadioButton>
+                    <RadioButton x:Name="NavMcp" GroupName="Navigation" Tag="mcp" Checked="Nav_Checked" Style="{StaticResource NavButton}">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE968;" Style="{StaticResource NavIcon}"/><TextBlock Text="MCP 服务" VerticalAlignment="Center"/></StackPanel>
+                    </RadioButton>
                     <RadioButton x:Name="NavLogs" GroupName="Navigation" Tag="logs" Checked="Nav_Checked" Style="{StaticResource NavButton}">
                         <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" Style="{StaticResource NavIcon}"/><TextBlock Text="运行日志" VerticalAlignment="Center"/></StackPanel>
                     </RadioButton>
@@ -324,6 +327,62 @@
                                 <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="安装提示词" Style="{StaticResource SectionTitle}"/><TextBlock x:Name="CopyStatusText" Grid.Column="1" Foreground="{StaticResource SuccessBrush}" VerticalAlignment="Center"/></Grid>
                                 <TextBox x:Name="PromptPreviewBox" Height="250" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12" Margin="0,12,0,8" Text="启动服务后在此显示安装提示词。"/>
                                 <WrapPanel><Button x:Name="CopyPromptButton" Content="复制安装提示词" Style="{StaticResource PrimaryButton}" Click="CopyPromptButton_Click"/><Button x:Name="OpenInstallPageButton" Content="打开安装页" Click="OpenInstallPageButton_Click"/></WrapPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <ScrollViewer x:Name="McpPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="MCP 服务状态" Style="{StaticResource SectionTitle}"/>
+                                        <TextBlock Text="AI Agent 通过 MCP 调用创作台 API（生成、图像工具、拆解、资产管理）。" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,12"/>
+                                    </StackPanel>
+                                    <Button x:Name="McpCheckButton" Grid.Column="1" Content="检测连接" Style="{StaticResource PrimaryButton}" Click="McpCheckButton_Click" VerticalAlignment="Center"/>
+                                </Grid>
+                                <TextBlock x:Name="McpStatusText" Text="检查中…" FontSize="14" FontWeight="SemiBold"/>
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,12,0"><TextBlock Text="本机端点" Style="{StaticResource Label}"/><TextBlock x:Name="McpLocalUrlText" Text="—" FontFamily="Consolas" FontSize="12" Foreground="{StaticResource AccentBrush}"/></StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="0,0,12,0"><TextBlock Text="局域网端点" Style="{StaticResource Label}"/><TextBlock x:Name="McpLanUrlText" Text="未启用局域网" FontFamily="Consolas" FontSize="12" Foreground="{StaticResource AccentBrush}"/></StackPanel>
+                                    <StackPanel Grid.Column="2" Margin="0,0,12,0"><TextBlock Text="工具数" Style="{StaticResource Label}"/><TextBlock x:Name="McpToolCountText" Text="—" FontSize="16" FontWeight="SemiBold"/></StackPanel>
+                                    <StackPanel Grid.Column="3"><TextBlock Text="活跃会话" Style="{StaticResource Label}"/><TextBlock x:Name="McpSessionCountText" Text="0" FontSize="16" FontWeight="SemiBold"/></StackPanel>
+                                </Grid>
+                                <TextBlock x:Name="McpCheckResultText" Foreground="{StaticResource MutedBrush}" FontFamily="Consolas" FontSize="12" Margin="0,12,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+                            <StackPanel>
+                                <TextBlock Text="访问令牌（Token）" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="局域网 / 远程 MCP 客户端访问创作台 API 时需在请求头携带：Authorization: Bearer &lt;Token&gt;。本机回环访问无需 Token。Token 可在 ~/.game-ui-studio/workbench/runtime.json 查看。" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,12" TextWrapping="Wrap"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="McpTokenBox" Grid.Column="0" IsReadOnly="True" FontFamily="Consolas" FontSize="12" Text="启动服务后显示"/>
+                                    <Button x:Name="McpTokenRevealButton" Grid.Column="1" Content="显示" Margin="8,0,0,0" Click="McpTokenRevealButton_Click"/>
+                                    <Button x:Name="McpTokenCopyButton" Grid.Column="2" Content="复制" Margin="8,0,0,0" Click="McpTokenCopyButton_Click"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+                            <StackPanel>
+                                <TextBlock Text="一键连接提示词" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="复制下面这段话发给 AI Agent，它会自行把 MCP 接入配置并验证连通。" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,12"/>
+                                <ComboBox x:Name="McpPromptTargetCombo" SelectionChanged="McpPromptTarget_SelectionChanged" Width="420" HorizontalAlignment="Left">
+                                    <ComboBoxItem Content="本机 Agent（Codex / Cursor · stdio 薄桥）" Tag="local" IsSelected="True"/>
+                                    <ComboBoxItem Content="远程 Agent（局域网 · Streamable HTTP）" Tag="remote"/>
+                                </ComboBox>
+                                <TextBox x:Name="McpPromptBox" Height="270" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12" Margin="0,12,0,8" Text="启动服务后在此显示连接提示词。"/>
+                                <WrapPanel>
+                                    <Button x:Name="McpCopyPromptButton" Content="复制连接提示词" Style="{StaticResource PrimaryButton}" Click="McpCopyPromptButton_Click"/>
+                                    <Button x:Name="McpCopyEndpointButton" Content="复制 /mcp 地址" Click="McpCopyEndpointButton_Click"/>
+                                    <TextBlock x:Name="McpCopyStatusText" Foreground="{StaticResource SuccessBrush}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>

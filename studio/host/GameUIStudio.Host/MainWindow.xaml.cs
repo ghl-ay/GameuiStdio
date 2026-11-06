@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Collections.Concurrent;
+using System.Net.Http;
 using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -109,14 +110,24 @@ public partial class MainWindow : Window
         AppendLog($"Workbench: {_studioStore.RootDirectory}");
         try
         {
-            _studioServer = new StudioServer(_studioStore, _studioRunner);
-            await _studioServer.StartAsync();
+            EnsureMcpToken();
+            _studioServer = new StudioServer(_studioStore, _studioRunner, () => _config);
+            await _studioServer.StartAsync(_config.ListenMode == ListenMode.Lan ? _config.LanAddress : null);
             AppendLog($"Workbench server: {_studioServer.Url}");
+            if (_studioServer.LanUrl is not null) AppendLog($"Workbench LAN: {_studioServer.LanUrl}");
         }
         catch (Exception error)
         {
             AppendLog($"Workbench server auto-start failed: {error.Message}");
         }
+    }
+
+    private void EnsureMcpToken()
+    {
+        if (!string.IsNullOrWhiteSpace(_config.McpToken)) return;
+        _config.McpToken = System.Security.Cryptography.RandomNumberGenerator.GetHexString(16);
+        _configStore.Save(_config);
+        AppendLog("MCP Token 已生成（局域网/MCP 客户端访问创作台 API 时使用）。");
     }
 
     private void PopulateControls()
@@ -199,7 +210,11 @@ public partial class MainWindow : Window
             throw new InvalidOperationException("局域网模式下没有检测到 IPv4 地址。");
         var bind = _config.ListenMode == ListenMode.Lan ? IPAddress.Any : IPAddress.Loopback;
         _distribution = new ClientDistributionServer();
-        await _distribution.StartAsync(bind, _config.DistributionPort, _config.ClientDistDirectory, publicHost, _config.ComfyUiPort, LoadOrCreateDistributionToken());
+        var studioUrl = _config.ListenMode == ListenMode.Lan && !string.IsNullOrWhiteSpace(_lanAddress)
+            ? $"http://{_lanAddress}:{StudioServer.PreferredPort}"
+            : $"http://127.0.0.1:{StudioServer.PreferredPort}";
+        EnsureMcpToken();
+        await _distribution.StartAsync(bind, _config.DistributionPort, _config.ClientDistDirectory, publicHost, _config.ComfyUiPort, LoadOrCreateDistributionToken(), studioUrl, _config.McpToken);
         DistributionUrlText.Text = _distribution.PageUrl;
         OverviewClientUrlText.Text = _distribution.PageUrl;
         AppendLog($"Client install page: {_distribution.PageUrl}");
@@ -473,6 +488,7 @@ public partial class MainWindow : Window
         OverviewPanel.Visibility = page == "overview" ? Visibility.Visible : Visibility.Collapsed;
         ComfyPanel.Visibility = page == "comfy" ? Visibility.Visible : Visibility.Collapsed;
         ClientPanel.Visibility = page == "client" ? Visibility.Visible : Visibility.Collapsed;
+        McpPanel.Visibility = page == "mcp" ? Visibility.Visible : Visibility.Collapsed;
         LogsPanel.Visibility = page == "logs" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPanel.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
         PageHeaderPanel.Visibility = Visibility.Visible;
@@ -480,10 +496,198 @@ public partial class MainWindow : Window
         {
             "comfy" => ("ComfyUI", "配置安装目录、监听方式、局域网访问和 Qwen 工作流。"),
             "client" => ("客户端安装", "生成安装提示词，让目标电脑的 AI 自动部署技能与 MCP。"),
+            "mcp" => ("MCP 服务", "查看 MCP 端点、Token 与连接状态，一键生成 AI 连接提示词。"),
             "logs" => ("运行日志", "查看 ComfyUI 输出、服务操作和错误信息。"),
             "settings" => ("设置", "查看本地数据、配置文件和日志位置。"),
             _ => ("概览", "查看 ComfyUI 服务、模型就绪状态和客户端入口。"),
         };
+        if (page == "mcp") RefreshMcpPage();
+    }
+
+    private string McpEndpointUrl
+    {
+        get
+        {
+            var baseUri = _studioServer?.IsRunning == true && !string.IsNullOrWhiteSpace(_studioServer.LanUrl) && McpPromptTargetRemote
+                ? _studioServer.LanUrl
+                : _studioServer?.Url;
+            return $"{(string.IsNullOrWhiteSpace(baseUri) ? $"http://127.0.0.1:{StudioServer.PreferredPort}" : baseUri.TrimEnd('/'))}/mcp";
+        }
+    }
+
+    private bool McpPromptTargetRemote =>
+        McpPromptTargetCombo.SelectedItem is ComboBoxItem { Tag: "remote" };
+
+    private void RefreshMcpPage()
+    {
+        var running = _studioServer is { IsRunning: true };
+        McpStatusText.Text = running ? "运行中" : "未启动";
+        McpStatusText.Foreground = running ? new SolidColorBrush(Color.FromRgb(24, 132, 82)) : new SolidColorBrush(Color.FromRgb(166, 106, 36));
+        McpLocalUrlText.Text = running ? $"{_studioServer!.Url.TrimEnd('/')}/mcp" : $"http://127.0.0.1:{StudioServer.PreferredPort}/mcp";
+        McpLanUrlText.Text = running && !string.IsNullOrWhiteSpace(_studioServer!.LanUrl)
+            ? $"{_studioServer.LanUrl.TrimEnd('/')}/mcp"
+            : "未启用局域网";
+        McpToolCountText.Text = running ? _studioServer!.McpToolCount.ToString() : "—";
+        McpSessionCountText.Text = running ? _studioServer!.McpSessionCount.ToString() : "—";
+
+        var token = _config.McpToken;
+        var revealed = McpTokenRevealButton.Content as string == "隐藏";
+        McpTokenBox.Text = running
+            ? string.IsNullOrWhiteSpace(token) ? "（未生成）" : revealed ? token : $"••••••••{token[^Math.Min(4, token.Length)..]}"
+            : "启动服务后显示";
+
+        if (running) BuildMcpConnectPrompt();
+        else McpPromptBox.Text = "启动服务后在此显示连接提示词。";
+    }
+
+    private void McpPromptTarget_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_studioServer is { IsRunning: true }) BuildMcpConnectPrompt();
+    }
+
+    private void BuildMcpConnectPrompt()
+    {
+        if (_studioServer is not { IsRunning: true })
+        {
+            McpPromptBox.Text = "启动服务后在此显示连接提示词。";
+            return;
+        }
+        var remote = McpPromptTargetRemote;
+        var endpoint = McpEndpointUrl;
+        var token = _config.McpToken;
+        if (remote)
+        {
+            var lanEndpoint = string.IsNullOrWhiteSpace(_studioServer!.LanUrl)
+                ? $"http://<主机局域网IP>:{StudioServer.PreferredPort}/mcp（当前未启用局域网，请先在 ComfyUI 页开启局域网模式）"
+                : $"{_studioServer.LanUrl.TrimEnd('/')}/mcp";
+            McpPromptBox.Text = $"""
+请把下面的 MCP 服务接入你的配置，并验证连通后向我报告。
+
+传输方式：Streamable HTTP
+端点：{lanEndpoint}
+请求头：Authorization: Bearer {token}
+
+步骤：
+1. 在你的 MCP 配置中新增该服务（使用你支持的 Streamable HTTP/url 形式，携带上面的请求头）。
+2. 验证连接：向该端点 POST JSON-RPC initialize，预期返回 result.serverInfo.name = "game-ui-studio"。
+3. 调用 tools/list，应返回 20 个 studio_* 工具（生成、图像工具、拆解、资产管理等）。
+4. 调用 studio_health 工具，向我报告 ComfyUI 与后端就绪状态。
+5. 新开会话后，直接用 studio_* 工具响应我的日常请求即可。
+
+注意：该 Token 仅用于访问 Game UI Studio API，不要写入代码仓库或泄露给无关服务。
+""";
+            return;
+        }
+        McpPromptBox.Text = """
+请连接 Game UI Studio MCP（本机运行中），并验证连通后向我报告。
+
+1. 检查你的 MCP 配置中是否已有 game-ui-studio 条目：
+   - Codex: ~/.codex/config.toml 的 [mcp_servers.game-ui-studio]
+   - Cursor: ~/.cursor/mcp.json 的 mcpServers["game-ui-studio"]
+2. 若缺失，按下面内容添加（路径按实际安装位置调整；随包安装默认如下）：
+   command = <Bun 路径>（随包安装为 ~/.game-ui-studio/runtime/bun/bun.exe）
+   args = ['~/.game-ui-studio/bin/game-ui-studio-mcp.ts']
+   env = { GAME_UI_STUDIO_API_URL = 'http://127.0.0.1:8191', GAME_UI_STUDIO_HOME = '~/.game-ui-studio' }
+3. 先直接验证服务可用（无需重启）：
+   POST __ENDPOINT__
+   body: {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"self","version":"0"}}}
+   预期返回 result.serverInfo.name = "game-ui-studio"。
+4. 配置就绪后重启你的会话（MCP 在会话启动时加载）。
+5. 新会话中调用 studio_health 工具并向我报告结果；此时你的工具清单应包含 22 个
+   （20 个 studio_* 业务工具 + studio_upload_asset_file / studio_download_asset_file 两个本地文件工具）。
+""".Replace("__ENDPOINT__", endpoint);
+    }
+
+    private async void McpCheckButton_Click(object sender, RoutedEventArgs e)
+    {
+        McpCheckButton.IsEnabled = false;
+        McpCheckResultText.Text = "正在检测…";
+        try
+        {
+            if (_studioServer is not { IsRunning: true })
+                throw new InvalidOperationException("创作台服务未启动。");
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            var initialize = new
+            {
+                jsonrpc = "2.0",
+                id = 1,
+                method = "initialize",
+                @params = new
+                {
+                    protocolVersion = "2025-06-18",
+                    capabilities = new { },
+                    clientInfo = new { name = "launcher", version = "1.0" },
+                },
+            };
+            using var response = await http.PostAsync(
+                $"{_studioServer.Url.TrimEnd('/')}/mcp",
+                new StringContent(JsonSerializer.Serialize(initialize), Encoding.UTF8, "application/json"));
+            response.EnsureSuccessStatusCode();
+            var body = JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync());
+            var version = body.GetProperty("result").GetProperty("protocolVersion").GetString();
+            var toolCount = 0;
+            if (response.Headers.TryGetValues("Mcp-Session-Id", out var sessionValues))
+            {
+                using var listRequest = new HttpRequestMessage(HttpMethod.Post, $"{_studioServer.Url.TrimEnd('/')}/mcp")
+                {
+                    Content = new StringContent(
+                        JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 2, method = "tools/list", @params = new { } }),
+                        Encoding.UTF8,
+                        "application/json"),
+                };
+                listRequest.Headers.Add("Mcp-Session-Id", sessionValues.First());
+                using var listResponse = await http.SendAsync(listRequest);
+                var listBody = JsonSerializer.Deserialize<JsonElement>(await listResponse.Content.ReadAsStringAsync());
+                toolCount = listBody.GetProperty("result").GetProperty("tools").GetArrayLength();
+            }
+            McpCheckResultText.Text = $"连接正常 · 协议 {version} · 工具 {toolCount} 个 · 检测时间 {DateTime.Now:HH:mm:ss}";
+            RefreshMcpPage();
+        }
+        catch (Exception error)
+        {
+            McpCheckResultText.Text = $"检测失败：{error.Message}";
+        }
+        finally
+        {
+            McpCheckButton.IsEnabled = true;
+        }
+    }
+
+    private void McpTokenRevealButton_Click(object sender, RoutedEventArgs e)
+    {
+        McpTokenRevealButton.Content = McpTokenRevealButton.Content as string == "隐藏" ? "显示" : "隐藏";
+        RefreshMcpPage();
+    }
+
+    private void McpTokenCopyButton_Click(object sender, RoutedEventArgs e)
+    {
+        var owner = new WindowInteropHelper(this).Handle;
+        var token = _config.McpToken;
+        McpCopyStatusText.Text = NativeClipboard.TrySetText(owner, token, out _)
+            ? "Token 已复制"
+            : "剪贴板暂不可用";
+    }
+
+    private void McpCopyPromptButton_Click(object sender, RoutedEventArgs e)
+    {
+        var owner = new WindowInteropHelper(this).Handle;
+        var prompt = McpPromptBox.Text;
+        McpCopyStatusText.Text = NativeClipboard.TrySetText(owner, prompt, out _)
+            ? "连接提示词已复制"
+            : "剪贴板暂不可用，提示词已显示";
+        if (McpCopyStatusText.Text != "连接提示词已复制")
+        {
+            McpPromptBox.Focus();
+            McpPromptBox.SelectAll();
+        }
+    }
+
+    private void McpCopyEndpointButton_Click(object sender, RoutedEventArgs e)
+    {
+        var owner = new WindowInteropHelper(this).Handle;
+        McpCopyStatusText.Text = NativeClipboard.TrySetText(owner, McpEndpointUrl, out _)
+            ? $"/mcp 地址已复制"
+            : "剪贴板暂不可用";
     }
 
     private async Task OpenStudioWindowAsync()
@@ -519,8 +723,9 @@ public partial class MainWindow : Window
         _studioStore ??= new WorkbenchStore();
         _studioRunner ??= new GenerationRunner(_studioStore, () => _config);
         await _studioRunner.StartAsync();
-        _studioServer ??= new StudioServer(_studioStore, _studioRunner);
-        if (!_studioServer.IsRunning) await _studioServer.StartAsync();
+        EnsureMcpToken();
+        _studioServer ??= new StudioServer(_studioStore, _studioRunner, () => _config);
+        if (!_studioServer.IsRunning) await _studioServer.StartAsync(_config.ListenMode == ListenMode.Lan ? _config.LanAddress : null);
         AppendLog($"Workbench server: {_studioServer.Url}");
 
         var health = await _studioRunner.GetHealthAsync();

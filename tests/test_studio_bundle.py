@@ -90,9 +90,12 @@ class StudioBundleTests(unittest.TestCase):
             archive_url="http://192.168.100.43:8190/test/client.zip",
             archive_name="client.zip",
             sha256="a" * 64,
+            mcp_token="tok123",
         )
         self.assertIn("macOS Apple Silicon", prompt)
         self.assertIn("bash install.sh --client codex", prompt)
+        self.assertIn("--mcp-token 'tok123'", prompt)
+        self.assertIn("MCP 访问 Token：tok123", prompt)
         self.assertIn("http://192.168.100.43:8188", prompt)
         self.assertIn("a" * 64, prompt)
         self.assertIn("不要修改 ComfyUI 安装目录", prompt)

@@ -24,6 +24,7 @@ def render_install_prompt(
     archive_name: str,
     sha256: str,
     studio_url: str = "http://127.0.0.1:8191",
+    mcp_token: str = "",
 ) -> str:
     if platform not in PLATFORM_LABELS:
         raise ValueError(f"unsupported platform: {platform}")
@@ -45,7 +46,7 @@ def render_install_prompt(
         install = (
             "cd /tmp/game-ui-studio-client\n"
             "chmod +x install.sh runtime/bun/bun runtime/uv/uv\n"
-            f"bash install.sh --client {client} --comfyui-url '{comfyui_url}' --studio-url '{studio_url}' --non-interactive"
+            f"bash install.sh --client {client} --comfyui-url '{comfyui_url}' --studio-url '{studio_url}' --mcp-token '{mcp_token}' --non-interactive"
         )
     else:
         download = (
@@ -68,6 +69,7 @@ def render_install_prompt(
 - AI 客户端：{CLIENT_LABELS[client]}
 - Windows ComfyUI 地址：{comfyui_url}
 - Game UI Studio API 地址：{studio_url}
+- MCP 访问 Token：{mcp_token}
 - 客户端安装包：{archive_url}
 - 文件名：{archive_name}
 - 期望 SHA256：{sha256}

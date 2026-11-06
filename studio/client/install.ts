@@ -16,6 +16,7 @@ export function parseArgs(argv: string[]): InstallOptions {
   let nonInteractive = false;
   let browserProxy: string | undefined;
   let studioUrl: string | undefined;
+  let mcpToken: string | undefined;
   let skipDependencies = false;
   let skipSelfCheck = false;
   let uninstall = false;
@@ -33,6 +34,8 @@ export function parseArgs(argv: string[]): InstallOptions {
       browserProxy = argv[++index];
     } else if (arg === "--studio-url") {
       studioUrl = argv[++index];
+    } else if (arg === "--mcp-token") {
+      mcpToken = argv[++index];
     } else if (arg === "--force") {
       force = true;
     } else if (arg === "--dry-run") {
@@ -48,7 +51,7 @@ export function parseArgs(argv: string[]): InstallOptions {
     } else if (arg === "--allow-python-download") {
       allowPythonDownload = true;
     } else if (arg === "-h" || arg === "--help") {
-      console.log("Usage: bun install.ts --client codex|cursor|both|auto --comfyui-url URL [--studio-url URL] [--home DIR] [--force] [--dry-run] [--non-interactive] [--browser-proxy URL] [--uninstall] [--allow-python-download]");
+      console.log("Usage: bun install.ts --client codex|cursor|both|auto --comfyui-url URL [--studio-url URL] [--mcp-token TOKEN] [--home DIR] [--force] [--dry-run] [--non-interactive] [--browser-proxy URL] [--uninstall] [--allow-python-download]");
       process.exit(0);
     } else {
       throw new Error(`unknown argument: ${arg}`);
@@ -71,6 +74,7 @@ export function parseArgs(argv: string[]): InstallOptions {
     allowPythonDownload,
     browserProxy,
     studioUrl,
+    mcpToken,
     skipDependencies,
     skipSelfCheck,
   };

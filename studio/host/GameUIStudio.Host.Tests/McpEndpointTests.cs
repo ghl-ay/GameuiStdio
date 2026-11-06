@@ -1,0 +1,213 @@
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using GameUIStudio.Host;
+using GameUIStudio.Host.Services.Workbench;
+using Xunit;
+
+namespace GameUIStudio.Host.Tests;
+
+/// <summary>
+/// /mcp Streamable HTTP 端点集成测试：临时目录起 StudioServer（随机端口），
+/// 走 initialize → tools/list → tools/call 全链路并断言 JSON-RPC 形状。
+/// </summary>
+public sealed class McpEndpointTests : IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private readonly TempDirectory _temp = new();
+    private readonly WorkbenchStore _store;
+    private readonly GenerationRunner _runner;
+    private readonly StudioServer _server;
+    private readonly HttpClient _http = new();
+    private string? _sessionId;
+
+    public McpEndpointTests()
+    {
+        _store = new WorkbenchStore(_temp.Path);
+        _store.Initialize();
+        _runner = new GenerationRunner(_store, () => new HostConfig());
+        _server = new StudioServer(_store, _runner, () => new HostConfig());
+        _server.StartAsync().Wait(TimeSpan.FromSeconds(15));
+    }
+
+    public void Dispose()
+    {
+        _http.Dispose();
+        _server.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
+        _temp.Dispose();
+    }
+
+    private string BaseUrl => _server.Url.TrimEnd('/');
+
+    private async Task<JsonElement> RpcAsync(string method, object? parameters = null, bool withSession = true, bool assertOk = true)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/mcp")
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(new { jsonrpc = "2.0", id = Random.Shared.Next(1, int.MaxValue), method, @params = parameters ?? new { } }),
+                Encoding.UTF8,
+                "application/json"),
+        };
+        if (withSession && _sessionId is not null) request.Headers.Add("Mcp-Session-Id", _sessionId);
+        using var response = await _http.SendAsync(request);
+        if (response.Headers.TryGetValues("Mcp-Session-Id", out var values)) _sessionId = values.First();
+        var text = await response.Content.ReadAsStringAsync();
+        if (assertOk) Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return JsonSerializer.Deserialize<JsonElement>(text, JsonOptions);
+    }
+
+    private static JsonElement ResultOf(JsonElement response) => response.GetProperty("result");
+
+    private static JsonElement CallTextAsJson(JsonElement toolsCallResult)
+    {
+        var text = toolsCallResult.GetProperty("content")[0].GetProperty("text").GetString()!;
+        return JsonSerializer.Deserialize<JsonElement>(text, JsonOptions);
+    }
+
+    private static bool IsError(JsonElement toolsCallResult)
+    {
+        return toolsCallResult.TryGetProperty("isError", out var flag) && flag.GetBoolean();
+    }
+
+    [Fact]
+    public async Task InitializeReturnsSessionAndToolsList()
+    {
+        var init = await RpcAsync("initialize", new
+        {
+            protocolVersion = "2025-06-18",
+            capabilities = new { },
+            clientInfo = new { name = "mcp-tests", version = "0" },
+        });
+        Assert.Equal("2025-06-18", ResultOf(init).GetProperty("protocolVersion").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(_sessionId));
+
+        var list = await RpcAsync("tools/list");
+        var tools = ResultOf(list).GetProperty("tools");
+        Assert.Equal(20, tools.GetArrayLength());
+        var names = tools.EnumerateArray().Select(tool => tool.GetProperty("name").GetString()).ToHashSet();
+        Assert.Contains("studio_generate_image", names);
+        Assert.Contains("studio_run_image_tool", names);
+        Assert.Contains("studio_restore_asset", names);
+        Assert.Contains("studio_purge_asset", names);
+        Assert.Contains("studio_optimize_prompt", names);
+    }
+
+    [Fact]
+    public async Task RequestsWithoutSessionAreRejected()
+    {
+        _sessionId = null;
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/mcp")
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 42, method = "tools/list", @params = new { } }),
+                Encoding.UTF8,
+                "application/json"),
+        };
+        using var response = await _http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var raw = await response.Content.ReadAsStringAsync();
+        Assert.Contains("Mcp-Session-Id", raw);
+        // 重新握手，恢复会话供其他测试使用。
+        await RpcAsync("initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "mcp-tests", version = "0" } });
+    }
+
+    [Fact]
+    public async Task UnsupportedProtocolVersionFallsBack()
+    {
+        var init = await RpcAsync("initialize", new
+        {
+            protocolVersion = "1999-01-01",
+            capabilities = new { },
+            clientInfo = new { name = "mcp-tests", version = "0" },
+        });
+        Assert.Equal("2025-06-18", ResultOf(init).GetProperty("protocolVersion").GetString());
+    }
+
+    [Fact]
+    public async Task CreateProjectRoundTripsThroughToolCall()
+    {
+        await RpcAsync("initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "mcp-tests", version = "0" } });
+        var call = await RpcAsync("tools/call", new
+        {
+            name = "studio_create_project",
+            arguments = new { name = "MCP 集成测试项目" },
+        });
+        var result = ResultOf(call);
+        Assert.False(IsError(result));
+        var project = CallTextAsJson(result);
+        Assert.Equal("MCP 集成测试项目", project.GetProperty("name").GetString());
+
+        var list = await RpcAsync("tools/call", new
+        {
+            name = "studio_list_assets",
+            arguments = new { projectId = project.GetProperty("id").GetString() },
+        });
+        Assert.False(IsError(ResultOf(list)));
+    }
+
+    [Fact]
+    public async Task UploadAssetViaBase64Tool()
+    {
+        await RpcAsync("initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "mcp-tests", version = "0" } });
+        var project = CallTextAsJson(ResultOf(await RpcAsync("tools/call", new
+        {
+            name = "studio_create_project",
+            arguments = new { name = "上传测试项目" },
+        })));
+        using var bitmap = new Bitmap(4, 3);
+        bitmap.SetPixel(0, 0, Color.FromArgb(255, 200, 30, 40));
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, ImageFormat.Png);
+        var call = await RpcAsync("tools/call", new
+        {
+            name = "studio_upload_asset",
+            arguments = new
+            {
+                projectId = project.GetProperty("id").GetString(),
+                kind = "reference",
+                fileName = "tiny.png",
+                base64Content = Convert.ToBase64String(stream.ToArray()),
+            },
+        });
+        Assert.False(IsError(ResultOf(call)));
+        var asset = CallTextAsJson(ResultOf(call));
+        Assert.Equal("tiny", asset.GetProperty("name").GetString());
+        Assert.Equal(4, asset.GetProperty("width").GetInt32());
+    }
+
+    [Fact]
+    public async Task ToolErrorsSurfaceAsIsErrorContent()
+    {
+        await RpcAsync("initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "mcp-tests", version = "0" } });
+        var call = await RpcAsync("tools/call", new
+        {
+            name = "studio_run_image_tool",
+            arguments = new { projectId = "prj_missing", assetId = "ast_missing", tool = "cutout" },
+        });
+        var result = ResultOf(call);
+        Assert.True(IsError(result));
+        Assert.Contains("项目不存在。", result.GetProperty("content")[0].GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task UnsupportedMethodReturnsProtocolError()
+    {
+        await RpcAsync("initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "mcp-tests", version = "0" } });
+        var response = await RpcAsync("resources/list");
+        Assert.True(response.TryGetProperty("error", out var error));
+        Assert.Equal(-32601, error.GetProperty("code").GetInt32());
+        await RpcAsync("initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "mcp-tests", version = "0" } });
+    }
+
+    [Fact]
+    public void NonLoopbackRequestsRequireBearerToken()
+    {
+        Assert.False(StudioServer.IsAuthorized("Bearer wrong-token", "secret"));
+        Assert.False(StudioServer.IsAuthorized(null, "secret"));
+        Assert.True(StudioServer.IsAuthorized("Bearer secret", "secret"));
+    }
+}

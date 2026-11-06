@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -18,20 +20,37 @@ namespace GameUIStudio.Host.Services.Workbench;
 public sealed class StudioServer : IAsyncDisposable
 {
     public const int PreferredPort = 8191;
+    private static readonly HashSet<string> SupportedMcpVersions = new(StringComparer.Ordinal)
+    {
+        "2024-11-05", "2025-03-26", "2025-06-18",
+    };
     private readonly WorkbenchStore _store;
     private readonly GenerationRunner _runner;
+    private readonly Func<HostConfig> _configProvider;
+    private readonly McpToolCatalog _mcp;
+    private readonly HashSet<string> _mcpSessions = new(StringComparer.Ordinal);
     private WebApplication? _app;
 
-    public StudioServer(WorkbenchStore store, GenerationRunner runner)
+    public StudioServer(WorkbenchStore store, GenerationRunner runner, Func<HostConfig> configProvider)
     {
         _store = store;
         _runner = runner;
+        _configProvider = configProvider;
+        _mcp = new McpToolCatalog(store, runner);
     }
 
     public string Url { get; private set; } = "";
+    public string? LanUrl { get; private set; }
     public bool IsRunning => _app is not null;
+    /// <summary>当前累计的 MCP 会话数（initialize 一次记一个）。</summary>
+    public int McpSessionCount
+    {
+        get { lock (_mcpSessions) return _mcpSessions.Count; }
+    }
 
-    public async Task StartAsync(CancellationToken cancellationToken = default)
+    public int McpToolCount => _mcp.ToolCount;
+
+    public async Task StartAsync(string? lanAddress = null, CancellationToken cancellationToken = default)
     {
         if (_app is not null) return;
         var webRoot = Path.Combine(AppContext.BaseDirectory, "Web");
@@ -41,7 +60,18 @@ public sealed class StudioServer : IAsyncDisposable
             ContentRootPath = AppContext.BaseDirectory,
         });
         builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, IsPortAvailable(PreferredPort) ? PreferredPort : 0));
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            options.Listen(IPAddress.Loopback, IsPortAvailable(IPAddress.Loopback, PreferredPort) ? PreferredPort : 0);
+            if (!string.IsNullOrWhiteSpace(lanAddress) && IPAddress.TryParse(lanAddress, out var lan))
+            {
+                try
+                {
+                    if (IsPortAvailable(lan, PreferredPort)) options.Listen(lan, PreferredPort);
+                }
+                catch { }
+            }
+        });
         builder.Services.ConfigureHttpJsonOptions(options =>
         {
             options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
@@ -65,6 +95,19 @@ public sealed class StudioServer : IAsyncDisposable
             }
         });
 
+        // 非回环请求（局域网/MCP 客户端）必须携带 Bearer Token；本机回环免鉴权以保持 Web UI 行为不变。
+        app.Use(async (context, next) =>
+        {
+            var remote = context.Connection.RemoteIpAddress;
+            if (remote is not null && !IPAddress.IsLoopback(remote) && !IsAuthorized(context.Request.Headers.Authorization.ToString(), _configProvider().McpToken))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error = "局域网访问需要 Bearer Token（Host 配置中的 MCP Token）。" });
+                return;
+            }
+            await next();
+        });
+
         if (Directory.Exists(webRoot))
         {
             var provider = new PhysicalFileProvider(webRoot);
@@ -72,6 +115,7 @@ public sealed class StudioServer : IAsyncDisposable
             app.UseStaticFiles(new StaticFileOptions { FileProvider = provider });
         }
 
+        MapMcpEndpoint(app);
         app.MapGet("/api/health", async (CancellationToken ct) => Results.Ok(await _runner.GetHealthAsync(ct)));
 
         app.MapGet("/api/projects", () => Results.Ok(_store.ListProjects()));
@@ -129,62 +173,22 @@ public sealed class StudioServer : IAsyncDisposable
             var form = await request.ReadFormAsync(ct);
             var projectId = form["projectId"].ToString();
             var kind = form["kind"].ToString();
-            if (_store.GetProject(projectId) is null)
-                return Results.BadRequest(new { error = "项目不存在。" });
             var file = form.Files.GetFile("file");
             if (file is null || file.Length == 0)
                 return Results.BadRequest(new { error = "请选择要上传的图片。" });
-            if (file.Length > 50 * 1024 * 1024)
+            if (file.Length > WorkbenchAssetUpload.MaxBytes)
                 return Results.BadRequest(new { error = "图片不能超过 50MB。" });
 
-            var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
-            if (extension is not (".png" or ".jpg" or ".jpeg" or ".webp"))
-                return Results.BadRequest(new { error = "仅支持 PNG、JPG、WEBP 图片。" });
-
-            var directory = _store.GetAssetDirectory(projectId);
-            Directory.CreateDirectory(directory);
-            var safeStem = SanitizeStem(Path.GetFileNameWithoutExtension(file.FileName));
-            var fileName = $"upload_{DateTime.Now:yyyyMMdd-HHmmss}_{safeStem}_{Guid.NewGuid().ToString("N")[..8]}{extension}";
-            var path = Path.Combine(directory, fileName);
-            await using (var stream = File.Create(path))
-                await file.CopyToAsync(stream, ct);
-
-            var mime = extension switch
-            {
-                ".jpg" or ".jpeg" => "image/jpeg",
-                ".webp" => "image/webp",
-                _ => "image/png",
-            };
-            int? width = null;
-            int? height = null;
-            try
-            {
-                var size = WorkbenchImageTools.GetDimensions(path);
-                width = size.Width;
-                height = size.Height;
-            }
-            catch
-            {
-                File.Delete(path);
-                return Results.BadRequest(new { error = "无法识别该图片，请换一张文件。" });
-            }
-
-            var asset = new StudioAssetRecord
-            {
-                Id = WorkbenchStore.NewId("ast"),
-                ProjectId = projectId,
-                Name = string.IsNullOrWhiteSpace(file.FileName) ? "上传参考图" : Path.GetFileNameWithoutExtension(file.FileName),
-                Kind = string.IsNullOrWhiteSpace(kind) ? "reference" : kind,
-                FileName = fileName,
-                FilePath = path,
-                MimeType = mime,
-                Width = width,
-                Height = height,
-                FileSize = new FileInfo(path).Length,
-                Metadata = new Dictionary<string, object?> { ["originalName"] = file.FileName },
-                CreatedAt = WorkbenchStore.Now(),
-            };
-            return Results.Ok(_store.AddAsset(asset));
+            using var stream = new MemoryStream();
+            await file.CopyToAsync(stream, ct);
+            await using var _ = stream;
+            var asset = WorkbenchAssetUpload.SaveFromBytes(
+                _store,
+                projectId,
+                kind,
+                string.IsNullOrWhiteSpace(file.FileName) ? "upload.png" : file.FileName,
+                stream.ToArray());
+            return Results.Ok(asset);
         });
 
         app.MapGet("/api/jobs", (string projectId, int? limit) => Results.Ok(_store.ListJobs(projectId, limit ?? 100)));
@@ -232,21 +236,164 @@ public sealed class StudioServer : IAsyncDisposable
 
         await app.StartAsync(cancellationToken);
         var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses;
-        Url = addresses?.FirstOrDefault()?.Replace("://[::]:", "://127.0.0.1:", StringComparison.Ordinal) ?? "http://127.0.0.1";
+        Url = addresses?.FirstOrDefault(address => address.StartsWith("http://127.0.0.1", StringComparison.Ordinal))
+            ?.Replace("://[::]:", "://127.0.0.1:", StringComparison.Ordinal)
+            ?? addresses?.FirstOrDefault()?.Replace("://[::]:", "://127.0.0.1:", StringComparison.Ordinal)
+            ?? $"http://127.0.0.1:{PreferredPort}";
+        LanUrl = addresses?.FirstOrDefault(address => !address.StartsWith("http://127.0.0.1", StringComparison.Ordinal));
+        _mcp.BaseUrl = Url;
         _app = app;
         try
         {
             var runtimePath = Path.Combine(_store.RootDirectory, "runtime.json");
-            File.WriteAllText(runtimePath, JsonSerializer.Serialize(new { url = Url, pid = Environment.ProcessId, startedAt = DateTimeOffset.Now }, new JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(runtimePath, JsonSerializer.Serialize(new
+            {
+                url = Url,
+                lanUrl = LanUrl,
+                mcpToken = _configProvider().McpToken,
+                pid = Environment.ProcessId,
+                startedAt = DateTimeOffset.Now,
+            }, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch { }
     }
 
-    private static bool IsPortAvailable(int port)
+    /// <summary>回环之外的访问必须携带 Bearer Token。</summary>
+    public static bool IsAuthorized(string? authorizationHeader, string? token)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return false;
+        return string.Equals(authorizationHeader?.Trim(), $"Bearer {token}", StringComparison.Ordinal);
+    }
+
+    private void MapMcpEndpoint(WebApplication app)
+    {
+        app.MapPost("/mcp", async (HttpRequest request, CancellationToken ct) =>
+        {
+            using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: ct);
+            var root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Array)
+                return Results.BadRequest(new { error = "JSON-RPC batching is not supported." });
+            if (root.ValueKind != JsonValueKind.Object)
+                return Results.BadRequest(new { error = "invalid JSON-RPC message" });
+            var method = root.TryGetProperty("method", out var methodElement) && methodElement.ValueKind == JsonValueKind.String
+                ? methodElement.GetString()!
+                : null;
+            if (method is null)
+                return Results.BadRequest(new { error = "invalid JSON-RPC message" });
+            var hasId = root.TryGetProperty("id", out var idElement) && idElement.ValueKind is JsonValueKind.String or JsonValueKind.Number;
+
+            if (method.StartsWith("notifications/", StringComparison.Ordinal))
+                return Results.Accepted();
+
+            if (method == "initialize")
+            {
+                var requested = root.TryGetProperty("params", out var parameters)
+                    && parameters.ValueKind == JsonValueKind.Object
+                    && parameters.TryGetProperty("protocolVersion", out var versionElement)
+                    && versionElement.ValueKind == JsonValueKind.String
+                    ? versionElement.GetString()
+                    : null;
+                var version = requested is not null && SupportedMcpVersions.Contains(requested) ? requested : "2025-06-18";
+                var sessionId = RandomNumberGenerator.GetHexString(16);
+                lock (_mcpSessions) _mcpSessions.Add(sessionId);
+                var result = new JsonObject
+                {
+                    ["protocolVersion"] = version,
+                    ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
+                    ["serverInfo"] = new JsonObject { ["name"] = "game-ui-studio", ["version"] = "0.3.0" },
+                    ["instructions"] = "Call studio_health first. Use explicit prompts and inputAssetIds; use studio_wait_job after submitting work.",
+                };
+                return await WriteRpcAsync(request, idElement, hasId, result, sessionId, null, null);
+            }
+
+            if (!request.Headers.TryGetValue("Mcp-Session-Id", out var sessionValues)
+                || string.IsNullOrWhiteSpace(sessionValues)
+                || !_mcpSessions.Contains(sessionValues.ToString()))
+                return Results.BadRequest(new { error = "缺少或无效的 Mcp-Session-Id，请先调用 initialize。" });
+
+            switch (method)
+            {
+                case "ping":
+                    return await WriteRpcAsync(request, idElement, hasId, new JsonObject(), null, null, null);
+                case "tools/list":
+                    return await WriteRpcAsync(request, idElement, hasId, new JsonObject { ["tools"] = _mcp.ToJsonArray() }, null, null, null);
+                case "tools/call":
+                {
+                    var name = root.TryGetProperty("params", out var paramsElement)
+                        && paramsElement.ValueKind == JsonValueKind.Object
+                        && paramsElement.TryGetProperty("name", out var nameElement)
+                        && nameElement.ValueKind == JsonValueKind.String
+                        ? nameElement.GetString()!
+                        : throw new InvalidOperationException("缺少参数：name");
+                    var args = paramsElement.ValueKind == JsonValueKind.Object
+                        && paramsElement.TryGetProperty("arguments", out var argumentsElement)
+                        && argumentsElement.ValueKind == JsonValueKind.Object
+                        ? argumentsElement
+                        : JsonSerializer.SerializeToElement(new { });
+                    try
+                    {
+                        var result = await _mcp.CallAsync(name, args, ct);
+                        return await WriteRpcAsync(request, idElement, hasId, result, null, null, null);
+                    }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        var toolError = new JsonObject
+                        {
+                            ["content"] = new JsonArray
+                            {
+                                new JsonObject { ["type"] = "text", ["text"] = error.Message },
+                            },
+                            ["isError"] = true,
+                        };
+                        return await WriteRpcAsync(request, idElement, hasId, toolError, null, null, null);
+                    }
+                }
+                default:
+                    return await WriteRpcAsync(request, idElement, hasId, null, null, -32601, $"unsupported MCP method: {method}");
+            }
+        });
+        app.MapGet("/mcp", () => Results.StatusCode(StatusCodes.Status405MethodNotAllowed));
+        app.MapDelete("/mcp", () => Results.StatusCode(StatusCodes.Status405MethodNotAllowed));
+    }
+
+    private static async Task<IResult> WriteRpcAsync(
+        HttpRequest request,
+        JsonElement idElement,
+        bool hasId,
+        JsonObject? result,
+        string? sessionId,
+        int? errorCode,
+        string? errorMessage)
+    {
+        if (!hasId)
+        {
+            return Results.Accepted();
+        }
+        var message = new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = JsonNode.Parse(idElement.GetRawText())!.DeepClone(),
+        };
+        if (errorMessage is not null)
+        {
+            message["error"] = new JsonObject { ["code"] = errorCode ?? -32000, ["message"] = errorMessage };
+        }
+        else
+        {
+            message["result"] = result ?? new JsonObject();
+        }
+        if (sessionId is not null)
+        {
+            request.HttpContext.Response.Headers["Mcp-Session-Id"] = sessionId;
+        }
+        return Results.Json(message);
+    }
+
+    private static bool IsPortAvailable(IPAddress address, int port)
     {
         try
         {
-            using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, port);
+            using var listener = new System.Net.Sockets.TcpListener(address, port);
             listener.Start();
             return true;
         }
@@ -254,13 +401,6 @@ public sealed class StudioServer : IAsyncDisposable
         {
             return false;
         }
-    }
-
-    private static string SanitizeStem(string value)
-    {
-        var invalid = Path.GetInvalidFileNameChars();
-        var clean = new string(value.Select(ch => invalid.Contains(ch) ? '-' : ch).ToArray()).Trim();
-        return string.IsNullOrWhiteSpace(clean) ? "image" : clean[..Math.Min(32, clean.Length)];
     }
 
     public async ValueTask DisposeAsync()
