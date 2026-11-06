@@ -116,12 +116,13 @@ public sealed class WorkbenchStore
         }
     }
 
-    public IReadOnlyList<StudioAssetDto> ListAssets(string projectId)
+    public IReadOnlyList<StudioAssetDto> ListAssets(string projectId, bool trashed = false)
     {
         lock (_gate)
         {
             return _state.Assets
                 .Where(asset => asset.ProjectId == projectId)
+                .Where(asset => trashed ? asset.DeletedAt is not null : asset.DeletedAt is null)
                 .OrderByDescending(asset => asset.CreatedAt, StringComparer.Ordinal)
                 .Select(ToDto)
                 .ToList();
@@ -144,6 +145,30 @@ public sealed class WorkbenchStore
         lock (_gate)
         {
             var asset = _state.Assets.FirstOrDefault(item => item.Id == id);
+            if (asset is null || asset.DeletedAt is not null) return false;
+            asset.DeletedAt = Now();
+            SaveUnsafe();
+            return true;
+        }
+    }
+
+    public StudioAssetDto? RestoreAsset(string id)
+    {
+        lock (_gate)
+        {
+            var asset = _state.Assets.FirstOrDefault(item => item.Id == id);
+            if (asset is null || asset.DeletedAt is null) return null;
+            asset.DeletedAt = null;
+            SaveUnsafe();
+            return ToDto(asset);
+        }
+    }
+
+    public bool PurgeAsset(string id)
+    {
+        lock (_gate)
+        {
+            var asset = _state.Assets.FirstOrDefault(item => item.Id == id);
             if (asset is null) return false;
             _state.Assets.Remove(asset);
             SaveUnsafe();
@@ -157,6 +182,31 @@ public sealed class WorkbenchStore
                 // The metadata should still disappear if the file is locked.
             }
             return true;
+        }
+    }
+
+    public int PurgeAllTrashed(string projectId)
+    {
+        lock (_gate)
+        {
+            var targets = _state.Assets
+                .Where(asset => asset.ProjectId == projectId && asset.DeletedAt is not null)
+                .ToList();
+            foreach (var asset in targets)
+            {
+                _state.Assets.Remove(asset);
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(asset.FilePath) && File.Exists(asset.FilePath))
+                        File.Delete(asset.FilePath);
+                }
+                catch
+                {
+                    // Keep going; a locked file stays on disk but its record is gone.
+                }
+            }
+            if (targets.Count > 0) SaveUnsafe();
+            return targets.Count;
         }
     }
 
@@ -309,6 +359,7 @@ public sealed class WorkbenchStore
         FileSize = source.FileSize,
         Metadata = new Dictionary<string, object?>(source.Metadata),
         CreatedAt = source.CreatedAt,
+        DeletedAt = source.DeletedAt,
     };
 
     private static StudioJob CloneJob(StudioJob source) => new()
@@ -375,6 +426,7 @@ public sealed class WorkbenchStore
         FileSize = asset.FileSize,
         Metadata = new Dictionary<string, object?>(asset.Metadata),
         CreatedAt = asset.CreatedAt,
+        DeletedAt = asset.DeletedAt,
         FileUrl = $"/api/assets/{Uri.EscapeDataString(asset.Id)}/file",
     };
 }

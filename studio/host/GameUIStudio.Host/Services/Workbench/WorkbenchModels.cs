@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Serialization;
+using System.Text.Json.Serialization;
 
 namespace GameUIStudio.Host.Services.Workbench;
 
@@ -34,6 +34,7 @@ public sealed class StudioAssetRecord
     public long FileSize { get; set; }
     public Dictionary<string, object?> Metadata { get; set; } = new();
     public string CreatedAt { get; set; } = "";
+    public string? DeletedAt { get; set; }
 }
 
 public sealed class StudioAssetDto
@@ -49,6 +50,7 @@ public sealed class StudioAssetDto
     public long FileSize { get; init; }
     public Dictionary<string, object?> Metadata { get; init; } = new();
     public string CreatedAt { get; init; } = "";
+    public string? DeletedAt { get; init; }
     public string FileUrl { get; init; } = "";
 }
 

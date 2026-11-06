@@ -38,6 +38,7 @@ export default function App() {
   const [projects, setProjects] = useState<StudioProject[]>([]);
   const [activeProject, setActiveProject] = useState<StudioProject | undefined>();
   const [assets, setAssets] = useState<StudioAsset[]>([]);
+  const [trashAssets, setTrashAssets] = useState<StudioAsset[]>([]);
   const [jobs, setJobs] = useState<StudioJob[]>([]);
   const [activeAsset, setActiveAsset] = useState<StudioAsset | undefined>();
   const [referencePreset, setReferencePreset] = useState<StudioAsset | undefined>();
@@ -91,10 +92,15 @@ export default function App() {
     let cancelled = false;
     async function loadProject() {
       try {
-        const [assetList, jobList] = await Promise.all([api.assets(activeProject!.id), api.jobs(activeProject!.id)]);
-        if (cancelled) return;
-        setAssets(assetList);
-        setJobs(jobList);
+      const [assetList, jobList, trashList] = await Promise.all([
+        api.assets(activeProject!.id),
+        api.jobs(activeProject!.id),
+        api.assets(activeProject!.id, true),
+      ]);
+      if (cancelled) return;
+      setAssets(assetList);
+      setJobs(jobList);
+      setTrashAssets(trashList);
         setActiveAsset((current) => current && assetList.some((asset) => asset.id === current.id) ? current : assetList[0]);
       } catch (error) {
         if (!cancelled) setNotice(error instanceof Error ? error.message : "项目加载失败");
@@ -177,8 +183,28 @@ export default function App() {
   const deleteAsset = useCallback(async (asset: StudioAsset) => {
     await api.deleteAsset(asset.id);
     setAssets((current) => current.filter((item) => item.id !== asset.id));
+    setTrashAssets((current) => [asset, ...current.filter((item) => item.id !== asset.id)]);
     setActiveAsset((current) => current?.id === asset.id ? undefined : current);
-    setNotice("资产已删除");
+    setNotice("已移入回收站，可在资产库恢复");
+  }, []);
+
+  const restoreAsset = useCallback(async (asset: StudioAsset) => {
+    const restored = await api.restoreAsset(asset.id);
+    setTrashAssets((current) => current.filter((item) => item.id !== asset.id));
+    setAssets((current) => current.some((item) => item.id === asset.id) ? current : [restored, ...current]);
+    setNotice(`已恢复「${restored.name}」`);
+  }, []);
+
+  const purgeAsset = useCallback(async (asset: StudioAsset) => {
+    await api.deleteAsset(asset.id, true);
+    setTrashAssets((current) => current.filter((item) => item.id !== asset.id));
+    setNotice("已彻底删除");
+  }, []);
+
+  const purgeAllTrashed = useCallback(async (projectId: string) => {
+    const result = await api.purgeAllTrashed(projectId);
+    setTrashAssets([]);
+    setNotice(result.removed > 0 ? `已彻底删除 ${result.removed} 个资产` : "回收站已是空的");
   }, []);
 
   const cancelJob = useCallback(async (job: StudioJob) => {
@@ -318,7 +344,9 @@ export default function App() {
                   onUploadReference={uploadReference}
                   onRunTool={runTool}
                   onOpenTool={continueWithTool}
+                  onDeleteAsset={deleteAsset}
                   onSelectAsset={(asset) => selectAsset(asset, false)}
+                  onNotify={setNotice}
                   serverReady={serverReady}
                   readyBackends={health?.readyBackends || []}
                   queueOpen={queueOpen}
@@ -337,7 +365,19 @@ export default function App() {
               </div>
             ) : null}
 
-            {view === "assets" ? <AssetLibrary assets={assets} onDelete={deleteAsset} onUseAsReference={useAsReference} onContinue={continueWithTool} /> : null}
+            {view === "assets" && activeProject ? (
+              <AssetLibrary
+                assets={assets}
+                trashAssets={trashAssets}
+                onDelete={deleteAsset}
+                onRestore={restoreAsset}
+                onPurge={purgeAsset}
+                onPurgeAll={purgeAllTrashed}
+                projectId={activeProject.id}
+                onUseAsReference={useAsReference}
+                onContinue={continueWithTool}
+              />
+            ) : null}
             {view === "tools" && activeProject ? <ToolsView projectId={activeProject.id} assets={assets} onRun={runTool} preset={toolPreset} /> : null}
             {view === "templates" ? <TemplatesView onUse={useTemplate} /> : null}
           </div>

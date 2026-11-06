@@ -1,4 +1,14 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import {
   Background,
   BackgroundVariant,
@@ -16,6 +26,7 @@ import type { GenerationRequest, StudioAsset, StudioTemplate, ToolRunRequest } f
 import { studioTemplates } from "../templates";
 import { kindLabel } from "./AssetCard";
 import { Spinner } from "./Common";
+import { CanvasContextMenu, type ContextMenuEntry, type ContextMenuHeader } from "./ContextMenu";
 import { Icon } from "./Icons";
 
 const modes: Array<{ value: GenerationRequest["mode"]; label: string; note: string; needsRef?: boolean; textOnly?: boolean }> = [
@@ -92,10 +103,16 @@ interface SavedCanvasNode {
 interface SavedCanvasLayout {
   nodes: SavedCanvasNode[];
   viewport?: Viewport;
+  /** 用户主动从画布移除的资产，不随 assets 刷新自动回到画布。 */
+  hidden?: string[];
 }
 
 type ImageCanvasNode = Node<{ assetId: string }, "imageCard">;
-type ImageAction = "reference" | "variant" | "cutout" | "upscale" | "style" | "outpaint" | "local-edit";
+type ImageAction = "reference" | "variant" | "cutout" | "upscale" | "style" | "outpaint" | "local-edit" | "delete";
+
+type CanvasMenuState =
+  | { id: number; kind: "node"; x: number; y: number; anchorId: string; assetIds: string[] }
+  | { id: number; kind: "pane"; x: number; y: number };
 
 interface CanvasActionContextValue {
   assetMap: Map<string, StudioAsset>;
@@ -126,7 +143,12 @@ function loadCanvasLayout(projectId: string): SavedCanvasLayout | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SavedCanvasLayout;
     if (!Array.isArray(parsed?.nodes)) return null;
-    return parsed;
+    return {
+      ...parsed,
+      hidden: Array.isArray(parsed.hidden)
+        ? parsed.hidden.filter((id): id is string => typeof id === "string")
+        : [],
+    };
   } catch {
     return null;
   }
@@ -187,6 +209,7 @@ function ImageCardNode({ data }: NodeProps<ImageCanvasNode>) {
         <button title="风格调整" onClick={action("style")}><Icon name="palette" size={14} /><small>风格</small></button>
         <button title="生成式扩图" onClick={action("outpaint")}><Icon name="expand" size={14} /><small>扩图</small></button>
         <button title="局部重绘" onClick={action("local-edit")}><Icon name="brush" size={14} /><small>重绘</small></button>
+        <button title="移入回收站" onClick={action("delete")}><Icon name="trash" size={14} /><small>删除</small></button>
         <a href={asset.fileUrl} download={asset.fileName} title="下载原图" onPointerDown={(event) => event.stopPropagation()}><Icon name="download" size={14} /><small>下载</small></a>
       </div>
     </div>
@@ -208,7 +231,9 @@ function CanvasWorkspace({
   onUploadReference,
   onRunTool,
   onOpenTool,
+  onDeleteAsset,
   onSelectAsset,
+  onNotify,
   serverReady,
   readyBackends,
   queueOpen,
@@ -227,7 +252,9 @@ function CanvasWorkspace({
   onUploadReference: (file: File) => Promise<StudioAsset>;
   onRunTool: (request: ToolRunRequest) => Promise<void>;
   onOpenTool: (asset: StudioAsset, tool: "local-edit" | "cutout" | "upscale" | "crop") => void;
+  onDeleteAsset: (asset: StudioAsset) => Promise<void>;
   onSelectAsset: (asset: StudioAsset) => void;
+  onNotify: (message: string) => void;
   serverReady: boolean;
   readyBackends: string[];
   queueOpen: boolean;
@@ -251,6 +278,7 @@ function CanvasWorkspace({
   }, [initialLayout]);
   const [nodes, setNodes, onNodesChange] = useNodesState<ImageCanvasNode>(initialNodes);
   const [viewport, setViewport] = useState<Viewport>(initialLayout?.viewport || { x: 0, y: 0, zoom: 1 });
+  const [hiddenIds, setHiddenIds] = useState<string[]>(() => initialLayout?.hidden ?? []);
   const [mode, setMode] = useState<GenerationRequest["mode"]>("page");
   const [model, setModel] = useState<GenerationRequest["model"]>("auto");
   const [prompt, setPrompt] = useState("");
@@ -270,6 +298,7 @@ function CanvasWorkspace({
   const [toolPanel, setToolPanel] = useState<{ kind: "style" | "outpaint"; assetId: string; prompt: string; ratio: string } | null>(null);
   const [toolBusy, setToolBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const [menu, setMenu] = useState<CanvasMenuState | null>(null);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [inspireOpen, setInspireOpen] = useState(() => typeof window === "undefined" ? false : window.innerWidth >= 1366);
   const [inspireTab, setInspireTab] = useState<"inspire" | "templates">("templates");
@@ -312,7 +341,8 @@ function CanvasWorkspace({
       const validIds = new Set(assets.map((asset) => asset.id));
       const kept = current.filter((node) => validIds.has(node.id));
       const existing = new Set(kept.map((node) => node.id));
-      const missing = assets.filter((asset) => !existing.has(asset.id));
+      const hidden = new Set(hiddenIds);
+      const missing = assets.filter((asset) => !existing.has(asset.id) && !hidden.has(asset.id));
       if (!missing.length) return kept;
 
       const canvasCenter = rf.screenToFlowPosition({ x: window.innerWidth * 0.52, y: window.innerHeight * 0.48 });
@@ -326,7 +356,7 @@ function CanvasWorkspace({
       });
       return [...kept.map((node) => (node.selected ? { ...node, selected: false } : node)), ...additions];
     });
-  }, [assets, rf, setNodes]);
+  }, [assets, hiddenIds, rf, setNodes]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -340,11 +370,12 @@ function CanvasWorkspace({
           zIndex: typeof node.style?.zIndex === "number" ? node.style.zIndex : undefined,
         })),
         viewport,
+        hidden: hiddenIds,
       };
       try { window.localStorage.setItem(`${canvasStoragePrefix}:${projectId}`, JSON.stringify(saved)); } catch { /* ignore */ }
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [nodes, projectId, viewport]);
+  }, [hiddenIds, nodes, projectId, viewport]);
 
   useEffect(() => {
     if (fitOnceRef.current || nodes.length === 0) return;
@@ -386,6 +417,15 @@ function CanvasWorkspace({
     focusPrompt();
   }
 
+  function revealOnCanvas(ids: string[]) {
+    if (!ids.length) return;
+    const targets = new Set(ids);
+    setHiddenIds((current) => {
+      const next = current.filter((id) => !targets.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }
+
   async function uploadFile(file: File, dropPoint?: { x: number; y: number }) {
     setUploading(true);
     setError("");
@@ -396,6 +436,7 @@ function CanvasWorkspace({
       const size = nodeDimensions(asset);
       const position = dropPoint || { x: window.innerWidth * 0.5 - size.width / 2, y: window.innerHeight * 0.45 - size.height / 2 };
       setNodes((current) => current.some((node) => node.id === asset.id) ? current : [...current, makeImageNode(asset, position, true)]);
+      revealOnCanvas([asset.id]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "图片上传失败");
     } finally {
@@ -532,7 +573,8 @@ function CanvasWorkspace({
     if (action === "cutout" || action === "upscale") void runOneClickTool(action, asset);
     if (action === "style" || action === "outpaint") openToolPanel(action, asset);
     if (action === "local-edit") onOpenTool(asset, "local-edit");
-  }, [onOpenTool, referenceIds, model, aspect, megapixels, steps, queueOpen, prompt]);
+    if (action === "delete") void onDeleteAsset(asset);
+  }, [onDeleteAsset, onOpenTool, referenceIds, model, aspect, megapixels, steps, queueOpen, prompt]);
 
   const actionContext = useMemo(() => ({ assetMap, activeAssetId: activeAsset?.id, onAction: handleImageAction }), [activeAsset?.id, assetMap, handleImageAction]);
 
@@ -553,6 +595,7 @@ function CanvasWorkspace({
       const asset = assetMap.get(assetId);
       if (asset) {
         setNodes((current) => current.some((node) => node.id === asset.id) ? current : [...current, makeImageNode(asset, position, true)]);
+        revealOnCanvas([asset.id]);
         addReference(asset);
         onSelectAsset(asset);
       }
@@ -561,6 +604,206 @@ function CanvasWorkspace({
     const file = event.dataTransfer.files?.[0];
     if (file) void uploadFile(file, position);
   }
+
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  const handleNodeContextMenu = useCallback((event: ReactMouseEvent, node: ImageCanvasNode) => {
+    event.preventDefault();
+    // React Flow 的 pane 会把节点上的 contextmenu 继续冒泡上来，这里截断以免被空白菜单覆盖。
+    event.stopPropagation();
+    const asset = assetMap.get(node.id);
+    if (!asset) return;
+    const selectedIds = nodes.filter((item) => item.selected).map((item) => item.id);
+    const useSelection = Boolean(node.selected) && selectedIds.length > 1;
+    const assetIds = useSelection ? selectedIds : [node.id];
+    if (!useSelection) {
+      setNodes((current) => current.map((item) => item.id === node.id
+        ? (item.selected ? item : { ...item, selected: true })
+        : (item.selected ? { ...item, selected: false } : item)));
+    }
+    onSelectAsset(asset);
+    setMenu({ id: Date.now(), kind: "node", x: event.clientX, y: event.clientY, anchorId: node.id, assetIds });
+  }, [assetMap, nodes, onSelectAsset, setNodes]);
+
+  const handlePaneContextMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
+    event.preventDefault();
+    setNodes((current) => current.some((node) => node.selected)
+      ? current.map((node) => ({ ...node, selected: false }))
+      : current);
+    setMenu({ id: Date.now(), kind: "pane", x: event.clientX, y: event.clientY });
+  }, [setNodes]);
+
+  const handleSelectionContextMenu = useCallback((event: ReactMouseEvent, selectedNodes: ImageCanvasNode[]) => {
+    if (!selectedNodes.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const anchor = assetMap.get(selectedNodes[0].id);
+    if (!anchor) return;
+    onSelectAsset(anchor);
+    setMenu({
+      id: Date.now(),
+      kind: "node",
+      x: event.clientX,
+      y: event.clientY,
+      anchorId: selectedNodes[0].id,
+      assetIds: selectedNodes.map((node) => node.id),
+    });
+  }, [assetMap, onSelectAsset]);
+
+  function removeNodesFromCanvas(ids: string[]) {
+    if (!ids.length) return;
+    const targets = new Set(ids);
+    setNodes((current) => current.filter((node) => !targets.has(node.id)));
+    setHiddenIds((current) => Array.from(new Set([...current, ...ids])));
+    onNotify(ids.length > 1 ? `已从画布移除 ${ids.length} 张图片` : "已从画布移除，资产仍保留在资产库");
+  }
+
+  async function trashAssets(targets: StudioAsset[]) {
+    if (!targets.length) return;
+    try {
+      for (const asset of targets) {
+        await onDeleteAsset(asset);
+      }
+      onNotify(targets.length > 1 ? `已将 ${targets.length} 张图片移入回收站` : "已移入回收站，可在资产库恢复");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "移入回收站失败");
+    }
+  }
+
+  function downloadAsset(asset: StudioAsset) {
+    const link = document.createElement("a");
+    link.href = asset.fileUrl;
+    link.download = asset.fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  async function copyImageToClipboard(asset: StudioAsset) {
+    try {
+      if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("unsupported");
+      const response = await fetch(asset.fileUrl);
+      const blob = await response.blob();
+      const type = blob.type || "image/png";
+      await navigator.clipboard.write([new ClipboardItem({ [type]: blob })]);
+      onNotify("已复制图片到剪贴板");
+    } catch {
+      onNotify("复制失败：当前环境不支持图片剪贴板");
+    }
+  }
+
+  async function copyAssetPrompt(asset: StudioAsset) {
+    const value = typeof asset.metadata.prompt === "string" ? asset.metadata.prompt : "";
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      onNotify("已复制生成提示词");
+    } catch {
+      onNotify("复制失败，请检查剪贴板权限");
+    }
+  }
+
+  async function pasteImage(point?: { x: number; y: number }) {
+    try {
+      if (!navigator.clipboard?.read) throw new Error("unsupported");
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const type = item.types.find((value) => value.startsWith("image/"));
+        if (!type) continue;
+        const blob = await item.getType(type);
+        const extension = type === "image/jpeg" ? "jpg" : (type.split("/")[1] || "png");
+        const file = new File([blob], `粘贴图片-${Date.now()}.${extension}`, { type });
+        await uploadFile(file, point);
+        return;
+      }
+      onNotify("剪贴板里没有图片");
+    } catch {
+      onNotify("读取剪贴板失败，请检查浏览器权限");
+    }
+  }
+
+  function buildContextMenu(state: CanvasMenuState): { header?: ContextMenuHeader; entries: ContextMenuEntry[] } {
+    if (state.kind === "pane") {
+      return {
+        entries: [
+          { kind: "label", key: "add", text: "添加" },
+          { kind: "action", action: { key: "add-image", label: "添加图片", icon: "upload", hint: "拖入文件", onSelect: () => fileInputRef.current?.click() } },
+          { kind: "action", action: { key: "paste", label: "粘贴剪贴板图片", icon: "image", onSelect: () => void pasteImage(rf.screenToFlowPosition({ x: state.x, y: state.y })) } },
+          { kind: "action", action: { key: "library", label: libraryOpen ? "收起素材库" : "打开素材库", icon: "grid", onSelect: () => setLibraryOpen((open) => !open) } },
+          { kind: "separator", key: "sep-add" },
+          { kind: "label", key: "view", text: "视图" },
+          { kind: "action", action: { key: "fit", label: "适合画布", icon: "expand", onSelect: () => { void rf.fitView({ padding: 0.22, duration: 300 }); } } },
+          { kind: "action", action: { key: "actual-size", label: "实际大小 100%", icon: "crop", onSelect: () => { void rf.zoomTo(1, { duration: 240 }); } } },
+          { kind: "action", action: { key: "arrange", label: "整理排列", icon: "grid", onSelect: arrangeNodes } },
+          { kind: "separator", key: "sep-view" },
+          { kind: "action", action: { key: "clear", label: "清空画布", icon: "trash", hint: "资产保留", danger: true, disabled: nodes.length === 0, onSelect: () => {
+            const ids = nodes.map((node) => node.id);
+            setNodes([]);
+            setHiddenIds((current) => Array.from(new Set([...current, ...ids])));
+            onNotify("画布已清空，资产仍保留在资产库");
+          } } },
+        ],
+      };
+    }
+
+    const anchor = assetMap.get(state.anchorId);
+    if (!anchor) return { entries: [] };
+    const targets = state.assetIds
+      .map((id) => assetMap.get(id))
+      .filter((asset): asset is StudioAsset => Boolean(asset));
+    if (!targets.length) return { entries: [] };
+    const bulk = targets.length > 1;
+    const header: ContextMenuHeader = {
+      title: anchor.name,
+      meta: bulk
+        ? `已选择 ${targets.length} 张图片`
+        : [kindLabel(anchor.kind), anchor.width && anchor.height ? `${anchor.width} × ${anchor.height}` : ""].filter(Boolean).join(" · "),
+      thumbnailUrl: anchor.fileUrl,
+    };
+
+    if (bulk) {
+      const ids = targets.map((asset) => asset.id);
+      return {
+        header,
+        entries: [
+          { kind: "label", key: "bulk", text: `已选择 ${targets.length} 张` },
+          { kind: "action", action: { key: "bulk-reference", label: "全部用作参考图", icon: "layers", onSelect: () => targets.forEach((asset) => addReference(asset)) } },
+          { kind: "action", action: { key: "bulk-remove", label: "从画布移除", icon: "close", onSelect: () => removeNodesFromCanvas(ids) } },
+          { kind: "action", action: { key: "bulk-deselect", label: "取消选择", icon: "check", onSelect: () => setNodes((current) => current.map((node) => node.selected ? { ...node, selected: false } : node)) } },
+          { kind: "separator", key: "sep-bulk" },
+          { kind: "action", action: { key: "bulk-delete", label: "移入回收站", icon: "trash", danger: true, onSelect: () => void trashAssets(targets) } },
+        ],
+      };
+    }
+
+    const promptText = typeof anchor.metadata.prompt === "string" ? anchor.metadata.prompt : "";
+    return {
+      header,
+      entries: [
+        { kind: "label", key: "generate", text: "生成" },
+        { kind: "action", action: { key: "reference", label: "用作参考图", icon: "layers", onSelect: () => addReference(anchor) } },
+        { kind: "action", action: { key: "variant", label: "生成变体", icon: "refresh", onSelect: () => void generateVariation(anchor) } },
+        { kind: "action", action: { key: "style", label: "风格调整…", icon: "palette", onSelect: () => openToolPanel("style", anchor) } },
+        { kind: "action", action: { key: "outpaint", label: "生成式扩图…", icon: "expand", onSelect: () => openToolPanel("outpaint", anchor) } },
+        { kind: "action", action: { key: "local-edit", label: "局部重绘", icon: "brush", onSelect: () => onOpenTool(anchor, "local-edit") } },
+        { kind: "separator", key: "sep-generate" },
+        { kind: "label", key: "process", text: "处理" },
+        { kind: "action", action: { key: "cutout", label: "一键抠图", icon: "scissors", onSelect: () => void runOneClickTool("cutout", anchor) } },
+        { kind: "action", action: { key: "upscale", label: "高清放大 ×2", icon: "grid", onSelect: () => void runOneClickTool("upscale", anchor) } },
+        { kind: "action", action: { key: "crop", label: "裁切", icon: "crop", onSelect: () => onOpenTool(anchor, "crop") } },
+        { kind: "separator", key: "sep-process" },
+        { kind: "label", key: "manage", text: "管理" },
+        { kind: "action", action: { key: "download", label: "下载原图", icon: "download", onSelect: () => downloadAsset(anchor) } },
+        { kind: "action", action: { key: "copy-image", label: "复制图片", icon: "image", onSelect: () => void copyImageToClipboard(anchor) } },
+        { kind: "action", action: { key: "copy-prompt", label: "复制提示词", icon: "spark", disabled: !promptText, onSelect: () => void copyAssetPrompt(anchor) } },
+        { kind: "action", action: { key: "remove", label: "从画布移除", icon: "close", hint: "Delete", onSelect: () => removeNodesFromCanvas([anchor.id]) } },
+        { kind: "separator", key: "sep-manage" },
+        { kind: "action", action: { key: "delete", label: "移入回收站", icon: "trash", danger: true, onSelect: () => void trashAssets([anchor]) } },
+      ],
+    };
+  }
+
+  const contextMenuContent = menu ? buildContextMenu(menu) : null;
 
   return (
     <CanvasActionContext.Provider value={actionContext}>
@@ -579,10 +822,23 @@ function CanvasWorkspace({
             if (asset) onSelectAsset(asset);
           }}
           onMoveEnd={(_, nextViewport) => setViewport(nextViewport)}
+          onMoveStart={closeMenu}
+          onNodeDragStart={closeMenu}
+          onNodeContextMenu={handleNodeContextMenu}
+          onPaneContextMenu={handlePaneContextMenu}
+          onSelectionContextMenu={handleSelectionContextMenu}
+          onNodesDelete={(deleted) => {
+            if (!deleted.length) return;
+            const ids = deleted.map((node) => node.id);
+            setHiddenIds((current) => Array.from(new Set([...current, ...ids])));
+            onNotify(ids.length > 1 ? `已从画布移除 ${ids.length} 张图片` : "已从画布移除，资产仍保留在资产库");
+          }}
           defaultViewport={initialLayout?.viewport || { x: 0, y: 0, zoom: 1 }}
           minZoom={0.12}
           maxZoom={2.5}
-          panOnScroll
+          zoomOnScroll
+          panOnScroll={false}
+          panOnDrag
           selectionOnDrag={false}
           deleteKeyCode={["Backspace", "Delete"]}
           proOptions={{ hideAttribution: true }}
@@ -592,10 +848,11 @@ function CanvasWorkspace({
           {!queueOpen ? <MiniMap pannable zoomable className="canvas-minimap" nodeColor={() => "#8b7cf8"} maskColor="rgba(9,10,14,0.66)" /> : null}
         </ReactFlow>
 
-        <div className="canvas-rail">
-          <button className={`rail-button ${libraryOpen ? "active" : ""}`} data-tip="素材库 · 拖入画布" onClick={() => setLibraryOpen((value) => !value)}>
-            <Icon name="image" size={17} />
-          </button>
+        <div className="canvas-rail-column">
+          <div className="canvas-rail">
+            <button className={`rail-button ${libraryOpen ? "active" : ""}`} data-tip="素材库 · 拖入画布" onClick={() => setLibraryOpen((value) => !value)}>
+              <Icon name="image" size={17} />
+            </button>
           <button className="rail-button" data-tip="添加图片" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
             <Icon name="upload" size={17} />
           </button>
@@ -613,12 +870,13 @@ function CanvasWorkspace({
           <span className={`rail-status ${serverReady ? "online" : ""}`} data-tip={serverReady ? `后端就绪 · ${readyBackends.join(" + ") || "默认"}` : "后端离线 · 可在 ComfyUI 查看服务"}>
             <i />
           </span>
-        </div>
+          </div>
 
-        <div className="canvas-zoom-stack">
-          <button onClick={() => rf.zoomIn({ duration: 180 })} title="放大">+</button>
-          <button onClick={() => rf.zoomOut({ duration: 180 })} title="缩小">−</button>
-          <button onClick={() => rf.fitView({ padding: 0.22, duration: 300 })} title="适配画布"><Icon name="expand" size={14} /></button>
+          <div className="canvas-zoom-stack">
+            <button onClick={() => rf.zoomIn({ duration: 180 })} title="放大">+</button>
+            <button onClick={() => rf.zoomOut({ duration: 180 })} title="缩小">−</button>
+            <button onClick={() => rf.fitView({ padding: 0.22, duration: 300 })} title="适配画布"><Icon name="expand" size={14} /></button>
+          </div>
         </div>
 
         {libraryOpen ? (
@@ -838,6 +1096,17 @@ function CanvasWorkspace({
           files.forEach((file) => void uploadFile(file));
           event.target.value = "";
         }} />
+
+        {menu && contextMenuContent && contextMenuContent.entries.length ? (
+          <CanvasContextMenu
+            key={menu.id}
+            x={menu.x}
+            y={menu.y}
+            header={contextMenuContent.header}
+            entries={contextMenuContent.entries}
+            onClose={closeMenu}
+          />
+        ) : null}
       </section>
     </CanvasActionContext.Provider>
   );
@@ -856,7 +1125,9 @@ export function CreateView(props: {
   onUploadReference: (file: File) => Promise<StudioAsset>;
   onRunTool: (request: ToolRunRequest) => Promise<void>;
   onOpenTool: (asset: StudioAsset, tool: "local-edit" | "cutout" | "upscale" | "crop") => void;
+  onDeleteAsset: (asset: StudioAsset) => Promise<void>;
   onSelectAsset: (asset: StudioAsset) => void;
+  onNotify: (message: string) => void;
   serverReady: boolean;
   readyBackends: string[];
   queueOpen: boolean;

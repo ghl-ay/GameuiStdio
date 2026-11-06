@@ -32,8 +32,8 @@ export const api = {
   updateProject: (id: string, body: Partial<Pick<StudioProject, "name" | "description" | "styleNotes">>) =>
     request<StudioProject>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
 
-  assets: (projectId: string) =>
-    request<StudioAsset[]>(`/api/assets?projectId=${encodeURIComponent(projectId)}`),
+  assets: (projectId: string, trash = false) =>
+    request<StudioAsset[]>(`/api/assets?projectId=${encodeURIComponent(projectId)}${trash ? "&trash=true" : ""}`),
   uploadAsset: async (projectId: string, file: File, kind = "reference") => {
     const form = new FormData();
     form.append("projectId", projectId);
@@ -41,7 +41,12 @@ export const api = {
     form.append("file", file);
     return request<StudioAsset>("/api/assets/upload", { method: "POST", body: form });
   },
-  deleteAsset: (id: string) => request<void>(`/api/assets/${id}`, { method: "DELETE" }),
+  deleteAsset: (id: string, purge = false) =>
+    request<void>(`/api/assets/${encodeURIComponent(id)}${purge ? "?purge=1" : ""}`, { method: "DELETE" }),
+  restoreAsset: (id: string) =>
+    request<StudioAsset>(`/api/assets/${encodeURIComponent(id)}/restore`, { method: "POST" }),
+  purgeAllTrashed: (projectId: string) =>
+    request<{ removed: number }>(`/api/assets/purge-all?projectId=${encodeURIComponent(projectId)}`, { method: "POST" }),
 
   jobs: (projectId: string) =>
     request<StudioJob[]>(`/api/jobs?projectId=${encodeURIComponent(projectId)}`),

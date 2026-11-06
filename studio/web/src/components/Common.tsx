@@ -16,7 +16,7 @@ export function EmptyState({
   body,
   action,
 }: {
-  icon?: "image" | "history" | "grid";
+  icon?: "image" | "history" | "grid" | "trash";
   title: string;
   body: string;
   action?: ReactNode;

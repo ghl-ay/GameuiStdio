@@ -16,3 +16,6 @@ studio/web/dist/
 studio/web/*.tsbuildinfo
 studio/web/vite.config.js
 studio/web/vite.config.d.ts
+
+# 本地运行产生的生成结果与预览图
+output/

@@ -1,4 +1,4 @@
-﻿export type ViewKey = "create" | "assets" | "tools" | "templates";
+export type ViewKey = "create" | "assets" | "tools" | "templates";
 
 export interface StudioProject {
   id: string;
@@ -21,6 +21,7 @@ export interface StudioAsset {
   fileSize: number;
   metadata: Record<string, unknown>;
   createdAt: string;
+  deletedAt?: string | null;
   fileUrl: string;
 }
 

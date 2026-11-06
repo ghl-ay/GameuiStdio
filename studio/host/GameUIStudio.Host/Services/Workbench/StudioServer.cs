@@ -86,7 +86,7 @@ public sealed class StudioServer : IAsyncDisposable
             return project is null ? Results.NotFound(new { error = "项目不存在。" }) : Results.Ok(project);
         });
 
-        app.MapGet("/api/assets", (string projectId) => Results.Ok(_store.ListAssets(projectId)));
+        app.MapGet("/api/assets", (string projectId, bool? trash) => Results.Ok(_store.ListAssets(projectId, trashed: trash == true)));
         app.MapGet("/api/assets/{id}", (string id) =>
         {
             var asset = _store.GetAsset(id);
@@ -103,9 +103,24 @@ public sealed class StudioServer : IAsyncDisposable
                 fileDownloadName: asset.FileName,
                 enableRangeProcessing: true);
         });
-        app.MapDelete("/api/assets/{id}", (string id) =>
+        app.MapPost("/api/assets/{id}/restore", (string id) =>
         {
-            if (!_store.DeleteAsset(id)) return Results.NotFound(new { error = "资产不存在。" });
+            var restored = _store.RestoreAsset(id);
+            return restored is null ? Results.NotFound(new { error = "回收站中找不到该资产。" }) : Results.Ok(restored);
+        });
+        app.MapPost("/api/assets/purge-all", (string projectId) =>
+        {
+            var removed = _store.PurgeAllTrashed(projectId);
+            return Results.Ok(new { removed });
+        });
+        app.MapDelete("/api/assets/{id}", (string id, bool? purge) =>
+        {
+            if (purge == true)
+            {
+                if (!_store.PurgeAsset(id)) return Results.NotFound(new { error = "资产不存在。" });
+                return Results.NoContent();
+            }
+            if (!_store.DeleteAsset(id)) return Results.NotFound(new { error = "资产已在回收站中。" });
             return Results.NoContent();
         });
 
