@@ -1178,6 +1178,8 @@ html[data-theme="light"] .region-overlay { box-shadow: 0 0 0 9999px rgba(7, 9, 1
 .tool-run-button { flex: none; height: 40px; display: inline-flex; align-items: center; gap: 8px; padding: 0 18px; border-radius: 11px; background: linear-gradient(130deg, #8f7bfa, #6d4ef0); color: #fff; font-size: 12px; font-weight: 750; box-shadow: 0 10px 26px rgba(124, 92, 248, 0.32); transition: transform 160ms, box-shadow 160ms; }
 .tool-run-button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 14px 32px rgba(124, 92, 248, 0.42); }
 .tool-run-button:disabled { opacity: 0.4; cursor: default; box-shadow: none; }
+.tool-compare-button { flex: none; height: 40px; display: inline-flex; align-items: center; gap: 7px; padding: 0 14px; border-radius: 11px; border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 650; }
+.tool-compare-button:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .tool-info-card { margin-top: 4px; padding: 12px; border-radius: 12px; border: 1px solid var(--line-soft); background: color-mix(in srgb, var(--panel-2) 60%, transparent); }
 .tool-info-card dl { margin: 8px 0 0; display: flex; flex-direction: column; gap: 7px; }
 .tool-info-card dl div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
@@ -1210,6 +1212,63 @@ html[data-theme="light"] .tool-run-bar { background: rgba(31, 42, 61, 0.035); bo
   .tool-run-bar { flex-wrap: wrap; }
   .tool-run-summary { flex-basis: 100%; }
   .tool-run-button { width: 100%; justify-content: center; }
+}
+/* Compare viewer */
+.compare-overlay { position: fixed; inset: 0; z-index: 150; display: grid; place-items: center; padding: 18px; background: rgba(7, 9, 13, 0.72); backdrop-filter: blur(14px); animation: compareFade 140ms ease; }
+@keyframes compareFade { from { opacity: 0; } }
+.compare-card { width: min(1180px, 100%); height: min(88vh, 940px); display: flex; flex-direction: column; gap: 10px; padding: 16px 18px 14px; border-radius: 20px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 40px 100px rgba(0, 0, 0, 0.55); outline: none; }
+.compare-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.compare-head h2 { margin: 4px 0 0; font-family: Georgia, "Microsoft YaHei UI", serif; font-size: 22px; font-weight: 500; }
+.compare-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 10px; }
+.compare-pair { display: inline-flex; align-items: center; gap: 7px; }
+.compare-pair b { color: var(--text-soft); font-weight: 650; }
+.compare-pair svg { color: var(--muted-2); }
+.compare-note { color: var(--muted-2); font-size: 9.5px; }
+.compare-prompt { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 7px 10px; border-radius: 9px; background: color-mix(in srgb, var(--panel-2) 70%, transparent); border: 1px solid var(--line-soft); }
+.compare-prompt span { flex: none; color: var(--muted-2); font-size: 9px; }
+.compare-prompt p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-soft); font-size: 10px; }
+.compare-stage {
+  position: relative;
+  flex: 1;
+  min-height: 240px;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--line-soft);
+  background-color: var(--canvas-image);
+  cursor: ew-resize;
+  touch-action: none;
+}
+.compare-stage.is-transparent {
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.05) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.05) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.05) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.05) 75%);
+  background-size: 22px 22px;
+  background-position: 0 0, 0 11px, 11px -11px, -11px 0;
+}
+.compare-stage.is-dragging { cursor: grabbing; }
+.compare-layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; }
+.compare-tag { position: absolute; top: 12px; padding: 4px 9px; border-radius: 999px; background: rgba(10, 12, 18, 0.72); border: 1px solid rgba(255, 255, 255, 0.12); color: #eef0f6; font-size: 9px; font-weight: 650; letter-spacing: 0.04em; backdrop-filter: blur(8px); pointer-events: none; }
+.compare-tag.left { left: 12px; }
+.compare-tag.right { right: 12px; }
+.compare-divider { position: absolute; top: 0; bottom: 0; width: 2px; transform: translateX(-1px); background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.28); pointer-events: none; }
+.compare-divider > span { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; background: #fff; color: #16181f; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4); }
+.compare-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.compare-hint { color: var(--muted-2); font-size: 9.5px; }
+.compare-actions { display: flex; align-items: center; gap: 8px; }
+.compare-hold { height: 38px; padding: 0 13px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); color: var(--muted); font-size: 10px; }
+.compare-hold:hover, .compare-hold.active { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 32%, transparent); background: var(--accent-soft); }
+.compare-done { background: linear-gradient(130deg, #8f7bfa, #6d4ef0); border-color: transparent; color: #fff; font-weight: 700; }
+.compare-done:hover { color: #fff; filter: brightness(1.06); }
+html[data-theme="light"] .compare-card { background: var(--panel); box-shadow: 0 40px 100px rgba(40, 50, 80, 0.24); }
+html[data-theme="light"] .compare-stage { background-color: var(--canvas-image); }
+html[data-theme="light"] .compare-stage.is-transparent { background-image: linear-gradient(45deg, rgba(31, 42, 61, 0.06) 25%, transparent 25%), linear-gradient(-45deg, rgba(31, 42, 61, 0.06) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(31, 42, 61, 0.06) 75%), linear-gradient(-45deg, transparent 75%, rgba(31, 42, 61, 0.06) 75%); }
+html[data-theme="light"] .compare-hold { background: rgba(31, 42, 61, 0.035); }
+@media (max-width: 760px) {
+  .compare-card { height: calc(100vh - 20px); padding: 12px; }
+  .compare-actions { width: 100%; justify-content: flex-end; }
+  .compare-hint { display: none; }
 }
 /* WebView2 can lose its compositor when many backdrop-filter layers appear at once. */
 html[data-runtime="webview"] *,

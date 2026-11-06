@@ -28,6 +28,7 @@ export type IconName =
   | "moon"
   | "crop"
   | "move"
+  | "compare"
   | "info";
 
 export function Icon({
@@ -101,6 +102,8 @@ export function Icon({
       return <svg {...common}><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/></svg>;
     case "move":
       return <svg {...common}><path d="M12 3v18M3 12h18"/><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>;
+    case "compare":
+      return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/><path d="M7 9.5L5 12l2 2.5M17 9.5l2 2.5-2 2.5"/></svg>;
     case "info":
       return <svg {...common}><circle cx="12" cy="12" r="9"/><path d="M12 8h.01"/><path d="M12 11v5"/></svg>;
     default:

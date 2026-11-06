@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { StudioAsset } from "../types";
 import { AssetCard, AssetDownload, kindLabel } from "./AssetCard";
 import { EmptyState, Modal, formatBytes, formatTime } from "./Common";
+import { CompareViewer } from "./CompareViewer";
 import { Icon } from "./Icons";
 
 const filters = [
@@ -39,6 +40,17 @@ export function AssetLibrary({
   const [query, setQuery] = useState("");
   const [trashMode, setTrashMode] = useState(false);
   const [selected, setSelected] = useState<StudioAsset | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+
+  const compareSource = useMemo(() => {
+    const sourceId = selected?.metadata?.sourceAssetId;
+    if (typeof sourceId !== "string") return undefined;
+    return assets.find((asset) => asset.id === sourceId);
+  }, [assets, selected]);
+
+  useEffect(() => {
+    setCompareOpen(false);
+  }, [selected?.id]);
 
   const source = trashMode ? trashAssets : assets;
   const visible = useMemo(() => {
@@ -162,6 +174,11 @@ export function AssetLibrary({
                     </div>
                   </div>
                   <div className="detail-actions">
+                    {compareSource ? (
+                      <button className="btn" onClick={() => setCompareOpen(true)}>
+                        <Icon name="compare" size={16} /> 对比原图
+                      </button>
+                    ) : null}
                     <AssetDownload asset={selected} className="btn btn-primary" />
                     <button className="btn" onClick={() => { onUseAsReference(selected); setSelected(null); }}>
                       <Icon name="layers" size={16} /> 用作参考
@@ -173,6 +190,9 @@ export function AssetLibrary({
             </aside>
           </div>
         </Modal>
+      ) : null}
+      {compareOpen && selected && compareSource ? (
+        <CompareViewer before={compareSource} after={selected} onClose={() => setCompareOpen(false)} />
       ) : null}
     </section>
   );

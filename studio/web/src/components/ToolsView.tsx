@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { StudioAsset, ToolRunRequest } from "../types";
 import { EmptyState, Spinner } from "./Common";
+import { CompareViewer } from "./CompareViewer";
 import { Icon } from "./Icons";
 
 const tools: Array<{ value: ToolRunRequest["tool"]; title: string; note: string; icon: "scissors" | "expand" | "palette" | "brush" | "crop" }> = [
@@ -107,6 +108,7 @@ export function ToolsView({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [panMode, setPanMode] = useState(false);
   const [panning, setPanning] = useState(false);
+  const [compareTarget, setCompareTarget] = useState<{ before: StudioAsset; after: StudioAsset } | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -118,6 +120,14 @@ export function ToolsView({
   zoomRef.current = zoom;
   panRef.current = pan;
   const selected = useMemo(() => assets.find((asset) => asset.id === assetId), [assets, assetId]);
+
+  const sourceResults = useMemo(() => {
+    if (!selected) return [];
+    return assets
+      .filter((asset) => asset.metadata?.sourceAssetId === selected.id)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  }, [assets, selected]);
+  const latestResult = sourceResults[0];
 
   const clampPan = useCallback((next: { x: number; y: number }, zoomValue: number) => {
     const viewport = viewportRef.current;
@@ -178,6 +188,7 @@ export function ToolsView({
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setPanMode(false);
+    setCompareTarget(null);
   }, [selected?.id]);
 
   useEffect(() => {
@@ -589,6 +600,16 @@ export function ToolsView({
                   <span className="tool-run-source">{selected?.name}</span>
                   <span className="tool-run-meta">{runMeta}</span>
                 </div>
+                {latestResult && selected ? (
+                  <button
+                    type="button"
+                    className="tool-compare-button"
+                    onClick={() => setCompareTarget({ before: selected, after: latestResult })}
+                    title={`该源图已有 ${sourceResults.length} 个结果，打开滑动对比`}
+                  >
+                    <Icon name="compare" size={14} /> 对比结果{sourceResults.length > 1 ? ` · ${sourceResults.length}` : ""}
+                  </button>
+                ) : null}
                 {error ? <div className="tool-run-error"><Icon name="alert" size={13} /> {error}</div> : null}
                 <button className="tool-run-button" disabled={submitting || !selected} onClick={run}>
                   {submitting ? <Spinner label="提交中" /> : <><Icon name="play" size={15} />运行 {activeTool.title}</>}
@@ -598,6 +619,15 @@ export function ToolsView({
           )}
         </div>
       </div>
+
+      {compareTarget ? (
+        <CompareViewer
+          before={compareTarget.before}
+          after={compareTarget.after}
+          onClose={() => setCompareTarget(null)}
+          onContinue={(asset) => { setAssetId(asset.id); setCompareTarget(null); }}
+        />
+      ) : null}
     </section>
   );
 }
