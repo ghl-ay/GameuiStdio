@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 
 namespace GameUIStudio.Host.Services.Workbench;
 
@@ -292,16 +292,27 @@ public sealed partial class GenerationRunner
                 var userPrompt = string.IsNullOrWhiteSpace(request.Prompt)
                     ? "Replace the selected subject with the requested new subject."
                     : request.Prompt.Trim();
-                var styleHint = WorkbenchImageTools.DescribeInpaintStyle(source.FilePath);
-                var prompt = "Use the source image and grayscale mask. Edit only the selected area. " +
-                    "Requested replacement: " + userPrompt + ". " +
-                    styleHint + " " +
-                    "The selected area must contain only the requested new subject and the existing scene elements. Remove the old subject completely. " +
-                    "Render the replacement as part of the original artwork, not as a pasted photo, isolated cutout or standalone object. " +
-                    "Match the source medium, linework, texture, stylization, lighting direction, shadows, highlights, reflections, perspective, film grain and level of detail. " +
-                    "The replacement must receive the scene's existing rim lighting and local color spill. " +
-                    "Do not restyle or brighten the whole image. Do not add a white background, blank background, neutral studio background, border, frame, panel, text, watermark, collage, UI, duplicate subject or extra objects.";
-                const string negative = "duplicate subject, white background, blank background, neutral studio background, studio lighting, flat lighting, isolated cutout, border, frame, panel, text, watermark, collage";
+                var removal = WantsRemoval(userPrompt);
+                var styleHint = removal ? "" : WorkbenchImageTools.DescribeInpaintStyle(source.FilePath);
+                var prompt = removal
+                    ? "Inpaint task: erase the selected content completely. " +
+                      "The mask marks the area to be replaced by the surrounding background. " +
+                      "Continue the adjacent surfaces seamlessly across the masked area: same clothing folds, linework, shading, texture and background tones. " +
+                      "Leave no trace of the removed object: no outline, no shadow, no leftover parts. " +
+                      "Do not add any new object, character, tool, text, border, logo or watermark. " +
+                      "Match the original artwork medium, lighting direction and grain. " +
+                      "User request: " + userPrompt
+                    : "Use the source image and grayscale mask. Edit only the selected area. " +
+                      "Requested replacement: " + userPrompt + ". " +
+                      styleHint + " " +
+                      "The selected area must contain only the requested new subject and the existing scene elements. Remove the old subject completely. " +
+                      "Render the replacement as part of the original artwork, not as a pasted photo, isolated cutout or standalone object. " +
+                      "Match the source medium, linework, texture, stylization, lighting direction, shadows, highlights, reflections, perspective, film grain and level of detail. " +
+                      "The replacement must receive the scene's existing rim lighting and local color spill. " +
+                      "Do not restyle or brighten the whole image. Do not add a white background, blank background, neutral studio background, border, frame, panel, text, watermark, collage, UI, duplicate subject or extra objects.";
+                var negative = removal
+                    ? "leftover object, outline, hard edge, shadow, tool, weapon, text, watermark, border, frame, collage, duplicate subject, new character"
+                    : "duplicate subject, white background, blank background, neutral studio background, studio lighting, flat lighting, isolated cutout, border, frame, panel, text, watermark, collage";
                 var arguments = BuildInpaintArguments(
                     source.FilePath,
                     maskPath,
@@ -331,6 +342,7 @@ public sealed partial class GenerationRunner
                         ["jobId"] = job.Id,
                         ["tool"] = "local-edit",
                         ["method"] = "qwen21-inpaint",
+                        ["editIntent"] = removal ? "remove" : "replace",
                         ["maskFeather"] = 8,
                     });
             }
@@ -388,5 +400,18 @@ public sealed partial class GenerationRunner
         var invalid = Path.GetInvalidFileNameChars();
         var clean = new string(value.Select(ch => invalid.Contains(ch) ? '-' : ch).ToArray()).Trim();
         return string.IsNullOrWhiteSpace(clean) ? "asset" : clean;
+    }
+
+    /// <summary>
+    /// 「移除物体」类需求不该走替换提示词：编辑模型会按参考图把原物体画回来。
+    /// 这里识别中英文删除意图，改用“擦除选区 + 延续周围背景”的提示词。
+    /// </summary>
+    private static bool WantsRemoval(string prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt)) return false;
+        return System.Text.RegularExpressions.Regex.IsMatch(
+            prompt,
+            @"(移除|去掉|去除|删除|删掉|抹除|抹掉|擦除|擦掉|清除|清掉|消除|隐去|\bremove\b|\berase\b|\bdelete\b|\bwipe\b|\beliminate\b|\bget rid of\b)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     }
 }

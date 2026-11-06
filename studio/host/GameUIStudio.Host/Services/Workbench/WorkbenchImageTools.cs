@@ -1,4 +1,4 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
@@ -153,9 +153,6 @@ public static class WorkbenchImageTools
             var width = source.Width;
             var height = source.Height;
             var rect = ToRectangle(width, height, region, minimumSize: 32);
-            var inset = Math.Clamp((int)Math.Round(Math.Min(width, height) * 0.008), 2, 12);
-            rect = Rectangle.Inflate(rect, -inset, -inset);
-            if (rect.Width < 8 || rect.Height < 8) rect = ToRectangle(width, height, region, minimumSize: 8);
 
             var alpha = new byte[width * height];
             for (var y = rect.Top; y < rect.Bottom; y++)
