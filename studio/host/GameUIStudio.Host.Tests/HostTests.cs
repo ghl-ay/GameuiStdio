@@ -108,8 +108,8 @@ public sealed class ClientPromptTests
             Archive = "client.zip",
             Sha256 = new string('a', 64),
         };
-        var prompt = new ClientPromptBuilder().Build(entry, "codex", "http://192.168.1.10:8188", "http://192.168.1.10:8190/abc", "http://192.168.1.10:8191", "token123");
-        Assert.Contains("--mcp-token 'token123'", prompt.Text);
+        var prompt = new ClientPromptBuilder().Build(entry, "codex", "http://192.168.1.10:8188", "http://192.168.1.10:8190/abc", "http://192.168.1.10:8191");
+        Assert.DoesNotContain("--mcp-token", prompt.Text);
         Assert.Contains("--studio-url 'http://192.168.1.10:8191'", prompt.Text);
         Assert.Contains("bash install.sh --client codex", prompt.Text);
         Assert.Contains("http://192.168.1.10:8190/abc/files/client.zip", prompt.Text);

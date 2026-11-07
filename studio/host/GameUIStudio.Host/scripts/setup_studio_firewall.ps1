@@ -34,7 +34,14 @@ try {
     if ($portNumbers.Count -eq 0) { throw "No firewall ports were provided." }
 
     if ($SetPrivate) {
-        Set-NetConnectionProfile -InterfaceAlias $InterfaceAlias -NetworkCategory Private -ErrorAction Stop
+        try {
+            Set-NetConnectionProfile -InterfaceAlias $InterfaceAlias -NetworkCategory Private -ErrorAction Stop
+            Write-Host "Network profile set to Private: $InterfaceAlias"
+        }
+        catch {
+            # 直连/未识别网络经常无法改成“专用”；不要因此中断，后面用 Private+Public 规则兜底。
+            Write-Warning "无法将 $InterfaceAlias 设为专用网络：$($_.Exception.Message)"
+        }
     }
 
     foreach ($port in $portNumbers) {
@@ -49,10 +56,10 @@ try {
             -Protocol TCP `
             -LocalPort $port `
             -Action Allow `
-            -Profile Private `
+            -Profile Any `
             -RemoteAddress $RemoteAddress `
             -ErrorAction Stop | Out-Null
-        Write-Host "Allowed TCP $port from $RemoteAddress on $InterfaceAlias"
+        Write-Host "Allowed TCP $port from $RemoteAddress on $InterfaceAlias (Private/Public/Domain)"
     }
 
     Write-Host "Game UI Studio LAN firewall rules are ready."

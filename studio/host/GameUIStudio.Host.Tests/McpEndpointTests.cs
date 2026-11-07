@@ -30,7 +30,7 @@ public sealed class McpEndpointTests : IDisposable
         _store = new WorkbenchStore(_temp.Path);
         _store.Initialize();
         _runner = new GenerationRunner(_store, () => new HostConfig());
-        _server = new StudioServer(_store, _runner, () => new HostConfig());
+        _server = new StudioServer(_store, _runner);
         _server.StartAsync().Wait(TimeSpan.FromSeconds(15));
     }
 
@@ -204,10 +204,75 @@ public sealed class McpEndpointTests : IDisposable
     }
 
     [Fact]
-    public void NonLoopbackRequestsRequireBearerToken()
+    public async Task AllToolsExposeObjectInputSchema()
     {
-        Assert.False(StudioServer.IsAuthorized("Bearer wrong-token", "secret"));
-        Assert.False(StudioServer.IsAuthorized(null, "secret"));
-        Assert.True(StudioServer.IsAuthorized("Bearer secret", "secret"));
+        await RpcAsync("initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "mcp-tests", version = "0" } });
+        var list = await RpcAsync("tools/list");
+        foreach (var tool in ResultOf(list).GetProperty("tools").EnumerateArray())
+        {
+            var schema = tool.GetProperty("inputSchema");
+            Assert.Equal("object", schema.GetProperty("type").GetString());
+            Assert.Equal(JsonValueKind.Object, schema.GetProperty("properties").ValueKind);
+        }
+    }
+
+    [Fact]
+    public async Task NonJsonContentTypeIsRejected()
+    {
+        using var response = await _http.PostAsync(
+            $"{BaseUrl}/mcp",
+            new StringContent("{}", Encoding.UTF8, "text/plain"));
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ForeignOriginIsRejected()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/mcp")
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method = "initialize", @params = new { } }),
+                Encoding.UTF8,
+                "application/json"),
+        };
+        request.Headers.Add("Origin", "http://evil.example");
+        using var response = await _http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task UnknownSessionReturnsNotFound()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/mcp")
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method = "tools/list", @params = new { } }),
+                Encoding.UTF8,
+                "application/json"),
+        };
+        request.Headers.Add("Mcp-Session-Id", "deadbeefdeadbeef");
+        using var response = await _http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task DeleteSessionTerminatesIt()
+    {
+        await RpcAsync("initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "mcp-tests", version = "0" } });
+        using var delete = new HttpRequestMessage(HttpMethod.Delete, $"{BaseUrl}/mcp");
+        delete.Headers.Add("Mcp-Session-Id", _sessionId!);
+        using var deleted = await _http.SendAsync(delete);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+
+        using var list = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/mcp")
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 2, method = "tools/list", @params = new { } }),
+                Encoding.UTF8,
+                "application/json"),
+        };
+        list.Headers.Add("Mcp-Session-Id", _sessionId!);
+        using var after = await _http.SendAsync(list);
+        Assert.Equal(HttpStatusCode.NotFound, after.StatusCode);
     }
 }

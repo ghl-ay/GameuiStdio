@@ -1,11 +1,10 @@
-﻿# Game UI Studio MCP 手动验证脚本
+# Game UI Studio MCP 手动验证脚本
 # 用法：
 #   powershell -ExecutionPolicy Bypass -File studio\scripts\verify-mcp.ps1
-#   powershell -ExecutionPolicy Bypass -File studio\scripts\verify-mcp.ps1 -BaseUrl http://192.168.1.10:8191 -Token <你的Token>
+#   powershell -ExecutionPolicy Bypass -File studio\scripts\verify-mcp.ps1 -BaseUrl http://192.168.1.10:8191
 # 可选：-CreateProject 额外创建一个测试项目（默认只做只读检查）
 param(
     [string]$BaseUrl = "http://127.0.0.1:8191",
-    [string]$Token = "",
     [switch]$CreateProject
 )
 
@@ -16,7 +15,6 @@ $failures = 0
 function Invoke-Mcp([int]$Id, [string]$Method, [object]$Params) {
     $headers = @{ "Content-Type" = "application/json; charset=utf-8" }
     if ($script:SessionId) { $headers["Mcp-Session-Id"] = $script:SessionId }
-    if ($Token) { $headers["Authorization"] = "Bearer $Token" }
     $body = @{ jsonrpc = "2.0"; id = $Id; method = $Method; params = $Params } | ConvertTo-Json -Depth 10
     $resp = Invoke-WebRequest -Uri "$BaseUrl/mcp" -Method Post -Headers $headers -Body $body -UseBasicParsing
     if ($resp.Headers["Mcp-Session-Id"]) { $script:SessionId = @($resp.Headers["Mcp-Session-Id"])[0] }

@@ -19,3 +19,7 @@ studio/web/vite.config.d.ts
 
 # 本地运行产生的生成结果与预览图
 output/
+
+# 本地调试日志与编辑器临时计划
+logs/
+.zcode/

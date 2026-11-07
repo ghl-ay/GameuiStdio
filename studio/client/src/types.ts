@@ -21,7 +21,6 @@ export interface InstallOptions {
   client: "codex" | "cursor" | "both" | "auto";
   comfyuiUrl: string;
   studioUrl?: string;
-  mcpToken?: string;
   home: string;
   force: boolean;
   dryRun: boolean;

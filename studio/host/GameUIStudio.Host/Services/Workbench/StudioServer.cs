@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
@@ -20,33 +21,30 @@ namespace GameUIStudio.Host.Services.Workbench;
 public sealed class StudioServer : IAsyncDisposable
 {
     public const int PreferredPort = 8191;
+    private const int MaxMcpSessions = 256;
+    private static readonly TimeSpan McpSessionTtl = TimeSpan.FromMinutes(30);
     private static readonly HashSet<string> SupportedMcpVersions = new(StringComparer.Ordinal)
     {
         "2024-11-05", "2025-03-26", "2025-06-18",
     };
     private readonly WorkbenchStore _store;
     private readonly GenerationRunner _runner;
-    private readonly Func<HostConfig> _configProvider;
     private readonly McpToolCatalog _mcp;
-    private readonly HashSet<string> _mcpSessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _mcpSessions = new(StringComparer.Ordinal);
     private WebApplication? _app;
 
-    public StudioServer(WorkbenchStore store, GenerationRunner runner, Func<HostConfig> configProvider)
+    public StudioServer(WorkbenchStore store, GenerationRunner runner)
     {
         _store = store;
         _runner = runner;
-        _configProvider = configProvider;
         _mcp = new McpToolCatalog(store, runner);
     }
 
     public string Url { get; private set; } = "";
     public string? LanUrl { get; private set; }
     public bool IsRunning => _app is not null;
-    /// <summary>当前累计的 MCP 会话数（initialize 一次记一个）。</summary>
-    public int McpSessionCount
-    {
-        get { lock (_mcpSessions) return _mcpSessions.Count; }
-    }
+    /// <summary>当前存活的 MCP 会话数（initialize 一次记一个，30 分钟空闲过期）。</summary>
+    public int McpSessionCount => _mcpSessions.Count;
 
     public int McpToolCount => _mcp.ToolCount;
 
@@ -62,6 +60,8 @@ public sealed class StudioServer : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(options =>
         {
+            // 允许 50MB 图片以 base64 内联（JSON 膨胀约 4/3），默认 30MB 会先于工具层拒绝。
+            options.Limits.MaxRequestBodySize = 96L * 1024 * 1024;
             options.Listen(IPAddress.Loopback, IsPortAvailable(IPAddress.Loopback, PreferredPort) ? PreferredPort : 0);
             if (!string.IsNullOrWhiteSpace(lanAddress) && IPAddress.TryParse(lanAddress, out var lan))
             {
@@ -85,6 +85,15 @@ public sealed class StudioServer : IAsyncDisposable
             {
                 await next();
             }
+            catch (Microsoft.AspNetCore.Http.BadHttpRequestException error)
+            {
+                // 请求体过大等预期错误：保留 Kestrel 的状态码（413），不要改写成 400 或记录堆栈。
+                if (context.Response.HasStarted) throw;
+                context.Response.Clear();
+                context.Response.StatusCode = error.StatusCode;
+                context.Response.ContentType = "application/json; charset=utf-8";
+                await context.Response.WriteAsJsonAsync(new { error = error.Message });
+            }
             catch (Exception error)
             {
                 try { File.AppendAllText(Path.Combine(AppPaths.DataDirectory, "studio-server-errors.log"), $"[{DateTime.Now:O}] {context.Request.Method} {context.Request.Path}\n{error}\n\n"); } catch { }
@@ -93,19 +102,6 @@ public sealed class StudioServer : IAsyncDisposable
                 context.Response.ContentType = "application/json; charset=utf-8";
                 await context.Response.WriteAsJsonAsync(new { error = error.Message });
             }
-        });
-
-        // 非回环请求（局域网/MCP 客户端）必须携带 Bearer Token；本机回环免鉴权以保持 Web UI 行为不变。
-        app.Use(async (context, next) =>
-        {
-            var remote = context.Connection.RemoteIpAddress;
-            if (remote is not null && !IPAddress.IsLoopback(remote) && !IsAuthorized(context.Request.Headers.Authorization.ToString(), _configProvider().McpToken))
-            {
-                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                await context.Response.WriteAsJsonAsync(new { error = "局域网访问需要 Bearer Token（Host 配置中的 MCP Token）。" });
-                return;
-            }
-            await next();
         });
 
         if (Directory.Exists(webRoot))
@@ -250,7 +246,6 @@ public sealed class StudioServer : IAsyncDisposable
             {
                 url = Url,
                 lanUrl = LanUrl,
-                mcpToken = _configProvider().McpToken,
                 pid = Environment.ProcessId,
                 startedAt = DateTimeOffset.Now,
             }, new JsonSerializerOptions { WriteIndented = true }));
@@ -258,102 +253,168 @@ public sealed class StudioServer : IAsyncDisposable
         catch { }
     }
 
-    /// <summary>回环之外的访问必须携带 Bearer Token。</summary>
-    public static bool IsAuthorized(string? authorizationHeader, string? token)
+    /// <summary>重写 runtime.json（url/lanUrl），供客户机薄桥与安装流程读取最新值。</summary>
+    public void RefreshRuntimeInfo()
     {
-        if (string.IsNullOrWhiteSpace(token)) return false;
-        return string.Equals(authorizationHeader?.Trim(), $"Bearer {token}", StringComparison.Ordinal);
+        if (_app is null) return;
+        try
+        {
+            var runtimePath = Path.Combine(_store.RootDirectory, "runtime.json");
+            File.WriteAllText(runtimePath, JsonSerializer.Serialize(new
+            {
+                url = Url,
+                lanUrl = LanUrl,
+                pid = Environment.ProcessId,
+                startedAt = DateTimeOffset.Now,
+            }, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
     }
 
     private void MapMcpEndpoint(WebApplication app)
     {
         app.MapPost("/mcp", async (HttpRequest request, CancellationToken ct) =>
         {
-            using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: ct);
-            var root = document.RootElement;
-            if (root.ValueKind == JsonValueKind.Array)
-                return Results.BadRequest(new { error = "JSON-RPC batching is not supported." });
-            if (root.ValueKind != JsonValueKind.Object)
-                return Results.BadRequest(new { error = "invalid JSON-RPC message" });
-            var method = root.TryGetProperty("method", out var methodElement) && methodElement.ValueKind == JsonValueKind.String
-                ? methodElement.GetString()!
-                : null;
-            if (method is null)
-                return Results.BadRequest(new { error = "invalid JSON-RPC message" });
-            var hasId = root.TryGetProperty("id", out var idElement) && idElement.ValueKind is JsonValueKind.String or JsonValueKind.Number;
+            if (!request.HasJsonContentType())
+                return Results.Json(new { error = "Content-Type must be application/json." }, statusCode: StatusCodes.Status415UnsupportedMediaType);
+            if (!IsAllowedOrigin(request))
+                return Results.Json(new { error = "Origin is not allowed." }, statusCode: StatusCodes.Status403Forbidden);
 
-            if (method.StartsWith("notifications/", StringComparison.Ordinal))
-                return Results.Accepted();
-
-            if (method == "initialize")
+            JsonDocument document;
+            try
             {
-                var requested = root.TryGetProperty("params", out var parameters)
-                    && parameters.ValueKind == JsonValueKind.Object
-                    && parameters.TryGetProperty("protocolVersion", out var versionElement)
-                    && versionElement.ValueKind == JsonValueKind.String
-                    ? versionElement.GetString()
-                    : null;
-                var version = requested is not null && SupportedMcpVersions.Contains(requested) ? requested : "2025-06-18";
-                var sessionId = RandomNumberGenerator.GetHexString(16);
-                lock (_mcpSessions) _mcpSessions.Add(sessionId);
-                var result = new JsonObject
-                {
-                    ["protocolVersion"] = version,
-                    ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
-                    ["serverInfo"] = new JsonObject { ["name"] = "game-ui-studio", ["version"] = "0.3.0" },
-                    ["instructions"] = "Call studio_health first. Use explicit prompts and inputAssetIds; use studio_wait_job after submitting work.",
-                };
-                return await WriteRpcAsync(request, idElement, hasId, result, sessionId, null, null);
+                document = await JsonDocument.ParseAsync(request.Body, cancellationToken: ct);
+            }
+            catch (JsonException error)
+            {
+                return Results.BadRequest(new { error = $"invalid JSON: {error.Message}" });
             }
 
-            if (!request.Headers.TryGetValue("Mcp-Session-Id", out var sessionValues)
-                || string.IsNullOrWhiteSpace(sessionValues)
-                || !_mcpSessions.Contains(sessionValues.ToString()))
-                return Results.BadRequest(new { error = "缺少或无效的 Mcp-Session-Id，请先调用 initialize。" });
-
-            switch (method)
+            using (document)
             {
-                case "ping":
-                    return await WriteRpcAsync(request, idElement, hasId, new JsonObject(), null, null, null);
-                case "tools/list":
-                    return await WriteRpcAsync(request, idElement, hasId, new JsonObject { ["tools"] = _mcp.ToJsonArray() }, null, null, null);
-                case "tools/call":
+                var root = document.RootElement;
+                if (root.ValueKind == JsonValueKind.Array)
+                    return Results.BadRequest(new { error = "JSON-RPC batching is not supported." });
+                if (root.ValueKind != JsonValueKind.Object)
+                    return Results.BadRequest(new { error = "invalid JSON-RPC message" });
+                var method = root.TryGetProperty("method", out var methodElement) && methodElement.ValueKind == JsonValueKind.String
+                    ? methodElement.GetString()!
+                    : null;
+                if (method is null)
+                    return Results.BadRequest(new { error = "invalid JSON-RPC message" });
+                var hasId = root.TryGetProperty("id", out var idElement) && idElement.ValueKind is JsonValueKind.String or JsonValueKind.Number;
+
+                if (method.StartsWith("notifications/", StringComparison.Ordinal))
+                    return Results.Accepted();
+
+                if (method == "initialize")
                 {
-                    var name = root.TryGetProperty("params", out var paramsElement)
-                        && paramsElement.ValueKind == JsonValueKind.Object
-                        && paramsElement.TryGetProperty("name", out var nameElement)
-                        && nameElement.ValueKind == JsonValueKind.String
-                        ? nameElement.GetString()!
-                        : throw new InvalidOperationException("缺少参数：name");
-                    var args = paramsElement.ValueKind == JsonValueKind.Object
-                        && paramsElement.TryGetProperty("arguments", out var argumentsElement)
-                        && argumentsElement.ValueKind == JsonValueKind.Object
-                        ? argumentsElement
-                        : JsonSerializer.SerializeToElement(new { });
-                    try
+                    var requested = root.TryGetProperty("params", out var parameters)
+                        && parameters.ValueKind == JsonValueKind.Object
+                        && parameters.TryGetProperty("protocolVersion", out var versionElement)
+                        && versionElement.ValueKind == JsonValueKind.String
+                        ? versionElement.GetString()
+                        : null;
+                    var version = requested is not null && SupportedMcpVersions.Contains(requested) ? requested : "2025-06-18";
+                    var sessionId = RandomNumberGenerator.GetHexString(16);
+                    PurgeExpiredMcpSessions();
+                    _mcpSessions[sessionId] = DateTimeOffset.UtcNow;
+                    var result = new JsonObject
                     {
-                        var result = await _mcp.CallAsync(name, args, ct);
-                        return await WriteRpcAsync(request, idElement, hasId, result, null, null, null);
-                    }
-                    catch (Exception error) when (error is not OperationCanceledException)
-                    {
-                        var toolError = new JsonObject
-                        {
-                            ["content"] = new JsonArray
-                            {
-                                new JsonObject { ["type"] = "text", ["text"] = error.Message },
-                            },
-                            ["isError"] = true,
-                        };
-                        return await WriteRpcAsync(request, idElement, hasId, toolError, null, null, null);
-                    }
+                        ["protocolVersion"] = version,
+                        ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
+                        ["serverInfo"] = new JsonObject { ["name"] = "game-ui-studio", ["version"] = "0.3.0" },
+                        ["instructions"] = "Call studio_health first. Use explicit prompts and inputAssetIds; use studio_wait_job after submitting work.",
+                    };
+                    return await WriteRpcAsync(request, idElement, hasId, result, sessionId, null, null);
                 }
-                default:
-                    return await WriteRpcAsync(request, idElement, hasId, null, null, -32601, $"unsupported MCP method: {method}");
+
+                var session = request.Headers["Mcp-Session-Id"].ToString();
+                if (string.IsNullOrWhiteSpace(session))
+                    return Results.BadRequest(new { error = "缺少 Mcp-Session-Id，请先调用 initialize。" });
+                if (!_mcpSessions.TryGetValue(session, out var lastSeen) || DateTimeOffset.UtcNow - lastSeen > McpSessionTtl)
+                {
+                    _mcpSessions.TryRemove(session, out _);
+                    // MCP 规范：服务端不认识会话时必须回 404，客户端据此重新 initialize。
+                    return Results.NotFound(new { error = "unknown or expired Mcp-Session-Id; initialize again." });
+                }
+                _mcpSessions[session] = DateTimeOffset.UtcNow;
+
+                switch (method)
+                {
+                    case "ping":
+                        return await WriteRpcAsync(request, idElement, hasId, new JsonObject(), null, null, null);
+                    case "tools/list":
+                        return await WriteRpcAsync(request, idElement, hasId, new JsonObject { ["tools"] = _mcp.ToJsonArray() }, null, null, null);
+                    case "tools/call":
+                    {
+                        var name = root.TryGetProperty("params", out var paramsElement)
+                            && paramsElement.ValueKind == JsonValueKind.Object
+                            && paramsElement.TryGetProperty("name", out var nameElement)
+                            && nameElement.ValueKind == JsonValueKind.String
+                            ? nameElement.GetString()!
+                            : throw new InvalidOperationException("缺少参数：name");
+                        var args = paramsElement.ValueKind == JsonValueKind.Object
+                            && paramsElement.TryGetProperty("arguments", out var argumentsElement)
+                            && argumentsElement.ValueKind == JsonValueKind.Object
+                            ? argumentsElement
+                            : JsonSerializer.SerializeToElement(new { });
+                        try
+                        {
+                            var remote = request.HttpContext.Connection.RemoteIpAddress;
+                            var baseUrl = remote is not null && !IPAddress.IsLoopback(remote) ? (LanUrl ?? Url) : Url;
+                            var result = await _mcp.CallAsync(name, args, baseUrl, ct);
+                            return await WriteRpcAsync(request, idElement, hasId, result, null, null, null);
+                        }
+                        catch (Exception error) when (error is not OperationCanceledException)
+                        {
+                            var toolError = new JsonObject
+                            {
+                                ["content"] = new JsonArray
+                                {
+                                    new JsonObject { ["type"] = "text", ["text"] = error.Message },
+                                },
+                                ["isError"] = true,
+                            };
+                            return await WriteRpcAsync(request, idElement, hasId, toolError, null, null, null);
+                        }
+                    }
+                    default:
+                        return await WriteRpcAsync(request, idElement, hasId, null, null, -32601, $"unsupported MCP method: {method}");
+                }
             }
         });
         app.MapGet("/mcp", () => Results.StatusCode(StatusCodes.Status405MethodNotAllowed));
-        app.MapDelete("/mcp", () => Results.StatusCode(StatusCodes.Status405MethodNotAllowed));
+        app.MapDelete("/mcp", (HttpRequest request) =>
+        {
+            var session = request.Headers["Mcp-Session-Id"].ToString();
+            if (string.IsNullOrWhiteSpace(session) || !_mcpSessions.TryRemove(session, out _))
+                return Results.NotFound(new { error = "unknown or expired Mcp-Session-Id" });
+            return Results.NoContent();
+        });
+    }
+
+    private static bool IsAllowedOrigin(HttpRequest request)
+    {
+        var origin = request.Headers.Origin.ToString();
+        if (string.IsNullOrWhiteSpace(origin)) return true;
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
+        if (string.Equals(uri.Host, request.Host.Host, StringComparison.OrdinalIgnoreCase)) return true;
+        return uri.IsLoopback && request.Host.Host is "127.0.0.1" or "localhost" or "::1";
+    }
+
+    private void PurgeExpiredMcpSessions()
+    {
+        var cutoff = DateTimeOffset.UtcNow - McpSessionTtl;
+        foreach (var pair in _mcpSessions)
+        {
+            if (pair.Value < cutoff) _mcpSessions.TryRemove(pair.Key, out _);
+        }
+        while (_mcpSessions.Count >= MaxMcpSessions)
+        {
+            var oldest = _mcpSessions.OrderBy(pair => pair.Value).FirstOrDefault();
+            if (oldest.Key is null || !_mcpSessions.TryRemove(oldest.Key, out _)) break;
+        }
     }
 
     private static async Task<IResult> WriteRpcAsync(

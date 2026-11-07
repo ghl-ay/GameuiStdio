@@ -249,7 +249,7 @@ export function buildMcpServerConfig(
   };
 }
 
-export function buildGameUiStudioMcpConfig(studioHome: string, studioUrl = "http://127.0.0.1:8191", mcpToken?: string): McpServerConfig {
+export function buildGameUiStudioMcpConfig(studioHome: string, studioUrl = "http://127.0.0.1:8191"): McpServerConfig {
   const windows = currentPlatform() === "win32";
   const bun = join(studioHome, "runtime", "bun", windows ? "bun.exe" : "bun");
   return {
@@ -259,7 +259,6 @@ export function buildGameUiStudioMcpConfig(studioHome: string, studioUrl = "http
     env: {
       GAME_UI_STUDIO_HOME: studioHome,
       GAME_UI_STUDIO_API_URL: normalizeStudioUrl(studioUrl),
-      ...(mcpToken ? { GAME_UI_STUDIO_TOKEN: mcpToken } : {}),
       NO_PROXY: "localhost,127.0.0.1,::1",
     },
     startup_timeout_sec: 60,
@@ -748,7 +747,7 @@ export function installClient(options: InstallOptions, manifest: ArchiveManifest
   const studioUrl = normalizeStudioUrl(options.studioUrl ?? "http://127.0.0.1:8191");
   const mcpConfigs = [
     buildMcpServerConfig(studioHome, browserChannel, options.browserProxy),
-    buildGameUiStudioMcpConfig(studioHome, studioUrl, options.mcpToken),
+    buildGameUiStudioMcpConfig(studioHome, studioUrl),
   ];
   for (const target of targets) writeConfig(target, mcpConfigs, backupDir, backups, options.dryRun);
 

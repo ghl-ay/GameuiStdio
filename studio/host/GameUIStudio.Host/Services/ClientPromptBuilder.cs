@@ -20,8 +20,7 @@ public sealed class ClientPromptBuilder
         string client,
         string comfyuiUrl,
         string serverBaseUrl,
-        string studioUrl,
-        string mcpToken)
+        string studioUrl)
     {
         if (!PlatformLabels.TryGetValue(entry.Platform, out var platformLabel))
             throw new ArgumentException($"不支持的平台：{entry.Platform}");
@@ -43,7 +42,7 @@ public sealed class ClientPromptBuilder
             unpack = $"mkdir -p /tmp/game-ui-studio-client && unzip -q /tmp/{entry.Archive} -d /tmp/game-ui-studio-client";
             install = "cd /tmp/game-ui-studio-client\n" +
                       "chmod +x install.sh runtime/bun/bun runtime/uv/uv\n" +
-                      $"bash install.sh --client {client} --comfyui-url '{uri.GetLeftPart(UriPartial.Authority)}{uri.AbsolutePath.TrimEnd('/')}' --studio-url '{studioUrl}' --mcp-token '{mcpToken}' --non-interactive";
+                      $"bash install.sh --client {client} --comfyui-url '{uri.GetLeftPart(UriPartial.Authority)}{uri.AbsolutePath.TrimEnd('/')}' --studio-url '{studioUrl}' --non-interactive";
         }
         else
         {
@@ -51,7 +50,7 @@ public sealed class ClientPromptBuilder
                        $"Get-FileHash \"$env:TEMP\\{entry.Archive}\" -Algorithm SHA256";
             unpack = $"Expand-Archive -LiteralPath \"$env:TEMP\\{entry.Archive}\" -DestinationPath \"$env:TEMP\\game-ui-studio-client\" -Force";
             install = "Set-Location \"$env:TEMP\\game-ui-studio-client\"\n" +
-                      $".\\install.ps1 --client {client} --comfyui-url '{uri.GetLeftPart(UriPartial.Authority)}{uri.AbsolutePath.TrimEnd('/')}' --studio-url '{studioUrl}' --mcp-token '{mcpToken}' --non-interactive";
+                      $".\\install.ps1 --client {client} --comfyui-url '{uri.GetLeftPart(UriPartial.Authority)}{uri.AbsolutePath.TrimEnd('/')}' --studio-url '{studioUrl}' --non-interactive";
         }
 
         var text = $"""
@@ -62,7 +61,6 @@ public sealed class ClientPromptBuilder
 - AI 客户端：{clientLabel}
 - Windows ComfyUI 地址：{comfyuiUrl}
 - Game UI Studio API 地址：{studioUrl}
-- MCP 访问 Token：{mcpToken}
 - 客户端安装包：{archiveUrl}
 - 文件名：{entry.Archive}
 - 期望 SHA256：{entry.Sha256}
@@ -96,7 +94,6 @@ public sealed class ClientPromptBuilder
 - 不要修改无关的 skills、MCP、代理、PATH 或 shell 配置。
 - 不要自动执行 image-master 的 AI 超分、AI 抠图或 Inpaint。
 - 不要把 ComfyUI 或 image-master 暴露到公网。
-- MCP Token 只用于访问 Game UI Studio API，不要写入其他配置或提交到代码仓库。
 """;
         return new GeneratedPrompt
         {

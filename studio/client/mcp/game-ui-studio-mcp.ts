@@ -20,7 +20,6 @@ const VERSION = process.env.GAME_UI_STUDIO_MCP_VERSION ?? "0.3.0";
 const DEFAULT_API_URL = "http://127.0.0.1:8191";
 const STUDIO_HOME = process.env.GAME_UI_STUDIO_HOME ?? join(homedir(), ".game-ui-studio");
 const RUNTIME_PATH = join(STUDIO_HOME, "workbench", "runtime.json");
-const TOKEN = process.env.GAME_UI_STUDIO_TOKEN?.trim() ?? "";
 
 function normalizeBaseUrl(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
@@ -46,10 +45,18 @@ type JsonObject = Record<string, unknown>;
 let sessionId: string | null = null;
 let rpcId = 0;
 let handshake: Promise<void> | null = null;
+let hostInitialize: JsonObject | null = null;
+
+class RpcError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
 async function mcpRequest(method: string, params?: unknown): Promise<unknown> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (TOKEN) headers.Authorization = `Bearer ${TOKEN}`;
   if (sessionId) headers["Mcp-Session-Id"] = sessionId;
   let response: Response;
   try {
@@ -66,14 +73,54 @@ async function mcpRequest(method: string, params?: unknown): Promise<unknown> {
   if (responseSession) sessionId = responseSession;
   if (response.status === 202) return null;
   const payload = (await response.json().catch(() => null)) as JsonObject | null;
-  if (!payload) throw new Error(`Game UI Studio API ${response.status}: empty response`);
+  if (!payload) throw new RpcError(response.status, `Game UI Studio API ${response.status}: empty response`);
   // 宿主 REST 风格错误形如 { error: "..." }；JSON-RPC 错误形如 { error: { code, message } }。
   if (payload.error) {
-    throw new Error(typeof payload.error === "string"
-      ? payload.error
-      : String((payload.error as JsonObject).message ?? `Game UI Studio API ${response.status}`));
+    throw new RpcError(
+      response.status,
+      typeof payload.error === "string"
+        ? payload.error
+        : String((payload.error as JsonObject).message ?? `Game UI Studio API ${response.status}`),
+    );
   }
   return payload.result ?? null;
+}
+
+/** 与宿主完成握手；Host 重启后会返回 404，此处在调用侧负责重建会话。 */
+async function ensureSession(clientParams?: unknown): Promise<void> {
+  if (sessionId) return;
+  if (!handshake) {
+    handshake = (async () => {
+      const result = await mcpRequest("initialize", clientParams ?? {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "game-ui-studio-bridge", version: VERSION },
+      });
+      hostInitialize = (result ?? null) as JsonObject | null;
+    })();
+    try {
+      await handshake;
+    } catch (error) {
+      handshake = null;
+      throw error;
+    }
+  }
+  await handshake;
+}
+
+/** 会话过期/未知时宿主回 404；清空会话后重新 initialize 并重试一次。 */
+async function requestWithSession(method: string, params?: unknown): Promise<unknown> {
+  await ensureSession();
+  try {
+    return await mcpRequest(method, params);
+  } catch (error) {
+    if (!(error instanceof RpcError) || error.status !== 404) throw error;
+    sessionId = null;
+    handshake = null;
+    hostInitialize = null;
+    await ensureSession();
+    return await mcpRequest(method, params);
+  }
 }
 
 function resolveOutputPath(args: JsonObject, fileName: string): string {
@@ -120,11 +167,8 @@ async function callLocalTool(name: string, args: JsonObject): Promise<unknown> {
     form.append("projectId", projectId);
     form.append("kind", kind);
     form.append("file", new Blob([new Uint8Array(await readFile(localPath))]), basename(localPath));
-    const headers: Record<string, string> = {};
-    if (TOKEN) headers.Authorization = `Bearer ${TOKEN}`;
     const response = await fetch(`${API_BASE}/api/assets/upload`, {
       method: "POST",
-      headers,
       body: form,
       signal: AbortSignal.timeout(120_000),
     });
@@ -136,13 +180,11 @@ async function callLocalTool(name: string, args: JsonObject): Promise<unknown> {
   }
   if (name === "studio_download_asset_file") {
     const assetId = requireString(args, "assetId");
-    const headers: Record<string, string> = {};
-    if (TOKEN) headers.Authorization = `Bearer ${TOKEN}`;
     const asset = await (await fetch(`${API_BASE}/api/assets/${encodeURIComponent(assetId)}`, {
-      headers, signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(120_000),
     })).json() as { fileName?: string };
     const response = await fetch(`${API_BASE}/api/assets/${encodeURIComponent(assetId)}/file`, {
-      headers, signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(120_000),
     });
     if (!response.ok) throw new Error(`asset download failed: HTTP ${response.status}`);
     const fileName = asset.fileName || `${assetId}.png`;
@@ -187,30 +229,25 @@ async function handleMessage(message: JsonObject): Promise<void> {
   if (method.startsWith("notifications/")) return;
 
   if (method === "initialize") {
-    sendResult(id, {
-      protocolVersion: "2024-11-05",
+    try {
+      await ensureSession(message.params);
+    } catch {
+      // 宿主暂时不可用也先完成 stdio 握手，后续 tools/list、tools/call 再报具体错误。
+    }
+    sendResult(id, hostInitialize ?? {
+      protocolVersion: "2025-06-18",
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: "game-ui-studio", version: VERSION },
       instructions: "Call studio_health first. Use explicit prompts and inputAssetIds; use studio_wait_job after submitting work.",
     });
-    // 与宿主 /mcp 完成握手并记住 Mcp-Session-Id；串行化，避免后续调用抢在会话建立之前。
-    handshake = mcpRequest("initialize", {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "game-ui-studio-bridge", version: VERSION },
-    }).then(() => undefined).catch((error) => {
-      handshake = null;
-      throw error;
-    });
     return;
   }
-  if (handshake) await handshake;
   if (method === "ping") {
     sendResult(id, {});
     return;
   }
   if (method === "tools/list") {
-    const host = (await mcpRequest("tools/list")) as JsonObject | null;
+    const host = (await requestWithSession("tools/list")) as JsonObject | null;
     const hostTools = Array.isArray(host?.tools) ? host?.tools : [];
     sendResult(id, { tools: [...hostTools, ...LOCAL_TOOLS] });
     return;
@@ -222,7 +259,7 @@ async function handleMessage(message: JsonObject): Promise<void> {
     try {
       const result = LOCAL_TOOLS.some((tool) => tool.name === name)
         ? await callLocalTool(name, args)
-        : await mcpRequest("tools/call", { name, arguments: args });
+        : await requestWithSession("tools/call", { name, arguments: args });
       sendResult(id, result ?? { content: [{ type: "text", text: "ok" }] });
     } catch (error) {
       sendResult(id, {
@@ -235,7 +272,7 @@ async function handleMessage(message: JsonObject): Promise<void> {
   sendError(id, new Error(`unsupported MCP method: ${method}`));
 }
 
-process.stderr.write(`[game-ui-studio-mcp] bridge -> ${API_BASE}${TOKEN ? " (token enabled)" : ""}\n`);
+process.stderr.write(`[game-ui-studio-mcp] bridge -> ${API_BASE}\n`);
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.on("line", (line) => {
   const trimmed = line.trim();

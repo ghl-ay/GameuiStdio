@@ -33,6 +33,7 @@ public sealed class McpToolCatalog
     private readonly GenerationRunner _runner;
     private readonly List<McpToolDefinition> _tools;
     private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(90) };
+    private readonly AsyncLocal<string?> _requestBaseUrl = new();
 
     public McpToolCatalog(WorkbenchStore store, GenerationRunner runner)
     {
@@ -43,6 +44,10 @@ public sealed class McpToolCatalog
 
     /// <summary>宿主 API 对外地址，由 StudioServer 启动后设置（capabilities/下载链接用）。</summary>
     public string? BaseUrl { get; set; }
+
+    /// <summary>当前请求应使用的对外地址；局域网请求优先用 LanUrl，避免返回 127.0.0.1。</summary>
+    public string EffectiveBaseUrl => _requestBaseUrl.Value
+        ?? (string.IsNullOrWhiteSpace(BaseUrl) ? $"http://127.0.0.1:{StudioServer.PreferredPort}" : BaseUrl.TrimEnd('/'));
 
     public int ToolCount => _tools.Count;
 
@@ -61,13 +66,24 @@ public sealed class McpToolCatalog
         return array;
     }
 
-    public async Task<JsonObject?> CallAsync(string name, JsonElement arguments, CancellationToken cancellationToken)
+    public async Task<JsonObject?> CallAsync(string name, JsonElement arguments, string? requestBaseUrl, CancellationToken cancellationToken)
     {
-        var tool = _tools.FirstOrDefault(item => item.Name == name)
-            ?? throw new InvalidOperationException($"unknown tool: {name}");
-        var result = await tool.Execute(arguments, cancellationToken);
-        return ToolResult(result);
+        _requestBaseUrl.Value = requestBaseUrl;
+        try
+        {
+            var tool = _tools.FirstOrDefault(item => item.Name == name)
+                ?? throw new InvalidOperationException($"unknown tool: {name}");
+            var result = await tool.Execute(arguments, cancellationToken);
+            return ToolResult(result);
+        }
+        finally
+        {
+            _requestBaseUrl.Value = null;
+        }
     }
+
+    public Task<JsonObject?> CallAsync(string name, JsonElement arguments, CancellationToken cancellationToken)
+        => CallAsync(name, arguments, null, cancellationToken);
 
     private static JsonObject ToolResult(object? result)
     {
@@ -110,7 +126,7 @@ public sealed class McpToolCatalog
                 "{}",
                 async (_, ct) => new
                 {
-                    apiUrl = BaseUrl,
+                    apiUrl = EffectiveBaseUrl,
                     generationModes = GenerationModes,
                     imageTools = ImageTools,
                     health = await _runner.GetHealthAsync(ct),
@@ -181,7 +197,7 @@ public sealed class McpToolCatalog
                         data));
                 }),
             Define("studio_download_asset",
-                "Get asset file download info: fetch url (requires Bearer token from LAN) or fileUrl (loopback).",
+                "Get asset file download info: absolute url and relative fileUrl, both served by the Host.",
                 """
                     { "type": "object", "additionalProperties": false, "required": ["assetId"],
                       "properties": { "assetId": { "type": "string" } } }
@@ -317,13 +333,12 @@ public sealed class McpToolCatalog
     {
         var asset = _store.GetAsset(assetId) ?? throw new InvalidOperationException("资产不存在。");
         var fileUrl = $"/api/assets/{assetId}/file";
-        var baseUrl = string.IsNullOrWhiteSpace(BaseUrl) ? $"http://127.0.0.1:{StudioServer.PreferredPort}" : BaseUrl.TrimEnd('/');
         return new
         {
             assetId,
             fileName = asset.FileName,
             fileUrl,
-            url = baseUrl + fileUrl,
+            url = EffectiveBaseUrl + fileUrl,
             sizeBytes = asset.FileSize,
         };
     }
@@ -417,7 +432,15 @@ public sealed class McpToolCatalog
 
     private static JsonObject Schema(string json)
     {
-        return JsonNode.Parse(json)!.AsObject();
+        var schema = JsonNode.Parse(json)!.AsObject();
+        // MCP 客户端 SDK 要求 inputSchema 至少是 {"type":"object"}；空 schema 会让 tools/list 整体校验失败。
+        if (!schema.ContainsKey("type")) schema["type"] = "object";
+        if (schema["type"] is JsonValue typeValue && typeValue.TryGetValue<string>(out var typeName) && typeName == "object")
+        {
+            if (!schema.ContainsKey("properties")) schema["properties"] = new JsonObject();
+            if (!schema.ContainsKey("additionalProperties")) schema["additionalProperties"] = false;
+        }
+        return schema;
     }
 
     // ---- studio_list_templates ----

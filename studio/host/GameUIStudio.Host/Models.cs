@@ -22,8 +22,6 @@ public sealed class HostConfig
     public string ExtraArguments { get; set; } = "";
     public int DistributionPort { get; set; } = 8190;
     public string ClientDistDirectory { get; set; } = "";
-    /// <summary>创作台 API 局域网/MCP 访问令牌（Bearer），首次启动时自动生成并持久化。</summary>
-    public string McpToken { get; set; } = "";
 }
 
 public sealed record ComfyUiInstallation(

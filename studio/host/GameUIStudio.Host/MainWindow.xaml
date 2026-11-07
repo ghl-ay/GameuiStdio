@@ -358,14 +358,8 @@
 
                         <Border Style="{StaticResource Card}" Margin="0,16,0,0">
                             <StackPanel>
-                                <TextBlock Text="访问令牌（Token）" Style="{StaticResource SectionTitle}"/>
-                                <TextBlock Text="局域网 / 远程 MCP 客户端访问创作台 API 时需在请求头携带：Authorization: Bearer &lt;Token&gt;。本机回环访问无需 Token。Token 可在 ~/.game-ui-studio/workbench/runtime.json 查看。" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,12" TextWrapping="Wrap"/>
-                                <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                    <TextBox x:Name="McpTokenBox" Grid.Column="0" IsReadOnly="True" FontFamily="Consolas" FontSize="12" Text="启动服务后显示"/>
-                                    <Button x:Name="McpTokenRevealButton" Grid.Column="1" Content="显示" Margin="8,0,0,0" Click="McpTokenRevealButton_Click"/>
-                                    <Button x:Name="McpTokenCopyButton" Grid.Column="2" Content="复制" Margin="8,0,0,0" Click="McpTokenCopyButton_Click"/>
-                                </Grid>
+                                <TextBlock Text="访问控制" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="局域网与 MCP 端点默认不做 Token 校验，请只在可信局域网内使用；不要把 8191 端口暴露到公网。本机与局域网浏览器都可直接打开创作台。" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,0" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
 

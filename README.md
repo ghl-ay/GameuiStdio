@@ -1,4 +1,4 @@
-﻿# Game UI Studio
+# Game UI Studio
 
 Game UI Studio 由三部分组成：
 
@@ -96,9 +96,9 @@ Game UI Studio 会随 Host 自动启动本地 API，并把实际地址写入 `~/
 
 - **Streamable HTTP（首选）**：Host 进程内建 `POST http://<host>:8191/mcp` 端点，实现 initialize（版本协商 + `Mcp-Session-Id` 会话）、`tools/list`、`tools/call`；局域网模式自动绑定 LAN 地址并在防火墙开放 8191
 - **stdio 薄桥（兼容层）**：客户机仍注册本地 stdio MCP，但它是哑代理——工具列表与调用全部转发到 Host `/mcp`，仅额外实现 2 个必须访问 Agent 本地磁盘的文件工具（`studio_upload_asset_file` / `studio_download_asset_file`）
-- **鉴权**：非回环请求要求 `Authorization: Bearer <McpToken>`（Host 首次启动自动生成并持久化，可从 `runtime.json` 或主界面安装提示词获取）；本机回环免鉴权
+- **访问控制**：端点不做 Token 校验，仅适合可信局域网；不要把 8191 端口暴露到公网
 
-安装提示词与安装器支持 `--studio-url` / `--mcp-token` 参数（主机生成的提示词会自动带上 LAN 地址与 Token）。工具清单（20 个，经薄桥另加 2 个文件工具 = 22 个）：
+安装提示词与安装器支持 `--studio-url` 参数（主机生成的提示词会自动带上 LAN 地址）。工具清单（20 个，经薄桥另加 2 个文件工具 = 22 个）：
 
 - `studio_health` / `studio_capabilities`（能力清单含拆解生成）
 - 项目与资产 CRUD、上传（base64 内容内联）与下载（返回取文件 URL）
@@ -110,7 +110,7 @@ Game UI Studio 会随 Host 自动启动本地 API，并把实际地址写入 `~/
 
 > 破坏性变更：`studio_upload_asset` 改为 base64 内容内联（不再收 `localPath`），`studio_download_asset` 改为返回取件 URL（不再落盘）；本地文件场景请改用 `studio_upload_asset_file` / `studio_download_asset_file`。
 
-删除/彻底删除等破坏性操作必须显式传入 `confirm=true`；`studio_delete_asset` 是软删除（进回收站），可用 `studio_restore_asset` 恢复。局域网暴露时请妥善保管 MCP Token。
+删除/彻底删除等破坏性操作必须显式传入 `confirm=true`；`studio_delete_asset` 是软删除（进回收站），可用 `studio_restore_asset` 恢复。局域网端点无鉴权，请只在可信网络内使用。
 
 `studio_optimize_prompt` 默认使用本地结构化改写；配置以下环境变量后会调用 OpenAI 兼容的云端模型：
 
@@ -153,7 +153,6 @@ Windows:
 --client codex|cursor|both|auto
 --comfyui-url URL
 --studio-url URL
---mcp-token TOKEN
 --home DIR
 --force
 --dry-run

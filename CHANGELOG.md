@@ -1,4 +1,4 @@
-﻿# Changelog
+# Changelog
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。
 
@@ -7,8 +7,8 @@
 ### Added
 
 - 新增 `game-ui-studio` MCP Server，Agent 可调用项目、资产、生成、任务和图像工具 API。
-- MCP 迁入 Host 进程：新增 Streamable HTTP 端点 `POST /mcp`（initialize 版本协商 + Mcp-Session-Id 会话 + tools/list + tools/call），工具定义唯一事实源为 C# 注册表，Host 升级即全端生效；局域网模式自动绑定 LAN 地址、防火墙开放 8191，非回环请求要求 Bearer Token（自动生成，写入 runtime.json 与安装提示词）。
-- 客户机 stdio MCP 重写为哑代理薄桥：工具列表与调用全部转发 Host `/mcp`，仅保留 `studio_upload_asset_file` / `studio_download_asset_file` 两个本地文件工具；`studio_upload_asset` 改为 base64 内联、`studio_download_asset` 改为返回取件 URL（破坏性变更），安装器与安装提示词新增 `--mcp-token`。
+- MCP 迁入 Host 进程：新增 Streamable HTTP 端点 `POST /mcp`（initialize 版本协商 + Mcp-Session-Id 会话 + tools/list + tools/call），工具定义唯一事实源为 C# 注册表，Host 升级即全端生效；局域网模式自动绑定 LAN 地址、防火墙开放 8191，端点不做 Token 校验（仅建议可信局域网使用）。
+- 客户机 stdio MCP 重写为哑代理薄桥：工具列表与调用全部转发 Host `/mcp`，仅保留 `studio_upload_asset_file` / `studio_download_asset_file` 两个本地文件工具；`studio_upload_asset` 改为 base64 内联、`studio_download_asset` 改为返回取件 URL（破坏性变更），安装器与安装提示词移除 Token 参数。
 - MCP 新增 `studio_optimize_prompt`，支持本地结构化提示词改写及可选 OpenAI 兼容云端模型。
 - MCP 工具扩充至 20 个：`studio_run_image_tool` 支持 `decompose` 拆解生成（`boxes` 归一化坐标 + 组件类别 + `method` 生成方式），新增 `studio_restore_asset` / `studio_purge_asset` 回收站工具，`studio_delete_asset` 如实标注为软删除。
 - 新增「拆解生成」视图：上传参考 UI 截图拖拽框选组件（12 类组件类别），AI 重绘（Qwen-Image 2.1，纯洋红底去文字）或快速抠图（BiRefNet）批量生成透明底独立素材，血缘关联源图并支持画布双击查看详情；规范见 `specs/decompose-ui/`。
