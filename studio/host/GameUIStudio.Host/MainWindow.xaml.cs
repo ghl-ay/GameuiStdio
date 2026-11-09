@@ -13,6 +13,7 @@ using System.Threading.Channels;
 using System.Windows.Interop;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using GameUIStudio.Host.Services;
 using GameUIStudio.Host.Services.Workbench;
@@ -56,8 +57,10 @@ public partial class MainWindow : Window
     private StudioWindow? _studioWindow;
     private bool _studioInitializing;
     private HostConfig _config = new();
-    private Forms.NotifyIcon? _tray;
+    private Services.TrayIconService? _trayIcon;
     private bool _exitRequested;
+    private bool _trayHintShown;
+    private bool _trayUnavailable;
     private int _pendingUiLogCount;
     private int _visibleLogLength;
     private string? _lanAddress;
@@ -215,6 +218,23 @@ public partial class MainWindow : Window
     private async void StopButton_Click(object sender, RoutedEventArgs e)
     {
         await RunServiceOperationAsync("停止失败", StopServicesAsync);
+    }
+
+    /// <summary>
+    /// 彻底退出：关托盘、停创作台服务、停 ComfyUI，然后结束进程。
+    /// 因为关窗口只是最小化，必须有一个明确的退出入口，否则用户只能去任务管理器杀进程。
+    /// </summary>
+    private void ExitButton_Click(object sender, RoutedEventArgs e)
+    {
+        var confirmed = MessageBox.Show(
+            "退出后将关闭 AI 创作台后台服务和 ComfyUI，正在生成的图片会被中断。\n\n确定退出吗？",
+            "Game UI Studio",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            MessageBoxResult.No);
+
+        if (confirmed != MessageBoxResult.Yes) return;
+        RequestExit();
     }
 
     private async Task StopServicesAsync()
@@ -933,53 +953,157 @@ public partial class MainWindow : Window
 
     private void CreateTrayIcon()
     {
-        _tray = new Forms.NotifyIcon
+        // 用自研的 Shell_NotifyIcon 封装：失败会写 tray.log，不再静默吞错。
+        // 不做 Window_Closing 的阻塞，注册失败也不影响主流程。
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero)
         {
-            Text = "Game UI Studio",
-            Icon = System.Drawing.SystemIcons.Application,
-            Visible = true,
-        };
-        var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("打开", null, (_, _) => RestoreWindow());
-        menu.Items.Add("退出", null, (_, _) => RequestExit());
-        _tray.ContextMenuStrip = menu;
-        _tray.DoubleClick += (_, _) => RestoreWindow();
+            AppendLog("托盘图标跳过：窗口句柄尚未创建。");
+            return;
+        }
+
+        _trayIcon = new Services.TrayIconService(handle, "Game UI Studio（后台运行中）");
+        if (_trayIcon.TryAdd())
+        {
+            AppendLog("托盘图标已注册。");
+        }
+        else
+        {
+            // 注册失败时不再依赖托盘，用户仍可通过任务栏找回程序。
+            AppendLog("托盘图标注册失败，详见 logs\\tray.log；已改为任务栏最小化方式。");
+            _trayIcon.Dispose();
+            _trayIcon = null;
+            _trayUnavailable = true;
+            return;
+        }
+
+        // 托盘交互靠窗口过程接收 Shell_NotifyIcon 的回调消息，必须自己挂钩子。
+        // 旧版用 WinForms.NotifyIcon 时有自带的 Click 事件，换成原生 API 后
+        // 要手写这一段，否则图标看得见、点不动。
+        var source = HwndSource.FromHwnd(handle);
+        source?.AddHook(TrayMessageHook);
     }
 
+    /// <summary>
+    /// 窗口消息钩子：处理托盘图标回调与 explorer 重启后的重注册。
+    /// </summary>
+    private IntPtr TrayMessageHook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (_trayIcon is not null && (uint)message == _trayIcon.TaskbarCreatedMessage)
+        {
+            // explorer 重启会把托盘清空，不重新 NIM_ADD 图标就永久消失了。
+            AppendLog("检测到 explorer 重启，重新注册托盘图标。");
+            _trayIcon.Recreate();
+            return IntPtr.Zero;
+        }
+
+        if (message == Services.TrayIconService.WM_SHOW_MAIN_WINDOW)
+        {
+            // 第二个实例启动时投递过来的：把它当作一次「打开」，完整恢复任务栏按钮。
+            RestoreWindow();
+            handled = true;
+            return IntPtr.Zero;
+        }
+
+        if (message != Services.TrayIconService.WM_TRAYICON) return IntPtr.Zero;
+
+        // v4 协议：鼠标事件在 lParam 的低 16 位，wParam 的低位是图标 ID。
+        var mouseMessage = (int)(lParam.ToInt64() & 0xFFFF);
+        switch (mouseMessage)
+        {
+            case Services.TrayIconService.WM_LBUTTONUP:
+            case Services.TrayIconService.WM_LBUTTONDBLCLK:
+                RestoreWindow();
+                break;
+            case Services.TrayIconService.WM_RBUTTONUP:
+                ShowTrayMenu();
+                break;
+        }
+
+        handled = true;
+        return IntPtr.Zero;
+    }
+
+    /// <summary>托盘右键菜单：打开 / 退出。程序本身没有主菜单栏，这是唯一的退出入口。</summary>
+    private void ShowTrayMenu()
+    {
+        var menu = new ContextMenu();
+
+        var open = new MenuItem { Header = "打开 Game UI Studio" };
+        open.Click += (_, _) => RestoreWindow();
+        menu.Items.Add(open);
+
+        menu.Items.Add(new Separator());
+
+        var exit = new MenuItem { Header = "退出" };
+        exit.Click += (_, _) => RequestExit();
+        menu.Items.Add(exit);
+
+        // 菜单必须显式置前台，否则点别处关不掉（WPF 的已知行为）。
+        menu.Placement = PlacementMode.MousePoint;
+        menu.IsOpen = true;
+
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle != IntPtr.Zero) SetForegroundWindow(handle);
+    }
+
+    /// <summary>托盘左键 / 菜单「打开」后，把窗口从托盘唤回前台。</summary>
     private void RestoreWindow()
     {
         Show();
         WindowState = WindowState.Normal;
         Activate();
+
+        // WPF 的 Activate() 在窗口刚恢复时不一定能抢到前台，用 Topmost 抖动
+        // 配合 SetForegroundWindow 保证真的弹到最前。
+        Topmost = true;
+        Topmost = false;
+
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle != IntPtr.Zero) SetForegroundWindow(handle);
     }
 
-    private async void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        // 真正退出走托盘菜单 / 「退出程序」按钮；点 × 只收进托盘，后台继续跑。
         if (_exitRequested) return;
+
+        if (_trayUnavailable)
+        {
+            // 托盘注册失败时不能隐藏，否则窗口没了、托盘也没图标，用户找不到程序。
+            // 退回最小化到任务栏保底。
+            e.Cancel = true;
+            WindowState = WindowState.Minimized;
+            AppendLog("Window minimized to taskbar (tray unavailable).");
+            return;
+        }
+
         e.Cancel = true;
         Hide();
         AppendLog("Window hidden to tray.");
-        await Task.CompletedTask;
+
+        if (!_trayHintShown && _trayIcon is { IsRegistered: true })
+        {
+            _trayHintShown = true;
+            _trayIcon.ShowBalloon("Game UI Studio 仍在后台运行", "双击托盘图标可以重新打开窗口，右键可以退出。");
+        }
     }
 
     private void RequestExit()
     {
         if (_exitRequested) return;
         _exitRequested = true;
-        var tray = _tray;
-        _tray = null;
+
+        var tray = _trayIcon;
+        _trayIcon = null;
         if (tray is not null)
         {
-            try
-            {
-                tray.Visible = false;
-                tray.Dispose();
-            }
-            catch
-            {
-                // Shutdown must continue even if the tray icon is already gone.
-            }
+            try { tray.Dispose(); } catch { }
         }
+
         try
         {
             try { _studioWindow?.Close(); } catch { }
@@ -995,8 +1119,12 @@ public partial class MainWindow : Window
         finally
         {
             StopLogging();
-            Application.Current.Shutdown();
         }
+
+        // App.xaml 是 ShutdownMode="OnExplicitShutdown"，必须显式关停。
+        Dispatcher.BeginInvoke(
+            new Action(() => Application.Current.Shutdown()),
+            DispatcherPriority.Background);
     }
 
     private void SetButtonsForState(bool busy)

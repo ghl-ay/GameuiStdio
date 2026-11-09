@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Game UI Studio" Height="900" Width="1520" MinHeight="760" MinWidth="1120" WindowStartupLocation="CenterScreen"
+        Icon="Assets/app.ico"
         Background="#F3F4F7" Foreground="#1A2230"
         FontFamily="Segoe UI Variable, Microsoft YaHei UI, Segoe UI"
         Loaded="Window_Loaded" Closing="Window_Closing">
@@ -186,6 +187,7 @@
                         <WrapPanel>
                             <Button x:Name="StartButton" Content="启动" Style="{StaticResource PrimaryButton}" Background="#E4B06C" BorderBrush="#E4B06C" Foreground="#1A2230" Click="StartButton_Click"/>
                             <Button x:Name="StopButton" Content="停止" Background="#24395B" BorderBrush="#36527A" Foreground="White" Click="StopButton_Click"/>
+                            <Button x:Name="ExitButton" Content="退出程序" Background="#24395B" BorderBrush="#36527A" Foreground="#FFC9C9" Click="ExitButton_Click" ToolTipService.ToolTip="彻底关闭启动器、创作台服务和 ComfyUI 子进程"/>
                         </WrapPanel>
                     </StackPanel>
                 </Border>

@@ -4,6 +4,7 @@
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         Title="Game UI Studio · AI 创作台" Height="900" Width="1520" MinHeight="720" MinWidth="1120"
         WindowStartupLocation="CenterOwner" Background="#0D1110"
+        Icon="Assets/app.ico"
         Loaded="Window_Loaded" Closing="Window_Closing">
     <Grid Background="#0D1110">
         <wv2:WebView2 x:Name="StudioWebView" DefaultBackgroundColor="#0D1110"/>

@@ -13,7 +13,13 @@
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- 任务栏按钮、exe 文件图标、Alt+Tab 都取这个 ico；由 studio/build/generate_app_icon.py 生成 -->
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- 同时作为资源嵌入，供 TrayIconService / 窗口 Icon 在运行时读取 -->
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" />
