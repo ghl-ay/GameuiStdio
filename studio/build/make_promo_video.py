@@ -164,8 +164,8 @@ class Scene:
 class TitleScene(Scene):
     """开场：品牌名 + 一句话定位。"""
 
-    def __init__(self) -> None:
-        self.duration = 3.4
+    def __init__(self, duration: float = 3.4) -> None:
+        self.duration = duration
 
     def render(self, t: float) -> Image.Image:
         frame = BACKGROUND.copy()
@@ -368,7 +368,6 @@ class StatsScene(Scene):
 class OutroScene(Scene):
     def __init__(self, duration: float = 3.2) -> None:
         self.duration = duration
-
     def render(self, t: float) -> Image.Image:
         frame = BACKGROUND.copy()
         d = ImageDraw.Draw(frame)
@@ -417,13 +416,28 @@ def render_scene(scene: Scene, frames: int, fade: float = 0.22) -> list[np.ndarr
     return out
 
 
+def probe_duration(path: str) -> float:
+    """读音频时长（秒）。旁白要按实际长度对齐镜头。"""
+    res = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "csv=p=0", path],
+        capture_output=True, text=True,
+    )
+    try:
+        return float(res.stdout.strip())
+    except ValueError:
+        return 0.0
+
+
 def main() -> None:
     repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     out_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(repo, "output", "promo", "game-ui-studio-promo.mp4")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
-    raw = os.path.join(repo, "output", "promo", "raw")
-    web = os.path.join(repo, "output", "promo", "web")
+    promo = os.path.join(repo, "output", "promo")
+    raw = os.path.join(promo, "raw")
+    web = os.path.join(promo, "web")
+    vo_dir = os.path.join(promo, "vo")
 
     # 真实生成结果：优先取竖版海报类素材
     asset_dir = r"C:\Users\20633\.game-ui-studio\workbench\projects\prj_502ae00466b5\assets"
@@ -432,55 +446,84 @@ def main() -> None:
     if len(gallery) < 14:
         gallery = sorted(glob.glob(os.path.join(repo, "output", "**", "*.png"), recursive=True))[:40]
 
+    # 旁白。每个镜头至少留 0.9s 余量，避免语速一快就截断。
+    narration = [
+        ("01", "把一张参考图，变成一整套可以上线的游戏资产。"),
+        ("02", "Game UI Studio，是跑在你自己机器上的 AI 生产线。"),
+        ("03", "它接管你已有的 ComfyUI，自动发现模型，一键探测后端状态。"),
+        ("04", "创作台里有八种生成模式，串行队列，十二 G 显存也能稳稳跑。"),
+        ("05", "一键抠图、四倍放大、风格重绘、局部重绘、生成式扩图。"),
+        ("06", "拆解生成，把一张截图拆成透明底的独立组件。"),
+        ("07", "二十二个 MCP 工具，让 AI Agent 直接调用这条生产线。"),
+        ("08", "从一张图，到一套资产。"),
+    ]
+
+    def vo_len(key: str) -> float:
+        p = os.path.join(vo_dir, f"{key}.mp3")
+        return probe_duration(p) if os.path.exists(p) else 0.0
+
+    def scene_time(key: str, minimum: float = 2.6) -> float:
+        """镜头时长 = 旁白时长 + 呼吸余量。"""
+        return max(minimum, vo_len(key) + 0.95)
+
     scenes: list[Scene] = [
-        TitleScene(),
+        TitleScene(vo_len("01") + 0.9),
         FeatureScene(
             "01 / HOST", "一个启动器，接管你的 ComfyUI",
             ["自动发现本机 ComfyUI 安装", "一键探测 FLUX 3 / Qwen 2.1 / BiRefNet", "本机或局域网监听，生成安装提示词"],
             os.path.join(raw, "nav-overview.png"),
+            duration=scene_time("02"),
         ),
         FeatureScene(
             "02 / STUDIO", "AI 创作台：从提示词到成品",
             ["8 种生成模式，串行队列避免显存溢出", "项目 / 资产库 / 历史全都在本地", "双击任意资产即可继续加工"],
             os.path.join(web, "studio-create.png"),
+            duration=scene_time("03"),
         ),
-        GalleryScene(gallery),
+        GalleryScene(gallery, scene_time("04")),
         FeatureScene(
             "03 / PIPELINE", "不是画一张图，是产出一套资产",
             ["一键抠图、4× 放大、风格重绘", "局部重绘、生成式扩图", "拆解生成：截图 → 透明底独立素材"],
             os.path.join(web, "studio-tools.png"),
+            duration=scene_time("05"),
         ),
-        StatsScene(),
+        FeatureScene(
+            "03 / DECOMPOSE", "拆解生成：一张截图，一套组件",
+            ["拖拽框选组件并指定类别", "AI 重绘去文字杂质，或直接抠图", "批量输出透明底素材，保留血缘"],
+            os.path.join(web, "studio-decompose.png"),
+            duration=scene_time("06"),
+        ),
         FeatureScene(
             "04 / MCP", "让 AI Agent 直接调用你的生产线",
             ["22 个 MCP 工具，HTTP 与 stdio 双传输", "生成、抠图、拆解、资产管理全覆盖", "一键生成接入提示词"],
             os.path.join(raw, "nav-mcp.png"),
+            duration=scene_time("07"),
         ),
-        OutroScene(),
+        OutroScene(scene_time("08", 3.0)),
     ]
 
     print(f"scenes: {len(scenes)}")
-    tmp_dir = os.path.join(repo, "output", "promo", "_frames")
-    os.makedirs(tmp_dir, exist_ok=True)
 
     all_frames: list[np.ndarray] = []
     for idx, scene in enumerate(scenes):
-        frames = int(scene.duration * FPS)
-        print(f"  scene {idx + 1}/{len(scenes)} {type(scene).__name__} {frames}f")
+        frames = int(round(scene.duration * FPS))
+        print(f"  scene {idx + 1}/{len(scenes)} {type(scene).__name__} {frames}f ({scene.duration:.1f}s)")
         all_frames.extend(render_scene(scene, frames))
 
     total = len(all_frames)
-    print(f"total frames: {total} ({total / FPS:.1f}s)")
+    total_seconds = total / FPS
+    print(f"total frames: {total} ({total_seconds:.1f}s)")
 
-    ffmpeg = "ffmpeg"
+    # 先出无声视频
+    silent = out_path.replace(".mp4", "-silent.mp4")
     cmd = [
-        ffmpeg, "-y",
+        "ffmpeg", "-y",
         "-f", "rawvideo", "-vcodec", "rawvideo",
         "-s", f"{W}x{H}", "-pix_fmt", "rgb24", "-r", str(FPS),
         "-i", "-",
         "-c:v", "libx264", "-preset", "slow", "-crf", "18",
         "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-        out_path,
+        silent,
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     for i, arr in enumerate(all_frames):
@@ -493,6 +536,66 @@ def main() -> None:
     if code != 0:
         print(err[-3000:])
         raise SystemExit(f"ffmpeg failed: {code}")
+
+    # 生成配乐（时长跟成片一致）
+    bgm_path = os.path.join(promo, "bgm.wav")
+    subprocess.run([sys.executable, os.path.join(repo, "studio", "build", "make_promo_bgm.py"),
+                    f"{total_seconds + 1:.2f}", bgm_path], check=True)
+
+    # 混音：旁白按镜头起点摆放，配乐压到 -18dB 左右垫底
+    starts: list[float] = []
+    cursor = 0.0
+    for scene in scenes:
+        starts.append(cursor)
+        cursor += scene.duration
+
+    inputs: list[str] = ["-i", silent, "-i", bgm_path]
+    # 电平配比：配乐原始 RMS 约 0.19，旁白约 0.058。
+    # 配乐压到 0.10 倍 → 约 0.019；旁白提到 2.6 倍 → 约 0.15，
+    # 这样旁白比配乐高约 18dB，人声清晰但配乐仍可感知。
+    filter_parts: list[str] = ["[1:a]volume=0.10[bgm]"]
+    mix_labels: list[str] = ["[bgm]"]
+
+    vo_count = 0
+    for i, (key, _) in enumerate(narration):
+        p = os.path.join(vo_dir, f"{key}.mp3")
+        if not os.path.exists(p):
+            continue
+        inputs += ["-i", p]
+        idx = len(inputs) // 2 - 1  # ffmpeg 输入序号
+        delay_ms = int(starts[i] * 1000) + 250
+        label = f"vo{vo_count}"
+        filter_parts.append(
+            f"[{idx}:a]aresample=44100,loudnorm=I=-16:TP=-1.5:LRA=11,"
+            f"volume=2.2,adelay={delay_ms}|{delay_ms}[{label}]"
+        )
+        mix_labels.append(f"[{label}]")
+        vo_count += 1
+
+    # 所有输入显式相加后用 amix 汇聚，最后限幅防削波
+    filter_parts.append(
+        f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0,"
+        "alimiter=limit=0.95[aout]"
+    )
+    filter_complex = ";".join(filter_parts)
+
+    cmd2 = ["ffmpeg", "-y"] + inputs + [
+        "-filter_complex", filter_complex,
+        "-map", "0:v:0", "-map", "[aout]",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        "-shortest", "-movflags", "+faststart",
+        out_path,
+    ]
+    print("mixing audio...")
+    res = subprocess.run(cmd2, capture_output=True, text=True)
+    if res.returncode != 0:
+        print(res.stderr[-3000:])
+        raise SystemExit(f"mix failed: {res.returncode}")
+
+    try:
+        os.remove(silent)
+    except OSError:
+        pass
 
     print(f"video: {out_path} ({os.path.getsize(out_path) / 1024 / 1024:.1f} MB)")
 
