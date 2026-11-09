@@ -1,5 +1,8 @@
 # Game UI Studio
 
+> **介绍页与剧本**：单文件静态页 `site/index.html`（双击即可打开），介绍用的三版剧本在 `docs/intro-scripts.md`。
+> 改动页面后运行 `python studio/build/build_intro_assets.py` 重新内联素材。
+
 Game UI Studio 由三部分组成：
 
 - **Windows 主机启动器**：管理已有 ComfyUI，配置本机或局域网监听，检查 Qwen-Image 2.1，并生成客户端安装提示词。

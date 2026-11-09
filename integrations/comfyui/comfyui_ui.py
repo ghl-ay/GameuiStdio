@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import mimetypes
 import os
 import random
@@ -43,6 +44,19 @@ DEFAULT_BIREFNET = "General.safetensors"
 DEFAULT_QWEN21_MODEL = "qwen_image_2.1_int8_convrot.safetensors"
 DEFAULT_QWEN21_CLIP = "qwen3vl_8b_int8_convrot.safetensors"
 DEFAULT_QWEN21_VAE = "qwen_image_2.1_vae_bf16.safetensors"
+# MOSS-Image: SFT checkpoint by default. Base has no post-training, so it needs
+# the higher CFG/steps the official pipeline uses; SFT is what ComfyUI ships
+# templates for and has clearly better text grouping and layout.
+DEFAULT_MOSS_MODEL = "moss_image_sft_int8_convrot.safetensors"
+DEFAULT_MOSS_CLIP = "qwen3.5_9b_w4a8_gptq.safetensors"
+DEFAULT_MOSS_VAE = "flux2-vae_small.safetensors"
+DEFAULT_MOSS_EDIT_LORA = "moss_image_edit_lora_rank_64_bf16.safetensors"
+MOSS_EDIT_FORMAT = "Moss-Image-Edit"
+MOSS_NEGATIVE = "nsfw, worst quality, bad anatomy, watermark, jpeg artifact"
+# Official guidance: the negative branch skips a high DiT layer; 22 matches the
+# SFT templates, 24/26 keep more detail on anime-style work.
+MOSS_SKIP_LAYER = "22"
+MOSS_SHIFT = 5.0
 
 TEXT_FREE_PAGE = (
     "Strict requirement: the entire UI is text-free. Use blank label plates, "
@@ -79,6 +93,14 @@ TEXT_FREE_LAYOUT = (
     "or watermarks."
 )
 
+TEXT_ALLOWED_UI = (
+    "The interface text must be rendered accurately and be fully legible: real "
+    "letters, correct spelling, consistent type hierarchy. Use short game UI labels. "
+    "No gibberish, no pseudo-writing, no duplicated or mirrored glyphs, no watermark "
+    "or signature. Flat front-facing orthographic game screen, no device mockup, "
+    "no perspective."
+)
+
 MODE_DEFAULTS: Dict[str, Dict[str, Any]] = {
     "page": {"aspect": "16:9", "megapixels": 1.0, "denoise": 1.0},
     "component": {"aspect": "1:1", "megapixels": 1.0, "denoise": 1.0},
@@ -112,6 +134,56 @@ MODE_DEFAULTS: Dict[str, Dict[str, Any]] = {
         "cache_device": "cpu",
         "cache_dtype": "int8",
     },
+    # Templates run 25 steps / CFG 2.5 / er_sde; the official pipeline uses 50
+    # steps / CFG 3. The faster numbers are the default here for the same reason
+    # ComfyUI ships them: usable turnaround on a 12GB card.
+    "moss": {
+        "aspect": "16:9",
+        "megapixels": 1.0,
+        "denoise": 1.0,
+        "steps": 25,
+        "cfg": 2.5,
+        "sampler": "er_sde",
+        "scheduler": "simple",
+        "model": DEFAULT_MOSS_MODEL,
+        "clip": DEFAULT_MOSS_CLIP,
+        "vae": DEFAULT_MOSS_VAE,
+        "skip_layer": MOSS_SKIP_LAYER,
+        "shift": MOSS_SHIFT,
+        "negative": MOSS_NEGATIVE,
+    },
+    "moss-layout": {
+        "aspect": "16:9",
+        "megapixels": 1.0,
+        "denoise": 1.0,
+        "steps": 25,
+        "cfg": 2.5,
+        "sampler": "er_sde",
+        "scheduler": "simple",
+        "model": DEFAULT_MOSS_MODEL,
+        "clip": DEFAULT_MOSS_CLIP,
+        "vae": DEFAULT_MOSS_VAE,
+        "skip_layer": MOSS_SKIP_LAYER,
+        "shift": MOSS_SHIFT,
+        "negative": MOSS_NEGATIVE,
+    },
+    "moss-edit": {
+        "denoise": 1.0,
+        "steps": 30,
+        "cfg": 4.0,
+        "sampler": "euler",
+        "scheduler": "normal",
+        "model": DEFAULT_MOSS_MODEL,
+        "clip": DEFAULT_MOSS_CLIP,
+        "vae": DEFAULT_MOSS_VAE,
+        "edit_lora": DEFAULT_MOSS_EDIT_LORA,
+        "edit_lora_strength": 1.0,
+        "edit_format": MOSS_EDIT_FORMAT,
+        "image_strength": 1.0,
+        "skip_layer": MOSS_SKIP_LAYER,
+        "shift": MOSS_SHIFT,
+        "negative": MOSS_NEGATIVE,
+    },
 }
 
 SUFFIX_BY_MODE = {
@@ -121,6 +193,15 @@ SUFFIX_BY_MODE = {
     "reference": TEXT_FREE_REFERENCE,
     "layout": TEXT_FREE_LAYOUT,
     "qwen21": TEXT_FREE_PAGE,
+    "moss": TEXT_FREE_PAGE,
+    "moss-layout": TEXT_FREE_PAGE,
+}
+
+# Only MOSS-Image renders text well enough to be worth asking for, so only its
+# modes have an allow-text variant.
+TEXT_ALLOWED_BY_MODE = {
+    "moss": TEXT_ALLOWED_UI,
+    "moss-layout": TEXT_ALLOWED_UI,
 }
 
 
@@ -309,7 +390,10 @@ def _validate_dimensions(width: int, height: int) -> None:
         )
 
 
-def _append_suffix(prompt: str, mode: str) -> str:
+def _append_suffix(prompt: str, mode: str, allow_text: bool = False) -> str:
+    text_allowed = TEXT_ALLOWED_BY_MODE.get(mode)
+    if allow_text and text_allowed:
+        return (prompt.strip() + "\n\n" + text_allowed).strip()
     suffix = SUFFIX_BY_MODE.get(mode)
     if not suffix:
         return prompt.strip()
@@ -342,6 +426,53 @@ def _resolve_prompt(config: Dict[str, Any], base_dir: Path) -> str:
     if prompt is None or not str(prompt).strip():
         raise ValueError("a non-empty --prompt or --prompt-file is required")
     return str(prompt).strip()
+
+
+def _load_layout_elements(config: Dict[str, Any], base_dir: Path) -> Optional[List[Dict[str, Any]]]:
+    """Read layout boxes from --layout (inline JSON) or --layout-file."""
+    inline = config.get("layout")
+    layout_file = config.get("layout_file")
+    payload = None
+    source = "inline layout"
+    if layout_file:
+        path = _resolve_path(layout_file, base_dir)
+        if not path.is_file():
+            raise FileNotFoundError("layout file not found: %s" % path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        source = str(path)
+    elif inline:
+        payload = json.loads(str(inline))
+    if payload is None:
+        return None
+    if isinstance(payload, dict):
+        for key in ("items", "elements", "boxes"):
+            if isinstance(payload.get(key), list):
+                payload = payload[key]
+                break
+        else:
+            if "bbox" in payload:
+                payload = [payload]
+    if not isinstance(payload, list) or not payload:
+        raise ValueError("%s must be a non-empty JSON array of layout elements" % source)
+    for index, element in enumerate(payload):
+        if not isinstance(element, dict):
+            raise ValueError("%s element %s must be an object" % (source, index))
+    return payload
+
+
+def _resolve_dimensions(config: Dict[str, Any], mode: str) -> Tuple[int, int]:
+    width = config.get("width")
+    height = config.get("height")
+    if (width is None) != (height is None):
+        raise ValueError("pass both --width and --height, or neither")
+    if width is None or height is None:
+        width, height = dimensions_from_aspect(
+            str(config.get("aspect") or MODE_DEFAULTS[mode]["aspect"]),
+            float(config.get("megapixels") or MODE_DEFAULTS[mode]["megapixels"]),
+        )
+    width, height = int(width), int(height)
+    _validate_dimensions(width, height)
+    return width, height
 
 
 def _resolve_path(value: Any, base_dir: Path) -> Path:
@@ -693,6 +824,226 @@ def build_qwen21_inpaint_workflow(
     return workflow
 
 
+def build_moss_t2i_workflow(
+    prompt: str,
+    negative: str,
+    width: int,
+    height: int,
+    seed: int,
+    steps: int,
+    cfg: float,
+    sampler: str,
+    scheduler: str,
+    denoise: float,
+    prefix: str,
+    model: str = DEFAULT_MOSS_MODEL,
+    clip: str = DEFAULT_MOSS_CLIP,
+    vae: str = DEFAULT_MOSS_VAE,
+    skip_layer: str = MOSS_SKIP_LAYER,
+    shift: float = MOSS_SHIFT,
+) -> Dict[str, Any]:
+    """Build an API-format MOSS-Image text-to-image workflow.
+
+    Mirrors the bundled ComfyUI template: UNET -> skip-layer guidance ->
+    AuraFlow shift, flux2 latent, KSampler decoding through the small VAE.
+    """
+    return {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": model, "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": clip, "type": "moss_image", "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["2", 0]}},
+        "5": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["2", 0]}},
+        "6": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
+        "7": {
+            "class_type": "ModelSamplingAuraFlow",
+            "inputs": {"model": ["1", 0], "shift": shift, "sampling": "flow"},
+        },
+        "8": {
+            "class_type": "SkipLayerGuidanceDiTSimple",
+            "inputs": {
+                "model": ["7", 0],
+                "double_layers": "",
+                "single_layers": skip_layer,
+                "start_percent": 0.0,
+                "end_percent": 1.0,
+            },
+        },
+        "9": {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": ["8", 0],
+                "seed": seed,
+                "steps": steps,
+                "cfg": cfg,
+                "sampler_name": sampler,
+                "scheduler": scheduler,
+                "positive": ["4", 0],
+                "negative": ["5", 0],
+                "latent_image": ["6", 0],
+                "denoise": denoise,
+            },
+        },
+        "10": {"class_type": "VAEDecode", "inputs": {"samples": ["9", 0], "vae": ["3", 0]}},
+        "11": {"class_type": "SaveImage", "inputs": {"images": ["10", 0], "filename_prefix": prefix}},
+    }
+
+
+def build_moss_edit_workflow(
+    uploaded_images: List[str],
+    prompt: str,
+    negative: str,
+    seed: int,
+    steps: int,
+    cfg: float,
+    sampler: str,
+    scheduler: str,
+    denoise: float,
+    prefix: str,
+    model: str = DEFAULT_MOSS_MODEL,
+    clip: str = DEFAULT_MOSS_CLIP,
+    vae: str = DEFAULT_MOSS_VAE,
+    edit_lora: str = DEFAULT_MOSS_EDIT_LORA,
+    edit_lora_strength: float = 1.0,
+    edit_format: str = MOSS_EDIT_FORMAT,
+    image_strength: float = 1.0,
+    skip_layer: str = MOSS_SKIP_LAYER,
+    shift: float = MOSS_SHIFT,
+    scale_to_megapixels: float = 1.0,
+) -> Dict[str, Any]:
+    """Build an API-format MOSS-Image edit workflow.
+
+    The edit LoRA runs on the SFT checkpoint and the instruction is encoded
+    together with the references, so each reference is scaled to the target
+    pixel budget before encoding.
+    """
+    if not uploaded_images:
+        raise ValueError("MOSS-Image edit requires at least one image")
+    workflow: Dict[str, Any] = {}
+    for index, filename in enumerate(uploaded_images, 1):
+        workflow[str(index)] = {"class_type": "LoadImage", "inputs": {"image": filename}}
+    scale_pixels = max(1.0, float(scale_to_megapixels)) * 1024 * 1024
+    for index in range(1, len(uploaded_images) + 1):
+        workflow["1%d" % index] = {
+            "class_type": "ImageScaleToTotalPixels",
+            "inputs": {
+                "image": [str(index), 0],
+                "upscale_method": "lanczos",
+                "megapixels": round(scale_pixels / (1024 * 1024), 4),
+                "resolution_steps": 16,
+            },
+        }
+    workflow["20"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": clip, "type": "moss_image", "device": "default"}}
+    workflow["21"] = {"class_type": "VAELoader", "inputs": {"vae_name": vae}}
+    workflow["22"] = {"class_type": "UNETLoader", "inputs": {"unet_name": model, "weight_dtype": "default"}}
+    workflow["23"] = {
+        "class_type": "LoraLoaderModelOnly",
+        "inputs": {"model": ["22", 0], "lora_name": edit_lora, "strength_model": edit_lora_strength},
+    }
+    workflow["24"] = {"class_type": "GetImageSize", "inputs": {"image": ["11", 0]}}
+    workflow["25"] = {
+        "class_type": "EmptyFlux2LatentImage",
+        "inputs": {"width": ["24", 0], "height": ["24", 1], "batch_size": 1},
+    }
+    workflow["26"] = {
+        "class_type": "ModelSamplingAuraFlow",
+        "inputs": {"model": ["23", 0], "shift": shift, "sampling": "flow"},
+    }
+    workflow["27"] = {
+        "class_type": "SkipLayerGuidanceDiTSimple",
+        "inputs": {
+            "model": ["26", 0],
+            "double_layers": "",
+            "single_layers": skip_layer,
+            "start_percent": 0.0,
+            "end_percent": 1.0,
+        },
+    }
+
+    def _encode(node_id: str, text: str) -> Dict[str, Any]:
+        inputs: Dict[str, Any] = {
+            "clip": ["20", 0],
+            "prompt": text,
+            "vae": ["21", 0],
+            "edit_format": edit_format,
+            "image_strength": image_strength,
+        }
+        for index in range(1, len(uploaded_images) + 1):
+            inputs["images.image_%d" % (index - 1)] = ["1%d" % index, 0]
+        return {"class_type": "TextEncodeMOSSImageEdit", "inputs": inputs}
+
+    workflow["28"] = _encode("28", prompt)
+    workflow["29"] = _encode("29", negative)
+    workflow["30"] = {
+        "class_type": "KSampler",
+        "inputs": {
+            "model": ["27", 0],
+            "seed": seed,
+            "steps": steps,
+            "cfg": cfg,
+            "sampler_name": sampler,
+            "scheduler": scheduler,
+            "positive": ["28", 0],
+            "negative": ["29", 0],
+            "latent_image": ["25", 0],
+            "denoise": denoise,
+        },
+    }
+    workflow["31"] = {"class_type": "VAEDecode", "inputs": {"samples": ["30", 0], "vae": ["21", 0]}}
+    workflow["32"] = {"class_type": "SaveImage", "inputs": {"images": ["31", 0], "filename_prefix": prefix}}
+    return workflow
+
+
+def build_moss_layout_prompt(
+    prompt: str,
+    elements: List[Dict[str, Any]],
+    width: int,
+    height: int,
+    character_boxes: str = "",
+) -> str:
+    """Build the MOSS-Image layout JSON without the frontend bounding-box node.
+
+    `MOSSImageLayoutPrompt` in ComfyUI only converts 0-1000 normalised boxes to
+    centre-relative `yxyx` pixel edges and wraps them in a JSON envelope, so the
+    same string can be produced here and passed as a plain prompt.
+    """
+    characters = {int(value) for value in re.findall(r"\d+", character_boxes or "")}
+    items: List[Dict[str, Any]] = []
+    for index, element in enumerate(elements or []):
+        is_text = str(element.get("type") or "obj") == "text"
+        if is_text:
+            label = "text"
+        elif index + 1 in characters:
+            label = "character"
+        else:
+            label = "object"
+        item: Dict[str, Any] = {"label": label, "caption": str(element.get("desc") or "")}
+        if is_text:
+            item["text"] = str(element.get("text") or "")
+        palette = element.get("color_palette")
+        if palette:
+            item["palette"] = palette
+        bbox = element.get("bbox")
+        if not (isinstance(bbox, (list, tuple)) and len(bbox) == 4):
+            raise ValueError("layout element %s needs a bbox of four 0-1000 values" % index)
+        y0, x0, y1, x1 = (float(value) for value in bbox)
+        item["bbox"] = [
+            math.floor(round(y0 * height / 1000, 9)) - height // 2,
+            math.floor(round(x0 * width / 1000, 9)) - width // 2,
+            math.ceil(round(y1 * height / 1000, 9)) - height // 2,
+            math.ceil(round(x1 * width / 1000, 9)) - width // 2,
+        ]
+        items.append(item)
+    if not items:
+        return prompt
+    layout = {
+        "summary": {"caption": prompt.strip()},
+        "items": items,
+        "bbox_coord_space": "abs_centralized",
+        "bbox_format": "yxyx",
+    }
+    return json.dumps(layout, ensure_ascii=False, separators=(",", ":"))
+
+
 def _build_workflow(config: Dict[str, Any], uploaded_images: Optional[List[str]], uploaded_mask: Optional[str] = None) -> Dict[str, Any]:
     mode = config["mode"]
     prompt = config.get("prompt_final")
@@ -733,6 +1084,48 @@ def _build_workflow(config: Dict[str, Any], uploaded_images: Optional[List[str]]
             model=config["model"],
             clip=config["clip"],
             vae=config["vae"],
+        )
+    if mode in ("moss", "moss-layout"):
+        return build_moss_t2i_workflow(
+            prompt=prompt,
+            negative=config.get("negative", ""),
+            width=int(config["width"]),
+            height=int(config["height"]),
+            seed=int(config["seed"]),
+            steps=int(config["steps"]),
+            cfg=float(config["cfg"]),
+            sampler=config["sampler"],
+            scheduler=config["scheduler"],
+            denoise=float(config["denoise"]),
+            prefix=config["prefix"],
+            model=config["model"],
+            clip=config["clip"],
+            vae=config["vae"],
+            skip_layer=str(config.get("skip_layer") or MOSS_SKIP_LAYER),
+            shift=float(config.get("shift") or MOSS_SHIFT),
+        )
+    if mode == "moss-edit":
+        return build_moss_edit_workflow(
+            uploaded_images=uploaded_images or [],
+            prompt=prompt,
+            negative=config.get("negative", ""),
+            seed=int(config["seed"]),
+            steps=int(config["steps"]),
+            cfg=float(config["cfg"]),
+            sampler=config["sampler"],
+            scheduler=config["scheduler"],
+            denoise=float(config["denoise"]),
+            prefix=config["prefix"],
+            model=config["model"],
+            clip=config["clip"],
+            vae=config["vae"],
+            edit_lora=config.get("edit_lora", DEFAULT_MOSS_EDIT_LORA),
+            edit_lora_strength=float(config.get("edit_lora_strength") or 1.0),
+            edit_format=config.get("edit_format") or MOSS_EDIT_FORMAT,
+            image_strength=float(config.get("image_strength") or 1.0),
+            skip_layer=str(config.get("skip_layer") or MOSS_SKIP_LAYER),
+            shift=float(config.get("shift") or MOSS_SHIFT),
+            scale_to_megapixels=float(config.get("megapixels") or 1.0),
         )
     if mode == "qwen21":
         return build_qwen21_t2i_workflow(
@@ -886,6 +1279,72 @@ def _normalize_generation_config(raw: Dict[str, Any], mode: str, base_dir: Path)
         config.setdefault("prefix", "game-ui/qwen21-edit")
         return config
 
+    if mode == "moss-edit":
+        images = config.get("image")
+        if isinstance(images, str):
+            images = [images]
+        if not images:
+            raise ValueError("moss-edit mode requires at least one --image")
+        config["image_paths"] = [_resolve_path(image, base_dir) for image in images]
+        for image_path in config["image_paths"]:
+            if not image_path.is_file():
+                raise FileNotFoundError("input image not found: %s" % image_path)
+        config["prompt_final"] = _resolve_prompt(config, base_dir)
+        config.setdefault("seed", 42)
+        if int(config["seed"]) < 0:
+            config["seed"] = random.randint(0, 2**31 - 1)
+        config["seed"] = int(config["seed"])
+        config.setdefault("model", DEFAULT_MOSS_MODEL)
+        config.setdefault("clip", DEFAULT_MOSS_CLIP)
+        config.setdefault("vae", DEFAULT_MOSS_VAE)
+        config.setdefault("edit_lora", DEFAULT_MOSS_EDIT_LORA)
+        config.setdefault("edit_lora_strength", 1.0)
+        config.setdefault("edit_format", MOSS_EDIT_FORMAT)
+        config.setdefault("image_strength", 1.0)
+        config.setdefault("skip_layer", MOSS_SKIP_LAYER)
+        config.setdefault("shift", MOSS_SHIFT)
+        config.setdefault("megapixels", 1.0)
+        config.setdefault("prefix", "game-ui/moss-edit")
+        # Edit output follows the first scaled reference, so width/height come
+        # from that image rather than from an aspect ratio.
+        config.setdefault("width", None)
+        config.setdefault("height", None)
+        return config
+
+    if mode in ("moss", "moss-layout"):
+        config["layout_elements"] = _load_layout_elements(config, base_dir)
+        layout_elements = config["layout_elements"]
+        if mode == "moss-layout" and not layout_elements:
+            raise ValueError("moss-layout mode requires --layout-file or --layout JSON")
+        base_prompt = _resolve_prompt(config, base_dir)
+        width, height = _resolve_dimensions(config, mode)
+        if layout_elements:
+            config["prompt_final"] = build_moss_layout_prompt(
+                base_prompt,
+                layout_elements,
+                width,
+                height,
+                str(config.get("character_boxes") or ""),
+            )
+        elif config.get("raw_prompt"):
+            # Keep the prompt exactly as written; the UI-only text suffix would
+            # otherwise distort photorealistic or non-UI test prompts.
+            config["prompt_final"] = base_prompt.strip()
+        else:
+            config["prompt_final"] = _append_suffix(base_prompt, mode, bool(config.get("allow_text")))
+        config.setdefault("negative", config.get("negative") or MOSS_NEGATIVE)
+        config.setdefault("seed", 42)
+        if int(config["seed"]) < 0:
+            config["seed"] = random.randint(0, 2**31 - 1)
+        config["seed"] = int(config["seed"])
+        config["width"] = width
+        config["height"] = height
+        config.setdefault("model", DEFAULT_MOSS_MODEL)
+        config.setdefault("clip", DEFAULT_MOSS_CLIP)
+        config.setdefault("vae", DEFAULT_MOSS_VAE)
+        config.setdefault("prefix", "game-ui/" + mode)
+        return config
+
     if mode in ("reference", "layout"):
         image = config.get("image")
         if not image:
@@ -896,17 +1355,7 @@ def _normalize_generation_config(raw: Dict[str, Any], mode: str, base_dir: Path)
 
     config["prompt_final"] = _append_suffix(_resolve_prompt(config, base_dir), mode)
     config.setdefault("negative", "")
-    width = config.get("width")
-    height = config.get("height")
-    if (width is None) != (height is None):
-        raise ValueError("pass both --width and --height, or neither")
-    if width is None or height is None:
-        width, height = dimensions_from_aspect(
-            str(config.get("aspect") or MODE_DEFAULTS[mode]["aspect"]),
-            float(config.get("megapixels") or MODE_DEFAULTS[mode]["megapixels"]),
-        )
-    width, height = int(width), int(height)
-    _validate_dimensions(width, height)
+    width, height = _resolve_dimensions(config, mode)
     config["width"] = width
     config["height"] = height
     config.setdefault("seed", 42)
@@ -1078,7 +1527,7 @@ def _run_generation(
             uploaded_images = ["<uploaded-image>"]
         else:
             uploaded_images = [_upload_image(host, config["image_path"])]
-    elif mode == "qwen21-edit":
+    elif mode in ("qwen21-edit", "moss-edit"):
         if dry_run:
             uploaded_images = ["<uploaded-image-%02d>" % (index + 1) for index in range(len(config["image_paths"]))]
         else:
@@ -1231,6 +1680,18 @@ def _run_status(args: argparse.Namespace) -> Dict[str, Any]:
             "QwenImage21Cache",
             "EmptyLatentImage",
         },
+        "moss": common_nodes
+        | {
+            "CLIPTextEncode",
+            "EmptyFlux2LatentImage",
+            "ModelSamplingAuraFlow",
+            "SkipLayerGuidanceDiTSimple",
+            "LoadImage",
+            "ImageScaleToTotalPixels",
+            "LoraLoaderModelOnly",
+            "TextEncodeMOSSImageEdit",
+            "GetImageSize",
+        },
     }
     birefnet_nodes = {
         "LoadImage",
@@ -1245,10 +1706,14 @@ def _run_status(args: argparse.Namespace) -> Dict[str, Any]:
         (DEFAULT_QWEN21_MODEL, "unet_name"),
         (DEFAULT_QWEN21_CLIP, "clip_name"),
         (DEFAULT_QWEN21_VAE, "vae_name"),
+        (DEFAULT_MOSS_MODEL, "unet_name"),
+        (DEFAULT_MOSS_CLIP, "clip_name"),
+        (DEFAULT_MOSS_VAE, "vae_name"),
     )
     backend_inputs = {
         "flux3": model_inputs[0:3],
         "qwen21": model_inputs[3:6],
+        "moss": model_inputs[6:9],
     }
     all_nodes = set().union(*backend_nodes.values(), birefnet_nodes)
     schemas = {name: _node_schema(host, name) for name in sorted(all_nodes)}
@@ -1256,6 +1721,7 @@ def _run_status(args: argparse.Namespace) -> Dict[str, Any]:
     unet_options = _combo_options(schemas.get("UNETLoader"), "unet_name")
     clip_options = _combo_options(schemas.get("CLIPLoader"), "clip_name")
     vae_options = _combo_options(schemas.get("VAELoader"), "vae_name")
+    lora_options = _combo_options(schemas.get("LoraLoaderModelOnly"), "lora_name")
     birefnet_options = _combo_options(schemas.get("LoadRembgByBiRefNetModel"), "model")
     model_options = {
         "unet_name": set(unet_options),
@@ -1276,6 +1742,10 @@ def _run_status(args: argparse.Namespace) -> Dict[str, Any]:
             "missing_nodes": missing_nodes,
             "missing_models": missing_models,
         }
+    # The edit backend only needs the LoRA on top of the generation weights.
+    backends["moss"]["edit_ready"] = backends["moss"]["ready"] and DEFAULT_MOSS_EDIT_LORA in lora_options
+    if DEFAULT_MOSS_EDIT_LORA not in lora_options:
+        backends["moss"]["missing_edit_models"] = [DEFAULT_MOSS_EDIT_LORA]
 
     birefnet_missing_nodes = [
         name for name in sorted(birefnet_nodes) if schemas.get(name) is None
@@ -1328,6 +1798,8 @@ def _run_status(args: argparse.Namespace) -> Dict[str, Any]:
         "queue": queue,
         "flux3_ready": backends["flux3"]["ready"],
         "qwen21_ready": backends["qwen21"]["ready"],
+        "moss_ready": backends["moss"]["ready"],
+        "moss_edit_ready": backends["moss"].get("edit_ready", False),
         "missing_nodes": missing_nodes,
         "missing_models": missing_models,
         "models": {
@@ -1363,6 +1835,17 @@ def _add_generation_args(parser: argparse.ArgumentParser, image_action: Optional
     parser.add_argument("--resolution", type=int, default=None, help="Qwen-Image 2.1 reference resolution, default 1024")
     parser.add_argument("--cache-device", default=None, help="Qwen 2.1 cache device: auto/gpu/cpu/off")
     parser.add_argument("--cache-dtype", default=None, help="Qwen 2.1 cache dtype: default/int8/int4")
+    parser.add_argument("--allow-text", action="store_true", help="MOSS only: render real UI text instead of blank label plates")
+    parser.add_argument("--raw-prompt", action="store_true", help="MOSS only: send the prompt verbatim, without the UI text suffix")
+    parser.add_argument("--layout", default=None, help="MOSS only: inline JSON array of layout elements")
+    parser.add_argument("--layout-file", default=None, help="MOSS only: path to a JSON array of layout elements")
+    parser.add_argument("--character-boxes", default="", help="MOSS only: 1-based box numbers to label as characters")
+    parser.add_argument("--edit-lora", default=None, help="MOSS edit LoRA filename")
+    parser.add_argument("--edit-lora-strength", type=float, default=None, help="MOSS edit LoRA strength, default 1.0")
+    parser.add_argument("--edit-format", default=None, help="MOSS edit LoRA layout: ai-toolkit, ai-toolkit (kv_cache off), Moss-Image-Edit")
+    parser.add_argument("--image-strength", type=float, default=None, help="MOSS edit: how strongly references steer the result")
+    parser.add_argument("--skip-layer", default=None, help="MOSS skip-layer guidance layer, default 22")
+    parser.add_argument("--shift", type=float, default=None, help="MOSS sampling shift, default 5.0")
     parser.add_argument("--prefix", default=None, help="ComfyUI output filename prefix")
     parser.add_argument("--force", action="store_true", help="Overwrite an existing output")
     parser.add_argument("--dry-run", action="store_true", help="Print the API workflow without submitting")
@@ -1378,7 +1861,7 @@ def _build_parser() -> argparse.ArgumentParser:
     status.add_argument("--host", default=None)
     status.add_argument(
         "--backend",
-        choices=("auto", "flux3", "qwen21"),
+        choices=("auto", "flux3", "qwen21", "moss"),
         default="auto",
         help="Generation backend to validate; auto passes when any backend is ready",
     )
@@ -1394,6 +1877,37 @@ def _build_parser() -> argparse.ArgumentParser:
     ]:
         sub = subparsers.add_parser(mode, help=help_text)
         _add_generation_args(sub)
+
+    moss = subparsers.add_parser("moss", help="Generate with MOSS-Image (strong text rendering)")
+    _add_generation_args(moss)
+    moss.set_defaults(
+        model=DEFAULT_MOSS_MODEL,
+        clip=DEFAULT_MOSS_CLIP,
+        vae=DEFAULT_MOSS_VAE,
+        negative=MOSS_NEGATIVE,
+    )
+
+    moss_layout = subparsers.add_parser(
+        "moss-layout",
+        help="Generate with MOSS-Image native layout control (JSON boxes)",
+    )
+    _add_generation_args(moss_layout)
+    moss_layout.set_defaults(
+        model=DEFAULT_MOSS_MODEL,
+        clip=DEFAULT_MOSS_CLIP,
+        vae=DEFAULT_MOSS_VAE,
+        negative=MOSS_NEGATIVE,
+    )
+
+    moss_edit = subparsers.add_parser("moss-edit", help="Edit images with MOSS-Image and a reference-driven LoRA")
+    _add_generation_args(moss_edit, image_action="append")
+    moss_edit.set_defaults(
+        model=DEFAULT_MOSS_MODEL,
+        clip=DEFAULT_MOSS_CLIP,
+        vae=DEFAULT_MOSS_VAE,
+        edit_lora=DEFAULT_MOSS_EDIT_LORA,
+        negative=MOSS_NEGATIVE,
+    )
 
     qwen21 = subparsers.add_parser("qwen21", help="Generate with Qwen-Image 2.1 text-to-image")
     _add_generation_args(qwen21)

@@ -78,6 +78,18 @@ public sealed partial class GenerationRunner
     {
         var mode = string.IsNullOrWhiteSpace(generationMode) ? "page" : generationMode.Trim().ToLowerInvariant();
         var selected = string.IsNullOrWhiteSpace(model) ? "auto" : model.Trim().ToLowerInvariant();
+        if (selected == "moss")
+        {
+            // MOSS asks for text by default, so plain text-to-image and native
+            // layout control are the two generation modes; references go to the
+            // edit LoRA.
+            if (hasReferences) return "moss-edit";
+            return mode switch
+            {
+                "moss-layout" or "layout" => "moss-layout",
+                _ => "moss",
+            };
+        }
         if (selected == "flux3")
         {
             if (hasReferences) return "reference";
@@ -449,7 +461,7 @@ public sealed partial class GenerationRunner
             if (status.Gpu is not null)
                 result.Gpu = $"{CleanGpuName(status.Gpu.Name)} · {status.Gpu.VramTotalGb:0.#}GB 显存 · {status.Gpu.VramFreeGb:0.#}GB 可用";
             result.Message = status.Ok
-                ? $"FLUX 3 / Qwen 2.1 后端就绪，BiRefNet {(status.BirefnetReady ? "可用" : "未就绪")}。"
+                ? $"FLUX 3 / Qwen 2.1 / MOSS-Image 后端就绪，BiRefNet {(status.BirefnetReady ? "可用" : "未就绪")}。"
                 : (string.IsNullOrWhiteSpace(status.Error) ? "ComfyUI 未就绪。" : status.Error);
             return result;
         }

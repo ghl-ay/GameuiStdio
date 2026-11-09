@@ -50,7 +50,8 @@ public sealed record BackendReadiness(
     string GpuName = "",
     double VramTotalGb = 0,
     double VramFreeGb = 0,
-    bool Probed = true)
+    bool Probed = true,
+    bool MossReady = false)
 {
     /// <summary>探测没跑成（服务未启动、脚本缺失、输出解析失败）时的占位结果。</summary>
     public static BackendReadiness Unavailable(string message, string gpuSummary = "GPU 信息不可用")

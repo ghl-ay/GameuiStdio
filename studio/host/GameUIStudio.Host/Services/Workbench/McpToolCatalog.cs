@@ -23,6 +23,7 @@ public sealed class McpToolCatalog
     private static readonly string[] GenerationModes =
     {
         "page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout",
+        "moss", "moss-layout", "moss-edit",
     };
     private static readonly string[] ImageTools =
     {
@@ -240,8 +241,8 @@ public sealed class McpToolCatalog
                       "properties": {
                         "projectId": { "type": "string" }, "prompt": { "type": "string" },
                         "negativePrompt": { "type": "string" },
-                        "mode": { "type": "string", "enum": ["page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout"], "default": "qwen21" },
-                        "model": { "type": "string", "enum": ["auto", "flux3", "qwen21"], "default": "auto" },
+                        "mode": { "type": "string", "enum": ["page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout", "moss", "moss-layout", "moss-edit"], "default": "qwen21" },
+                        "model": { "type": "string", "enum": ["auto", "flux3", "qwen21", "moss"], "default": "auto" },
                         "aspect": { "type": "string", "default": "1:1" },
                         "megapixels": { "type": "number", "default": 1 },
                         "count": { "type": "integer", "minimum": 1, "maximum": 4, "default": 1 },
@@ -324,7 +325,7 @@ public sealed class McpToolCatalog
                     { "type": "object", "additionalProperties": false, "required": ["draftPrompt"],
                       "properties": {
                         "draftPrompt": { "type": "string" },
-                        "mode": { "type": "string", "enum": ["page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout"], "default": "qwen21" },
+                        "mode": { "type": "string", "enum": ["page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout", "moss", "moss-layout", "moss-edit"], "default": "qwen21" },
                         "aspect": { "type": "string" },
                         "preserve": { "type": "array", "items": { "type": "string" } },
                         "changes": { "type": "array", "items": { "type": "string" } },
@@ -533,7 +534,7 @@ public sealed class McpToolCatalog
         if (changes.Length > 0) parts.Add($"必须清晰呈现以下修改：{string.Join("；", changes)}。");
         if (draft.Length > 0) parts.Add($"用户目标：{draft.TrimEnd('。', '；')}。");
         if (remove.Length > 0) parts.Add($"删除并避免出现：{string.Join("、", remove)}。");
-        if (mode is "qwen21-edit" or "reference" or "layout")
+        if (mode is "qwen21-edit" or "reference" or "layout" or "moss-edit")
         {
             parts.Add("参考图只用于明确要求的身份、风格和构图信息；未要求保留的物体、姿势和背景不得机械复制。");
         }

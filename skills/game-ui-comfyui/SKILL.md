@@ -1,6 +1,6 @@
 ---
 name: game-ui-comfyui
-description: Generates game UI pages and reusable game assets through local ComfyUI backends including FLUX 3 Klein, Qwen-Image 2.1 and BiRefNet. Use for game UI prototypes, full screens, buttons, icons, panels, nine-slice assets, transparent cutouts, reference/layout refinement, sprite sheets, component batches, and an end-to-end game UI production workflow tied to GDD, PRD, style contracts, manifests and validation.
+description: Generates game UI pages and reusable game assets through local ComfyUI backends including FLUX 3 Klein, Qwen-Image 2.1, MOSS-Image and BiRefNet. Use for game UI prototypes, full screens, buttons, icons, panels, nine-slice assets, transparent cutouts, reference/layout refinement, sprite sheets, component batches, and an end-to-end game UI production workflow tied to GDD, PRD, style contracts, manifests and validation.
 ---
 
 # Game UI ComfyUI
@@ -67,13 +67,14 @@ python "$SKILL_ROOT/scripts/comfyui_ui.py" status --backend auto --strict
 # 或只检查本次实际使用的后端
 python "$SKILL_ROOT/scripts/comfyui_ui.py" status --backend flux3 --strict
 python "$SKILL_ROOT/scripts/comfyui_ui.py" status --backend qwen21 --strict
+python "$SKILL_ROOT/scripts/comfyui_ui.py" status --backend moss --strict
 ```
 
 必须确认：
 
 - ComfyUI 可访问，默认 `http://127.0.0.1:8188`
 - ComfyUI 0.43.0+；`reference` / `layout` 需要内置 `ReferenceMultiLatent`，它不是自定义节点
-- 本次使用的后端在 `ready_backends` 中，或对应 `flux3_ready` / `qwen21_ready` 为 true
+- 本次使用的后端在 `ready_backends` 中，或对应 `flux3_ready` / `qwen21_ready` / `moss_ready` 为 true
 - 抠图时额外确认 `birefnet_ready: true`；它不影响生成后端的 readiness
 - 使用参考图或布局灰模时，`ReferenceMultiLatent` 不能在 `missing_nodes` 中
 
@@ -125,6 +126,9 @@ python3 scripts/init_project.py my-game
 | 严格保留灰模布局 | `layout` | 16:9，denoise 0.55 |
 | Qwen 2.1 文生图 | `qwen21` | 16:9，25 steps，CFG 1 |
 | Qwen 2.1 参考图编辑 | `qwen21-edit` | 匹配第一张参考图，支持多图 |
+| MOSS 文生图 | `moss` | 16:9，25 steps，CFG 2.5，`er_sde` |
+| MOSS 原生布局 | `moss-layout` | 同上，提示词为 bbox JSON |
+| MOSS 参考图编辑 | `moss-edit` | 30 steps，CFG 4，编辑 LoRA |
 | 透明背景抠图 | `cutout` | BiRefNet RGBA PNG |
 
 不要把整屏 UI 截图直接当作组件拆解源。正式交付应按“背景、面板、按钮、图标、角色、装饰”分别生成，再在引擎或设计工具里拼装。
@@ -279,6 +283,90 @@ python "$SKILL_ROOT/scripts/comfyui_ui.py" qwen21-edit `
 - 多图按顺序对应 `<image1>`、`<image2>` 等引用
 
 `qwen21-edit` 输出尺寸匹配第一张参考图，并缩放到约 1MP。参考图里的文字可能被保留；正式 UI 应使用无文字灰模或明确要求移除文字。
+
+## 7.2 MOSS-Image
+
+MOSS-Image 是 5B DiT + Qwen3.5-9B 文本编码器 + FLUX.2 small VAE。它的核心优势是**文字渲染**和**原生布局控制**，适合高保真整屏视觉稿和带真实文案的 UI 稿。
+
+默认用 **SFT** 权重（`moss_image_sft_int8_convrot`）。Base 没有后训练和 CFG 蒸馏，文字分组和排版明显更弱，只在挂社区 LoRA 时才用。
+
+权重安装（约 12.4GB）：
+
+```powershell
+python scripts/download_moss_models.py --models-dir "F:/Comfy-Desktop/ComfyUI-Installs/ComfyUI/ComfyUI/models"
+```
+
+需要四个文件：`diffusion_models/moss_image_sft_int8_convrot.safetensors`、`text_encoders/qwen3.5_9b_w4a8_gptq.safetensors`、`vae/flux2-vae_small.safetensors`、`loras/moss_image_edit_lora_rank_64_bf16.safetensors`。ComfyUI 0.43.0 自带 `moss_image` 节点和 `moss_image` CLIP 类型，不需要装插件。
+
+文生图（默认无文字，与现有资产管线一致）：
+
+```powershell
+python "$SKILL_ROOT/scripts/comfyui_ui.py" moss `
+  --prompt "Dark fantasy inventory screen, wood and antique gold, item grid with character paper doll" `
+  --output assets/pages/inventory-moss-v1.png `
+  --aspect 16:9 `
+  --seed 42
+```
+
+要真实文案时加 `--allow-text`：
+
+```powershell
+python "$SKILL_ROOT/scripts/comfyui_ui.py" moss `
+  --prompt "背包界面，标题 INVENTORY，右上角显示 12/24 格已用" `
+  --output assets/pages/inventory-text-v1.png `
+  --allow-text
+```
+
+原生布局控制：用 0-1000 归一化坐标的 `[y0,x0,y1,x1]` 写元素，适配器会转成 MOSS 要求的中心相对像素坐标。
+
+```powershell
+python "$SKILL_ROOT/scripts/comfyui_ui.py" moss-layout `
+  --prompt "Dark fantasy inventory screen" `
+  --layout-file specs/inventory-layout.json `
+  --output assets/pages/inventory-layout-v1.png `
+  --width 1360 --height 768
+```
+
+`specs/inventory-layout.json`：
+
+```json
+[
+  {"type": "text", "text": "INVENTORY", "desc": "top title bar, serif capitals", "bbox": [40, 60, 120, 940]},
+  {"type": "obj", "desc": "six-column item grid", "bbox": [180, 80, 760, 920]},
+  {"type": "obj", "desc": "right character paper doll panel", "bbox": [180, 700, 780, 940]}
+]
+```
+
+参考图编辑：
+
+```powershell
+python "$SKILL_ROOT/scripts/comfyui_ui.py" moss-edit `
+  --image refs/inventory-wireframe.png `
+  --image refs/style-reference.png `
+  --prompt "Keep the wireframe layout and apply the style reference's material language. Render the labels in the reference in place." `
+  --output assets/pages/inventory-restyle-v1.png
+```
+
+`--raw-prompt` 会原样发送提示词，不加「无文字 UI」后缀，适合写实图或非 UI 场景；`--allow-text` 与它互斥使用。
+
+MOSS 默认参数（12GB 显卡可用）：
+
+- `--steps 25`、`--cfg 2.5`、`--sampler er_sde`、`--scheduler simple`（官方管线用 50 steps / CFG 3，更慢）
+- `--skip-layer 22`（官方负向分支跳层；24/26 对动漫风格的细节保留更好）
+- `--shift 5.0`
+- 推荐负向提示词已内置：`nsfw, worst quality, bad anatomy, watermark, jpeg artifact`
+- `moss-edit` 单独用 30 steps / CFG 4 / `euler` / `normal`，`--edit-format` 默认 `Moss-Image-Edit`
+- 分辨率必须是 16 的倍数，推荐 1M / 1.5M / 2M 像素
+
+### 文字规则（写提示词前必读）
+
+MOSS 只复述你写明的字符串，没写明的文字位会自己编成伪文字。三条硬规则：
+
+1. **要出现的文字用引号原样列出**，紧跟在它所在位置的描述后面；单段写多长都行（实测 16 个汉字全对）。
+2. **不需要的文字必须显式禁止**：`No other text anywhere. Do not add any additional labels, captions, item names, numbers, watermarks or signatures.`
+3. **文字块控制在 2–3 段**。准确率随段落数下降而非单段长度——实测三行英文里第三行出现了 `IBODY`（多一个字母）。
+
+完整模板、`moss-layout` 的 `text` 字段用法、`moss-edit` 的改图指令写法，见 `references/moss-image-prompting.md`。实测数据在项目 `output/moss-suite/report.html`。
 
 ## 8. 批量生成
 

@@ -47,6 +47,11 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=True)
 
     copy_file(repo / "skills" / "game-ui-comfyui" / "SKILL.md", output / "SKILL.md")
+    copy_tree(repo / "skills" / "game-ui-comfyui" / "references", output / "references")
+    copy_file(
+        repo / "skills" / "game-ui-comfyui" / "references" / "moss-image-prompting.md",
+        output / "references" / "moss-image-prompting.md",
+    )
     copy_file(repo / "integrations" / "comfyui" / "BUNDLE_README.md", output / "README.md")
     copy_file(repo / "LICENSE", output / "LICENSE")
     copy_file(repo / "requirements.txt", output / "requirements.txt")

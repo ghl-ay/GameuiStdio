@@ -9,6 +9,7 @@
 - 至少一个生成后端已安装：FLUX 3 Klein 或 Qwen-Image 2.1
 - 抠图时安装 BiRefNet `General.safetensors`
 - 使用 Qwen-Image 2.1 时安装 INT8 主模型、Qwen3-VL 8B 文本编码器和 Qwen 2.1 VAE
+- 使用 MOSS-Image 时安装 SFT INT8 主模型、Qwen3.5 9B 文本编码器、FLUX.2 small VAE；编辑模式另需 MOSS-Image 编辑 LoRA
 - Python 3.9+
 - `pip install -r requirements.txt`
 
@@ -20,7 +21,10 @@ python scripts/comfyui_ui.py status --backend auto --strict
 # 只检查实际使用的生成后端
 python scripts/comfyui_ui.py status --backend flux3 --strict
 python scripts/comfyui_ui.py status --backend qwen21 --strict
+python scripts/comfyui_ui.py status --backend moss --strict
 ```
+
+MOSS-Image 默认用 SFT 检查点：Base 没有后训练，文字分组和排版明显更弱，只适合挂社区 LoRA。
 
 `auto` 只要任一生成后端可用即通过；BiRefNet 在 `birefnet_ready` 中单独报告，不影响生成后端的 readiness。`reference` / `layout` 还要求 `ReferenceMultiLatent` 存在，旧版 ComfyUI 需升级。
 

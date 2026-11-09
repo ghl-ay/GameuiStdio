@@ -8,6 +8,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
     private static readonly HashSet<string> GenerationModes = new(StringComparer.OrdinalIgnoreCase)
     {
         "page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout",
+        "moss", "moss-layout", "moss-edit",
     };
 
     private static readonly HashSet<string> ToolModes = new(StringComparer.OrdinalIgnoreCase)
@@ -22,7 +23,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
 
     private static readonly HashSet<string> GenerationModels = new(StringComparer.OrdinalIgnoreCase)
     {
-        "auto", "flux3", "qwen21",
+        "auto", "flux3", "qwen21", "moss",
     };
 
     private readonly WorkbenchStore _store;
@@ -78,7 +79,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
             throw new InvalidOperationException("提示词不能为空。");
 
         var referenceIds = (request.InputAssetIds ?? new List<string>()).Distinct().ToList();
-        if (mode is "reference" or "layout" or "qwen21-edit" && referenceIds.Count == 0)
+        if (mode is "reference" or "layout" or "qwen21-edit" or "moss-edit" && referenceIds.Count == 0)
             throw new InvalidOperationException("当前模式至少需要一张参考图。");
         if (mode == "qwen21" && referenceIds.Count == 0 && RequiresReferenceForPrompt(request.Prompt))
             throw new InvalidOperationException("提示词引用了图中的内容，请先上传参考图，或改用角色设计模式描述一个新角色。");
@@ -275,6 +276,9 @@ public sealed partial class GenerationRunner : IAsyncDisposable
         "reference" => "参考构图",
         "layout" => "布局生成",
         "qwen21-edit" => "参考改图",
+        "moss" => "文本生图",
+        "moss-layout" => "布局排版",
+        "moss-edit" => "参考改图",
         _ => mode,
     };
 
@@ -282,6 +286,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
     {
         "flux3" => "FLUX 3",
         "qwen21" => "Qwen 2.1",
+        "moss" => "MOSS-Image",
         _ => "自动",
     };
 
