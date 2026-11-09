@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import glob
+import json
 import math
 import os
 import subprocess
@@ -391,7 +392,141 @@ class OutroScene(Scene):
         return add_vignette(frame)
 
 
-# ---------- 合成 ----------
+class DemoScene(Scene):
+    """实机演示：播放录好的操作视频，带标题条与进度指示。
+
+    画面按"设备演示"的方式包装——视频居中放在圆角框里，
+    下方一条进度线跟着播放走，右上角打 REC 标记，强化"这是真实操作"。
+    """
+
+    def __init__(self, video_path: str, label: str, duration: float | None = None) -> None:
+        self.video_path = video_path
+        self.label = label
+        self._frames: list[Image.Image] = []
+        self._loaded = False
+        self.duration = duration or 6.0
+
+    def _load(self) -> None:
+        """把演示视频解码成 PIL 帧序列。只解一次，之后按下标取。"""
+        if self._loaded:
+            return
+        self._loaded = True
+        if not os.path.exists(self.video_path):
+            return
+        res = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "stream=width,height,r_frame_rate",
+             "-show_entries", "format=duration", "-of", "json", self.video_path],
+            capture_output=True, text=True,
+        )
+        try:
+            meta = json.loads(res.stdout)
+            dur = float(meta["format"]["duration"])
+        except Exception:
+            dur = self.duration
+        if not self.duration or self.duration <= 6.0:
+            self.duration = dur
+
+        # 按目标帧率抽帧，避免演示视频帧率与成片不一致导致抖动
+        w, h = 1280, 800
+        tmp = self.video_path + f".scaled.mp4"
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", self.video_path,
+             "-vf", f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                    f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x0d1116,fps={FPS}",
+             "-c:v", "libx264", "-crf", "20", "-preset", "veryfast", tmp],
+            capture_output=True, check=False,
+        )
+        src = tmp if os.path.exists(tmp) else self.video_path
+        proc = subprocess.Popen(
+            ["ffmpeg", "-v", "error", "-i", src, "-f", "image2pipe", "-vcodec", "png", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+        raw = proc.stdout.read() if proc.stdout else b""
+        proc.wait()
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+        # 按 PNG 签名切分管道输出
+        sig = b"\x89PNG\r\n\x1a\n"
+        start = 0
+        while True:
+            idx = raw.find(sig, start)
+            if idx < 0:
+                break
+            nxt = raw.find(sig, idx + 1)
+            chunk = raw[idx:] if nxt < 0 else raw[idx:nxt]
+            try:
+                from io import BytesIO
+                self._frames.append(Image.open(BytesIO(chunk)).convert("RGBA"))
+            except Exception:
+                pass
+            if nxt < 0:
+                break
+            start = nxt
+
+    def render(self, t: float) -> Image.Image:
+        self._load()
+        frame = BACKGROUND.copy()
+        d = ImageDraw.Draw(frame)
+
+        # 标题条
+        a = ease_out(t / 0.5)
+        draw_text(d, (140, 92), "LIVE DEMO", font(FONT_MONO, 22), GOLD, alpha=a)
+        draw_text(d, (140, 128), self.label, font(FONT_BOLD, 40), INK, alpha=a)
+
+        # 右上角 REC 指示，缓慢闪烁
+        blink = 0.55 + 0.45 * abs(math.sin(t * 2.2))
+        if t < self.duration - 0.6:
+            cx, cy = W - 190, 105
+            d.ellipse([cx - 7, cy - 7, cx + 7, cy + 7],
+                      fill=tuple(int(c * blink) for c in (232, 84, 92)))
+            draw_text(d, (cx + 16, cy), "REC", font(FONT_MONO, 20), (232, 84, 92), anchor="lm", alpha=blink)
+
+        # 演示画面：圆角框 + 阴影
+        if self._frames:
+            progress = min(1.0, max(0.0, t / max(self.duration, 0.01)))
+            idx = min(len(self._frames) - 1, int(progress * len(self._frames)))
+            img = self._frames[idx]
+
+            box_w, box_h = 1320, 700
+            scale = min(box_w / img.width, box_h / img.height)
+            shown = img.resize((int(img.width * scale), int(img.height * scale)), Image.LANCZOS)
+
+            mask = Image.new("L", shown.size, 0)
+            ImageDraw.Draw(mask).rounded_rectangle(
+                [0, 0, shown.width - 1, shown.height - 1], radius=14, fill=255)
+            shown.putalpha(mask)
+
+            px = (W - shown.width) // 2
+            py = 210 + (box_h - shown.height) // 2
+
+            shadow = Image.new("RGBA", shown.size, (0, 0, 0, 0))
+            ImageDraw.Draw(shadow).rounded_rectangle(
+                [0, 0, shown.width - 1, shown.height - 1], radius=14, fill=(0, 0, 0, 170))
+            shadow = shadow.filter(ImageFilter.GaussianBlur(22))
+            paste_with_alpha(frame, shadow, (px + 8, py + 14), 0.8)
+
+            paste_with_alpha(frame, shown, (px, py), a)
+
+            border = Image.new("RGBA", shown.size, (0, 0, 0, 0))
+            ImageDraw.Draw(border).rounded_rectangle(
+                [0, 0, shown.width - 1, shown.height - 1], radius=14,
+                outline=(72, 86, 106, 255), width=2)
+            paste_with_alpha(frame, border, (px, py), a)
+
+            # 进度条
+            bar_y = py + shown.height + 26
+            bar_w = shown.width
+            d.rounded_rectangle([px, bar_y, px + bar_w, bar_y + 4], radius=2, fill=(44, 54, 68))
+            d.rounded_rectangle([px, bar_y, px + int(bar_w * progress), bar_y + 4],
+                                radius=2, fill=GOLD)
+
+        return add_vignette(frame)
+
+
+
 
 def render_scene(scene: Scene, frames: int, fade: float = 0.22) -> list[np.ndarray]:
     """渲染单个镜头的所有帧。
@@ -451,11 +586,12 @@ def main() -> None:
         ("01", "把一张参考图，变成一整套可以上线的游戏资产。"),
         ("02", "Game UI Studio，是跑在你自己机器上的 AI 生产线。"),
         ("03", "它接管你已有的 ComfyUI，自动发现模型，一键探测后端状态。"),
-        ("04", "创作台里有八种生成模式，串行队列，十二 G 显存也能稳稳跑。"),
-        ("05", "一键抠图、四倍放大、风格重绘、局部重绘、生成式扩图。"),
-        ("06", "拆解生成，把一张截图拆成透明底的独立组件。"),
-        ("07", "二十二个 MCP 工具，让 AI Agent 直接调用这条生产线。"),
-        ("08", "从一张图，到一套资产。"),
+        ("04", "创作台里，十种生成模式按任务类型排布，串行队列让十二 G 显存也能稳稳跑。"),
+        ("05", "看一遍完整流程：选模式，写提示词，提交，然后等队列出图。"),
+        ("06", "抠图、放大、风格重绘、局部重绘、生成式扩图，全部在本地完成。"),
+        ("07", "拆解生成，把一张游戏截图拆成透明底的独立组件。"),
+        ("08", "二十二个 MCP 工具，让 AI Agent 直接调用这条生产线。"),
+        ("09", "从一张图，到一套资产。"),
     ]
 
     def vo_len(key: str) -> float:
@@ -466,40 +602,43 @@ def main() -> None:
         """镜头时长 = 旁白时长 + 呼吸余量。"""
         return max(minimum, vo_len(key) + 0.95)
 
+    demo_video = os.path.join(promo, "demo", "demo.mp4")
+
     scenes: list[Scene] = [
         TitleScene(vo_len("01") + 0.9),
         FeatureScene(
             "01 / HOST", "一个启动器，接管你的 ComfyUI",
-            ["自动发现本机 ComfyUI 安装", "一键探测 FLUX 3 / Qwen 2.1 / BiRefNet", "本机或局域网监听，生成安装提示词"],
+            ["自动发现本机 ComfyUI 安装", "一键探测 FLUX 3 / Qwen 2.1 / BiRefNet / MOSS", "本机或局域网监听，生成安装提示词"],
             os.path.join(raw, "nav-overview.png"),
             duration=scene_time("02"),
         ),
         FeatureScene(
             "02 / STUDIO", "AI 创作台：从提示词到成品",
-            ["8 种生成模式，串行队列避免显存溢出", "项目 / 资产库 / 历史全都在本地", "双击任意资产即可继续加工"],
+            ["10 种生成模式，按任务类型分组", "项目 / 资产库 / 历史全都在本地", "双击任意资产即可继续加工"],
             os.path.join(web, "studio-create.png"),
             duration=scene_time("03"),
         ),
         GalleryScene(gallery, scene_time("04")),
+        DemoScene(demo_video, "生成 → 资产库 → 图像工具 → 拆解", scene_time("05", 8.0)),
         FeatureScene(
             "03 / PIPELINE", "不是画一张图，是产出一套资产",
-            ["一键抠图、4× 放大、风格重绘", "局部重绘、生成式扩图", "拆解生成：截图 → 透明底独立素材"],
+            ["一键抠图、4× 放大、风格重绘", "局部重绘、生成式扩图", "全部在本地 GPU 完成"],
             os.path.join(web, "studio-tools.png"),
-            duration=scene_time("05"),
+            duration=scene_time("06"),
         ),
         FeatureScene(
             "03 / DECOMPOSE", "拆解生成：一张截图，一套组件",
             ["拖拽框选组件并指定类别", "AI 重绘去文字杂质，或直接抠图", "批量输出透明底素材，保留血缘"],
             os.path.join(web, "studio-decompose.png"),
-            duration=scene_time("06"),
+            duration=scene_time("07"),
         ),
         FeatureScene(
             "04 / MCP", "让 AI Agent 直接调用你的生产线",
             ["22 个 MCP 工具，HTTP 与 stdio 双传输", "生成、抠图、拆解、资产管理全覆盖", "一键生成接入提示词"],
             os.path.join(raw, "nav-mcp.png"),
-            duration=scene_time("07"),
+            duration=scene_time("08"),
         ),
-        OutroScene(scene_time("08", 3.0)),
+        OutroScene(scene_time("09", 3.0)),
     ]
 
     print(f"scenes: {len(scenes)}")
