@@ -324,7 +324,9 @@ public sealed class StudioServer : IAsyncDisposable
                         ["protocolVersion"] = version,
                         ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
                         ["serverInfo"] = new JsonObject { ["name"] = "game-ui-studio", ["version"] = "0.3.0" },
-                        ["instructions"] = "Call studio_health first. Use explicit prompts and inputAssetIds; use studio_wait_job after submitting work.",
+                        ["instructions"] = "Call studio_health first. Use explicit prompts and inputAssetIds; use studio_wait_job after submitting work. "
+                            + "For decompose, frame each box around the WHOLE component including its text label with margin (circular node of radius R: expand the circle by L38/T9/R46/B20 px, aspect ~1.3); a box that cross-cuts text leaves the text baked in. "
+                            + "Use quick (not ai) when you must keep original pixels or a saturated colour plate.",
                     };
                     return await WriteRpcAsync(request, idElement, hasId, result, sessionId, null, null);
                 }

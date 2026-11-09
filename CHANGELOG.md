@@ -12,11 +12,14 @@
 - MCP 新增 `studio_optimize_prompt`，支持本地结构化提示词改写及可选 OpenAI 兼容云端模型。
 - MCP 工具扩充至 20 个：`studio_run_image_tool` 支持 `decompose` 拆解生成（`boxes` 归一化坐标 + 组件类别 + `method` 生成方式），新增 `studio_restore_asset` / `studio_purge_asset` 回收站工具，`studio_delete_asset` 如实标注为软删除。
 - 新增「拆解生成」视图：上传参考 UI 截图拖拽框选组件（12 类组件类别），AI 重绘（Qwen-Image 2.1，纯洋红底去文字）或快速抠图（BiRefNet）批量生成透明底独立素材，血缘关联源图并支持画布双击查看详情；规范见 `specs/decompose-ui/`。
+- 把拆解框选规则写进 MCP 工具描述、`initialize` instructions、`game-ui-component-breakdown` 技能与 `specs/decompose-ui/`：框是硬边界，横切文字会把文字烘焙进图标；圆节点按 左+38/上+9/右+46/下+20 px 外扩（宽高比约 1.3），方形技能框仅外扩约 10px；饱和纯色底板改用 `quick` 或 `kind=panel|card`。实测依据为 1264×2780 竖屏技能树的 13 次批量拆解。
 - 客户端安装器会同时注册 `image-master` 与 `game-ui-studio` MCP，并保留其他 MCP 配置。
 - Host 启动时自动启动创作台 API，并写入 `~/.game-ui-studio/workbench/runtime.json`。
 - `game-ui-comfyui` 执行层：真实调用本机 ComfyUI 的 FLUX 3 Klein 与 BiRefNet，支持整屏、组件、九宫格、参考图、灰模布局、抠图和批量生成。
 - ComfyUI API 适配器、项目运行时 bootstrap、自包含 Codex skill bundle 与生成清单示例。
 - Qwen-Image 2.1 INT8 文生图与多参考编辑后端，含官方 ComfyUI 工作流、低显存 KV cache 配置和实际生成测试。
+- MOSS-Image 后端：`moss` / `moss-layout` / `moss-edit` 三个适配器模式、`--allow-text` 文字渲染开关、`--raw-prompt` 原样提示词开关、复刻 `MOSSImageLayoutPrompt` 的 bbox JSON 构造（免开前端画框节点）、`status --backend moss` 就绪检测，以及 `scripts/download_moss_models.py` 权重下载脚本。默认 SFT 检查点，采样 25 steps / CFG 2.5 / `er_sde`，SLG 单层 22，shift 5。
+- MOSS-Image 能力测试集：`scripts/run_moss_suite.py` 跑 21 项用例（文字长度梯度、布局密度、风格跨度、组件、无文字基线、局部编辑），`scripts/report_moss_suite.py` 生成 HTML 报告。实测结论写进 `skills/game-ui-comfyui/references/moss-image-prompting.md`：指定文案几乎无长度上限（16 字全对），自由生成的文字必然是伪文字，准确率随文字块数而非单段长度下降。
 - 统一 ComfyUI 服务地址解析（CLI、环境变量、项目配置、用户配置）和 Windows 局域网防火墙辅助脚本。
 - 主案例「云阙列传」：`examples/guofeng-card-rpg`，含生成第 1 步、六页国风 UI、Atlas 与三引擎 JSON；文档主推入口由月宫列传切换至此。
 - 独立技能 `game-ui-product-design`：作为**生成第 1 步**撰写并门禁游戏策划方案、PRD、UI 交互逻辑。

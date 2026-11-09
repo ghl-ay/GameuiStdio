@@ -1,6 +1,6 @@
 ---
 name: game-ui-component-breakdown
-description: Breaks an approved game UI page or visual style into reusable, individually generated component assets with clean edges, transparent backgrounds where appropriate, stable naming, states, dimensions, prompts, and traceable manifest records. Use for UI slicing, transparent buttons, icons, cards, modals, navigation, characters, props, frames, labels, effects, or development handoff.
+description: Breaks an approved game UI page or visual style into reusable, individually generated component assets with clean edges, transparent backgrounds where appropriate, stable naming, states, dimensions, prompts, and traceable manifest records. Use for UI slicing, transparent buttons, icons, cards, modals, navigation, characters, props, frames, labels, effects, or development handoff. Also covers decomposing an existing reference screenshot into standalone components (Game UI Studio decompose / MCP studio_run_image_tool), including the critical box-framing rules that prevent text from being baked into the output icon.
 ---
 
 # 游戏 UI 组件拆解
@@ -37,6 +37,60 @@ description: Breaks an approved game UI page or visual style into reusable, indi
 5. Codex + ComfyUI 环境优先调用 `game-ui-comfyui` 的 `component` / `panel` 模式逐个生成；需要多图参考或局部改稿时用 `qwen21-edit`；生成后用 `cutout` 得到透明 PNG。不要用整屏截图代替组件生成。
 6. 检查边缘、透明通道、裁切、光向和比例。
 7. 更新组件契约和资源清单。
+
+## 从参考截图拆解（Game UI Studio `decompose`）
+
+已有参考 UI 截图、需要直接产出独立透明组件时，走 Game UI Studio「拆解生成」或 MCP `studio_run_image_tool`（`tool: "decompose"`）。此时**框选精度决定成败**，必须遵守以下实测结论。
+
+### 核心规则：框是硬边界
+
+模型的提示词把框内内容当作「要描摹的组件」，框外内容不可见。框边**横切**
+
+- 被完整包进框内的文字 → 被识别为待移除内容，擦除；
+- 被框边切断的文字（只露一半笔画）→ 不被判定为文字，原样烘焙进图标。
+
+这是参考截图拆解最常见的失败原因。**文字必须整块落在框内并留有边距。**
+
+### 圆节点（技能树 / 圆形图标 + 下方标题）
+
+半径为 R、圆心 `(cx, cy)` 的圆节点，按以下方式外扩，而不是贴住圆圈：
+
+```text
+box = (cx - R - 38, cy - R - 9, 2R + 38 + 46, 2R + 9 + 20)
+```
+
+即左 +38、上 +9、右 +46、下 +20 px，宽高比约 **1.3（不是正方形）**。
+
+作为参考，1264×2780 的竖屏技能树截图中，R≈71px，最终框约 226×171 px。贴住圆圈的 150×150 正方形框会让文字残留。
+
+### 方形 / 六边形技能框
+
+技能名与等级已经在框内，属于组件本身的一部分。此时**不要套用圆节点公式**：贴紧外框后四周各留约 10px 即可。套用大外扩会把相邻节点和连接线一起框进来。
+
+### 生成方式选择
+
+| | `ai`（AI 重绘） | `quick`（快速抠图） |
+|---|---|---|
+| 流程 | 裁切 → 短边放大到 512 → Qwen 参考重绘（洋红底）→ BiRefNet 去底 | 裁切 → BiRefNet 去底 |
+| 去文字 | 会去 | **不去**，原样保留 |
+| 输出尺寸 | 长边约 1024，**不保持源宽高比** | 保持原始像素（常只有 150px，放大后糊） |
+| 适用 | 需要干净、可复用的组件 | 需要像素级原样、或饱和色块会被误删时 |
+
+### 已知坑
+
+- **饱和色填充的按钮底板会消失**：提示词要求纯洋红（FF00FF）背景，模型会把紫色等纯色底板当成背景一并抠掉，只剩文字。改用 `quick`，或把 `kind` 换成 `panel` / `card`，让模型按容器处理。
+- **暗色槽位出现方形缺口**：BiRefNet 会把槽内极暗区域误判为背景。改用 `quick` 保留原始像素。
+- **文字位置不在正下方的节点**（例如文字压在圆圈下缘）外扩公式不成立，需要按实际文字外框单独测量。
+- **ai 输出不保宽高比**：长条元素（如通栏标题条）会被拉成 3392×320 这类尺寸，不要假设能对齐原布局。
+- **一次调用只带一个框**：`boxes` 是数组但当前只取第一项，批量请循环调用。
+
+### 拆解后验收
+
+除本技能通用验收项外，额外检查：
+
+- 文字是否残留（尤其白色描边中文）；
+- 透明通道边缘是否有洋红残边（说明去底不干净）；
+- 输出尺寸是否符合预期复用场景，不要直接拿 150px 的 quick 结果铺 1080p 界面。
 
 ## 雪碧图模式
 

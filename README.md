@@ -84,7 +84,7 @@ powershell -ExecutionPolicy Bypass -File studio\build\build_host.ps1
 - 风格重绘（Qwen-Image 2.1 参考改图）。
 - 局部重绘（图片上按住左键框选，Shift+拖动可在已有选区内原地重画；替换类编辑提高 CFG 引导并前置用户指令，避免模型复读原图，移除物体仍按擦除语义处理）。
 - 生成式扩图（按目标比例外扩画布，底图边缘镜像填充，CFG 2.5 引导场景自然延伸，杜绝白边/黑边）。
-- 拆解生成（「拆解」视图：上传参考 UI 截图拖拽框选组件并指定类别，AI 重绘去文字杂质或快速抠图，批量生成透明底独立素材并与源图保留血缘）。
+- 拆解生成（「拆解」视图：上传参考 UI 截图拖拽框选组件并指定类别，AI 重绘去文字杂质或快速抠图，批量生成透明底独立素材并与源图保留血缘）。框选需完整包住组件与文字标签并留边距，否则文字会被烘焙进图标；详见 `skills/game-ui-component-breakdown`。
 
 创作台 API 默认监听 `127.0.0.1:8191`；端口被占用时自动改用随机端口，可通过独立窗口右上角的「浏览器打开」获取当前地址。任务默认串行执行，避免 12GB 显存同时运行多个生成任务导致 OOM。
 
@@ -104,6 +104,8 @@ Game UI Studio 会随 Host 自动启动本地 API，并把实际地址写入 `~/
 - 项目与资产 CRUD、上传（base64 内容内联）与下载（返回取文件 URL）
 - `studio_generate_image`（8 种生成模式）
 - `studio_run_image_tool`：`cutout` / `upscale` / `restyle` / `local-edit` / `crop` / `outpaint` / `decompose`（拆解生成，传 `boxes` 归一化坐标与 `kind` 组件类别、`method` 生成方式）
+
+> 拆解生成的框是**硬边界**：框内内容会被重绘或擦除，被框边横切的内容原样保留。因此必须把组件连同文字标签整块框住并留边距，圆节点按 左+38/上+9/右+46/下+20 px 外扩（宽高比约 1.3），方形技能框只外扩约 10px。饱和纯色底板不要用 `ai`（会被当洋红背景抠掉），改用 `quick` 或 `kind=panel|card`。完整规则见 `skills/game-ui-component-breakdown` 的「从参考截图拆解」。
 - `studio_list_jobs` / `studio_get_job` / `studio_wait_job` / `studio_cancel_job`
 - `studio_restore_asset` / `studio_purge_asset`（回收站恢复与彻底删除）
 - `studio_optimize_prompt`

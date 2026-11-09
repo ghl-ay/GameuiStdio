@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "product_version": "0.1.0",
+  "product_version": "0.1.1",
   "image_master": {
     "repository": "https://gitee.com/ghl666/material-tools.git",
     "commit": "02337adf4570d0738f59e4332b488bfca28c4deb",

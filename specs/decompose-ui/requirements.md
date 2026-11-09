@@ -12,6 +12,9 @@
 4. When 用户选择「AI 重绘」方式, then 任务执行 裁切 → 小图放大 → Qwen-Image 2.1 参考重绘（纯洋红底、去文字）→ BiRefNet 去底，输出透明 PNG。
 5. When 用户选择「快速抠图」方式, then 任务执行 裁切 → BiRefNet 去底，不调用生成模型。
 6. When 请求缺少框选或组件类别不在白名单, then 服务端返回明确错误（400/InvalidOperationException）。
+7. When 框边横切文字标签, then 输出保留该文字而非擦除——因此框必须完整包住组件与文字并留边距；圆节点按 左+38/上+9/右+46/下+20 px 外扩（宽高比约 1.3），方形技能框仅外扩约 10px。
+8. When 组件为饱和纯色填充底板, then 不得使用 `ai` 方式（会被当作洋红背景抠掉），改用 `quick` 或 `kind=panel|card`。
+9. When 输出尺寸被用于高分辨率界面, then 不得使用 `quick` 方式（保持原始像素，常见仅 150px）。
 
 ## Non-goals（二期）
 

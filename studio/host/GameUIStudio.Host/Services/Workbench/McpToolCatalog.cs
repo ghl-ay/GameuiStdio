@@ -253,7 +253,12 @@ public sealed class McpToolCatalog
                     NormalizeGenerationRequest(JsonSerializer.Deserialize<GenerationRequest>(args.GetRawText(), ArgsOptions) ?? new GenerationRequest(), args),
                     ct)),
             Define("studio_run_image_tool",
-                "Queue cutout, upscale, restyle, local inpaint, crop, outpaint or decompose (split a UI screenshot into standalone component assets).",
+                "Queue cutout, upscale, restyle, local inpaint, crop, outpaint or decompose (split a UI screenshot into standalone component assets). "
+                + "DECOMPOSE BOX RULES (ai method): the box is a hard prompt boundary — anything fully enclosed is redrawn or erased, anything cross-cut stays. "
+                + "For a labelled node (circular skill node, icon with a caption below), the box MUST enclose the whole text label with margin; a box that cuts through white outlined text leaves the text baked into the icon. "
+                + "Practical framing: for a circular node of radius R centred at (cx,cy), box = circle expanded by L38/T9/R46/B20 px (aspect ~1.3, NOT square). "
+                + "For square/hex skill frames the label already sits inside the frame — use the tight frame plus ~10px only; do not apply the circle formula. "
+                + "Known failure modes: (a) cutting text → text残留; (b) pure saturated fills (coloured button plates) get erased as background because the prompt demands a pure magenta backdrop — prefer quick method or no fill for those; (c) ai output is ~1024px on the long edge and does not preserve source aspect; (d) quick keeps original pixels (often tiny) and never removes text.",
                 """
                     { "type": "object", "additionalProperties": false, "required": ["projectId", "assetId", "tool"],
                       "properties": {
@@ -262,10 +267,10 @@ public sealed class McpToolCatalog
                         "prompt": { "type": "string" }, "scale": { "type": "number" },
                         "region": { "type": "object", "additionalProperties": false, "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "width": { "type": "number" }, "height": { "type": "number" } } },
                         "outpaintRatio": { "type": "string" },
-                        "method": { "type": "string", "enum": ["ai", "quick"] },
-                        "boxes": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["x", "y", "width", "height", "kind"],
+                        "method": { "type": "string", "enum": ["ai", "quick"], "description": "ai = crop → upscale → Qwen redraw on magenta → BiRefNet cutout (removes text, output ~1024px). quick = crop → BiRefNet only (keeps original pixels and all text)." },
+                        "boxes": { "type": "array", "description": "One box per call; the UI loops per box. Normalised 0-1 against the source asset. Enclose the FULL component including its text label plus margin — the box edge is a hard boundary for what gets redrawn or erased.", "items": { "type": "object", "additionalProperties": false, "required": ["x", "y", "width", "height", "kind"],
                           "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "width": { "type": "number" }, "height": { "type": "number" },
-                            "kind": { "type": "string", "enum": ["button", "panel", "card", "icon", "badge", "progress", "popup", "control", "currency", "character", "decoration", "background"] } } } } } }
+                            "kind": { "type": "string", "description": "Component kind. Use panel/card (not button) for coloured container plates so the model treats them as container fill instead of background.", "enum": ["button", "panel", "card", "icon", "badge", "progress", "popup", "control", "currency", "character", "decoration", "background"] } } } } } }
                     """,
                 async (args, ct) =>
                 {

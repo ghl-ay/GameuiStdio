@@ -148,6 +148,8 @@ description: Orchestrates an end-to-end game UI workflow from game design (GDD),
 - 除背景外默认透明；默认不生成文字
 - 组件状态、尺寸、命名和源页面可追踪
 
+从**已有参考截图**拆解（而非从契约生成）时，改走 Game UI Studio「拆解生成」或 MCP `studio_run_image_tool`（`tool: "decompose"`）。此时框选比提示词更关键：框边是硬边界，横切文字会把文字烘焙进图标。圆节点需按 左+38/上+9/右+46/下+20 px 外扩（宽高比约 1.3），方形技能框只需外扩约 10px。完整规则与已知坑见 `game-ui-component-breakdown` 的「从参考截图拆解」。
+
 ### 8. Sprite-sheet splitting
 
 组件拆解输出为整张雪碧图时，调用 `game-ui-sprite-sheet-splitter`：
