@@ -1,0 +1,501 @@
+#!/usr/bin/env python3
+"""生成 Game UI Studio 宣传短片。
+
+设计取舍：
+  - 不用 ffmpeg 的 slide 滤镜拼静态图（转场生硬、文字排版做不了），
+    而是用 Pillow 逐帧绘制，直接 pipe 给 ffmpeg 编码。
+  - 1080p / 30fps，画面里所有动效（淡入、位移、扫描光）都在像素层做，
+    不依赖 ffmpeg 的 xfade，方便精确对时。
+  - 每个镜头自带淡入淡出，镜头之间自然有黑场过渡，不用额外拼接。
+
+用法：
+  python studio/build/make_promo_video.py [输出路径]
+"""
+
+from __future__ import annotations
+
+import glob
+import math
+import os
+import subprocess
+import sys
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+# ---------- 画布与品牌色 ----------
+W, H = 1920, 1080
+FPS = 30
+BG_TOP = (10, 14, 22)
+BG_BOTTOM = (18, 26, 38)
+GREEN = (23, 74, 53)
+GOLD = (215, 179, 107)
+INK = (245, 247, 250)
+MUTED = (150, 163, 180)
+ACCENT = (88, 132, 255)
+
+FONT_BOLD = r"C:\Windows\Fonts\msyhbd.ttc"
+FONT_REG = r"C:\Windows\Fonts\msyh.ttc"
+FONT_SERIF = r"C:\Windows\Fonts\georgiab.ttf"
+FONT_MONO = r"C:\Windows\Fonts\consolab.ttf"
+
+
+def font(path: str, size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(path, size)
+
+
+def ease_out(t: float) -> float:
+    """cubic ease-out，让位移有"减速停稳"的手感。"""
+    return 1 - (1 - min(max(t, 0.0), 1.0)) ** 3
+
+
+def ease_in_out(t: float) -> float:
+    t = min(max(t, 0.0), 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def gradient_bg() -> Image.Image:
+    """竖向渐变底图。一次性生成，后续每帧 copy。"""
+    base = Image.new("RGB", (W, H))
+    draw = ImageDraw.Draw(base)
+    for y in range(H):
+        k = y / (H - 1)
+        color = tuple(int(BG_TOP[i] + (BG_BOTTOM[i] - BG_TOP[i]) * k) for i in range(3))
+        draw.line([(0, y), (W, y)], fill=color)
+    return base
+
+
+BACKGROUND = gradient_bg()
+
+
+def add_vignette(img: Image.Image, strength: int = 90) -> Image.Image:
+    """四周压暗，让视线集中到中间。用低分辨率遮罩放大，够快也够平滑。"""
+    small = Image.new("L", (64, 36), 0)
+    d = ImageDraw.Draw(small)
+    d.ellipse([-8, -6, 72, 42], fill=255)
+    mask = small.resize((W, H), Image.BICUBIC).filter(ImageFilter.GaussianBlur(60))
+    dark = Image.new("RGB", (W, H), (0, 0, 0))
+    return Image.composite(img, Image.blend(img, dark, strength / 255), mask)
+
+
+def draw_text(
+    draw: ImageDraw.ImageDraw,
+    xy: tuple[int, int],
+    text: str,
+    fnt: ImageFont.FreeTypeFont,
+    fill: tuple[int, int, int],
+    anchor: str = "la",
+    alpha: float = 1.0,
+) -> None:
+    """带透明度的文字绘制。Pillow 的 fill 支持 RGBA，但在 RGB 图上会忽略 alpha，
+    所以手动按 alpha 混合颜色。"""
+    color = tuple(int(c * alpha + bg * (1 - alpha)) for c, bg in zip(fill, BG_BOTTOM))
+    draw.text(xy, text, font=fnt, fill=color, anchor=anchor)
+
+
+def rounded_panel(size: tuple[int, int], radius: int, fill: tuple[int, int, int], border=None) -> Image.Image:
+    panel = Image.new("RGBA", size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(panel)
+    d.rounded_rectangle([0, 0, size[0] - 1, size[1] - 1], radius=radius, fill=fill,
+                        outline=border, width=2 if border else 0)
+    return panel
+
+
+def paste_with_alpha(base: Image.Image, overlay: Image.Image, xy: tuple[int, int], alpha: float = 1.0) -> None:
+    if alpha <= 0.001:
+        return
+    if alpha < 0.999:
+        overlay = overlay.copy()
+        r, g, b, a = overlay.split()
+        a = a.point(lambda v: int(v * alpha))
+        overlay = Image.merge("RGBA", (r, g, b, a))
+    base.paste(overlay, xy, overlay)
+
+
+def fit_image(path: str, box: tuple[int, int], radius: int = 14) -> Image.Image:
+    """把素材缩放并裁进指定尺寸，圆角裁切。"""
+    im = Image.open(path).convert("RGBA")
+    target_w, target_h = box
+    scale = max(target_w / im.width, target_h / im.height)
+    im = im.resize((max(1, int(im.width * scale)), max(1, int(im.height * scale))), Image.LANCZOS)
+    left = (im.width - target_w) // 2
+    top = (im.height - target_h) // 2
+    im = im.crop((left, top, left + target_w, top + target_h))
+    mask = Image.new("L", (target_w, target_h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, target_w - 1, target_h - 1], radius=radius, fill=255)
+    im.putalpha(mask)
+    return im
+
+
+def screenshot(path: str, box: tuple[int, int], radius: int = 16) -> Image.Image:
+    """截图按原始比例完整放入 box，不裁切、不留黑边。
+
+    两类素材比例差别很大（系统窗口截图 2.47:1，Web 创作台 1.60:1），
+    用固定尺寸要么裁掉内容、要么留出大片黑边。这里让结果尺寸跟随图片
+    自身比例，只用 box 做上限约束。
+    """
+    im = Image.open(path).convert("RGBA")
+    max_w, max_h = box
+    scale = min(max_w / im.width, max_h / im.height)
+    w = max(1, int(im.width * scale))
+    h = max(1, int(im.height * scale))
+    im = im.resize((w, h), Image.LANCZOS)
+
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
+    im.putalpha(mask)
+
+    border = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(border).rounded_rectangle(
+        [0, 0, w - 1, h - 1], radius=radius, outline=(70, 84, 104, 255), width=2)
+    return Image.alpha_composite(im, border)
+
+
+# ---------- 镜头 ----------
+
+class Scene:
+    duration: float = 3.0
+
+    def render(self, t: float) -> Image.Image:
+        """t 是镜头内的秒数。"""
+        raise NotImplementedError
+
+
+class TitleScene(Scene):
+    """开场：品牌名 + 一句话定位。"""
+
+    def __init__(self) -> None:
+        self.duration = 3.4
+
+    def render(self, t: float) -> Image.Image:
+        frame = BACKGROUND.copy()
+        d = ImageDraw.Draw(frame)
+
+        # 图标：绿色圆盘 + 金色 G，从中心放大淡入
+        appear = ease_out(t / 0.9)
+        size = int(140 * (0.86 + 0.14 * appear))
+        icon = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        di = ImageDraw.Draw(icon)
+        di.ellipse([0, 0, size - 1, size - 1], fill=GREEN + (255,))
+        gf = font(FONT_SERIF, int(size * 0.62))
+        di.text((size / 2, size / 2), "G", font=gf, fill=GOLD + (255,), anchor="mm")
+        # 图标中心放在 y=250，标题基线在 y=430，两者留足间距不重叠
+        paste_with_alpha(frame, icon, ((W - size) // 2, 250 - size // 2), appear)
+
+        # 标题
+        title_a = ease_out((t - 0.45) / 0.8)
+        if title_a > 0:
+            draw_text(d, (W // 2, 430 + int(26 * (1 - title_a))), "Game UI Studio",
+                      font(FONT_SERIF, 100), INK, anchor="mm", alpha=title_a)
+
+        # 副标题
+        sub_a = ease_out((t - 0.85) / 0.8)
+        if sub_a > 0:
+            draw_text(d, (W // 2, 528), "AI 驱动的游戏 UI 资产生产线",
+                      font(FONT_BOLD, 40), GOLD, anchor="mm", alpha=sub_a)
+
+        # 底部细线 + 技术栈
+        line_a = ease_out((t - 1.3) / 0.9)
+        if line_a > 0:
+            half = int(320 * line_a)
+            d.line([(W // 2 - half, 616), (W // 2 + half, 616)], fill=(60, 74, 92), width=2)
+            draw_text(d, (W // 2, 664), "ComfyUI · FLUX 3 · Qwen-Image 2.1 · MCP",
+                      font(FONT_MONO, 26), MUTED, anchor="mm", alpha=line_a)
+
+        return add_vignette(frame)
+
+
+class FeatureScene(Scene):
+    """功能镜头：左侧文案 + 右侧截图，截图缓慢上浮。
+
+    排版要点：文案区固定占左侧 840px，截图从 x=940 起，两者不重叠。
+    标题按可用宽度自动缩字号，避免长句压到截图上。
+    """
+
+    TEXT_LEFT = 120
+    SHOT_LEFT = 940
+    SHOT_TOP = 250
+    SHOT_W = 830
+    SHOT_H = 580
+    TEXT_RIGHT_LIMIT = 880  # 文字最大右边界
+
+    def __init__(self, kicker: str, title: str, bullets: list[str], shot: str | None,
+                 duration: float = 4.2, reverse: bool = False) -> None:
+        self.kicker = kicker
+        self.title = title
+        self.bullets = bullets
+        self.shot = shot
+        self.duration = duration
+        self.reverse = reverse
+
+    def _fit_font(self, text: str, start: int, min_size: int = 40) -> ImageFont.FreeTypeFont:
+        """按可用宽度收敛字号，保证标题不越过截图区。"""
+        available = self.TEXT_RIGHT_LIMIT - self.TEXT_LEFT
+        size = start
+        while size > min_size:
+            f = font(FONT_BOLD, size)
+            if f.getlength(text) <= available:
+                return f
+            size -= 2
+        return font(FONT_BOLD, min_size)
+
+    def render(self, t: float) -> Image.Image:
+        frame = BACKGROUND.copy()
+        d = ImageDraw.Draw(frame)
+
+        text_x = self.TEXT_LEFT
+        shot_x = self.SHOT_LEFT
+
+        a = ease_out(t / 0.55)
+        draw_text(d, (text_x, 268 + int(20 * (1 - a))), self.kicker,
+                  font(FONT_MONO, 24), GOLD, alpha=a)
+
+        ta = ease_out((t - 0.15) / 0.6)
+        title_font = self._fit_font(self.title, 58)
+        draw_text(d, (text_x, 316 + int(30 * (1 - ta))), self.title,
+                  title_font, INK, alpha=ta)
+
+        for i, bullet in enumerate(self.bullets):
+            ba = ease_out((t - 0.45 - i * 0.16) / 0.6)
+            if ba <= 0:
+                continue
+            y = 470 + i * 60 + int(16 * (1 - ba))
+            d.ellipse([text_x, y + 13, text_x + 9, y + 22], fill=GOLD)
+            draw_text(d, (text_x + 28, y), bullet, font(FONT_REG, 28), (214, 222, 232), alpha=ba)
+
+        if self.shot and os.path.exists(self.shot):
+            img = screenshot(self.shot, (self.SHOT_W, self.SHOT_H))
+            sa = ease_out((t - 0.25) / 0.85)
+            if sa > 0:
+                offset = int(44 * (1 - sa))
+                drift = int(12 * ease_in_out(t / self.duration))
+                # 宽扁的截图按顶部对齐、竖向居中的截图居中摆放，避免忽高忽低
+                y = self.SHOT_TOP + (self.SHOT_H - img.height) // 2 + offset + drift
+                shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+                ImageDraw.Draw(shadow).rounded_rectangle(
+                    [0, 0, img.width - 1, img.height - 1], radius=16, fill=(0, 0, 0, 160))
+                shadow = shadow.filter(ImageFilter.GaussianBlur(20))
+                paste_with_alpha(frame, shadow, (shot_x + 10, y + 14), sa * 0.85)
+                paste_with_alpha(frame, img, (shot_x, y), sa)
+
+        return add_vignette(frame)
+
+
+class GalleryScene(Scene):
+    """作品墙：真实生成结果滚动展示。"""
+
+    def __init__(self, images: list[str], duration: float = 5.0) -> None:
+        self.images = images
+        self.duration = duration
+
+    def render(self, t: float) -> Image.Image:
+        frame = BACKGROUND.copy()
+        d = ImageDraw.Draw(frame)
+
+        a = ease_out(t / 0.5)
+        draw_text(d, (140, 110 + int(18 * (1 - a))), "REAL OUTPUT",
+                  font(FONT_MONO, 24), GOLD, alpha=a)
+        draw_text(d, (140, 155), "真实生成结果",
+                  font(FONT_BOLD, 56), INK,
+                  alpha=ease_out((t - 0.1) / 0.6))
+
+        cell_w, cell_h = 232, 340
+        cols, rows = 7, 2
+        start_x = 140
+        start_y = 280
+        gap = 18
+
+        # 两行反向缓慢平移，视觉上像在浏览作品集
+        shift = int(40 * ease_in_out(t / self.duration))
+
+        for idx in range(cols * rows):
+            row = idx // cols
+            col = idx % cols
+            src = self.images[(idx * 2 + row * 5) % len(self.images)]
+            try:
+                img = fit_image(src, (cell_w, cell_h), radius=10)
+            except Exception:
+                continue
+            delay = 0.18 + (col * 0.06) + (row * 0.10)
+            ca = ease_out((t - delay) / 0.5)
+            if ca <= 0:
+                continue
+            x = start_x + col * (cell_w + gap) + (shift if row == 1 else -shift)
+            y = start_y + row * (cell_h + gap) + int(26 * (1 - ca))
+            if x < -cell_w or x > W:
+                continue
+            paste_with_alpha(frame, img, (x, y), ca * 0.97)
+
+        return add_vignette(frame, 110)
+
+
+class StatsScene(Scene):
+    """能力概览：大数字。"""
+
+    def __init__(self, duration: float = 4.0) -> None:
+        self.duration = duration
+        self.stats = [
+            ("8", "种生成模式"),
+            ("7", "种图像工具"),
+            ("22", "个 MCP 工具"),
+            ("2", "套明暗主题"),
+        ]
+
+    def render(self, t: float) -> Image.Image:
+        frame = BACKGROUND.copy()
+        d = ImageDraw.Draw(frame)
+
+        a = ease_out(t / 0.5)
+        draw_text(d, (W // 2, 200), "能力一览", font(FONT_BOLD, 52), INK, anchor="mm",
+                  alpha=ease_out((t - 0.1) / 0.6))
+
+        col_w = 380
+        total = len(self.stats) * col_w
+        start = (W - total) // 2
+
+        for i, (num, label) in enumerate(self.stats):
+            x = start + i * col_w + col_w // 2
+            ca = ease_out((t - 0.3 - i * 0.12) / 0.6)
+            if ca <= 0:
+                continue
+            y_off = int(34 * (1 - ca))
+            draw_text(d, (x, 470 + y_off), num, font(FONT_SERIF, 118), GOLD, anchor="mm", alpha=ca)
+            draw_text(d, (x, 580 + y_off), label, font(FONT_REG, 30), MUTED, anchor="mm", alpha=ca)
+
+        return add_vignette(frame)
+
+
+class OutroScene(Scene):
+    def __init__(self, duration: float = 3.2) -> None:
+        self.duration = duration
+
+    def render(self, t: float) -> Image.Image:
+        frame = BACKGROUND.copy()
+        d = ImageDraw.Draw(frame)
+
+        size = 120
+        icon = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        di = ImageDraw.Draw(icon)
+        di.ellipse([0, 0, size - 1, size - 1], fill=GREEN + (255,))
+        di.text((size / 2, size / 2), "G", font=font(FONT_SERIF, 74), fill=GOLD + (255,), anchor="mm")
+        ia = ease_out(t / 0.6)
+        paste_with_alpha(frame, icon, ((W - size) // 2, 380), ia)
+
+        draw_text(d, (W // 2, 570), "Game UI Studio", font(FONT_SERIF, 72), INK,
+                  anchor="mm", alpha=ease_out((t - 0.25) / 0.7))
+        draw_text(d, (W // 2, 650), "从一张参考图，到一套可用的游戏 UI 资产",
+                  font(FONT_REG, 30), MUTED, anchor="mm",
+                  alpha=ease_out((t - 0.5) / 0.7))
+        draw_text(d, (W // 2, 760), "github.com/game-ui-studio", font(FONT_MONO, 24), GOLD,
+                  anchor="mm", alpha=ease_out((t - 0.8) / 0.7))
+
+        return add_vignette(frame)
+
+
+# ---------- 合成 ----------
+
+def render_scene(scene: Scene, frames: int, fade: float = 0.22) -> list[np.ndarray]:
+    """渲染单个镜头的所有帧。
+
+    fade 是首尾淡入淡出时长。太短会跳帧，太长会出现明显的"黑屏等待"——
+    之前 0.45s 在 30fps 下等于 13 帧纯黑，剪辑上看就是卡住了。
+    """
+    out: list[np.ndarray] = []
+    total = frames
+    fade_frames = max(1, int(FPS * fade))
+    for i in range(total):
+        t = i / FPS
+        img = scene.render(t)
+        env = 1.0
+        if fade > 0:
+            in_a = min(1.0, (i + 1) / fade_frames)
+            out_a = min(1.0, (total - i) / fade_frames)
+            env = ease_in_out(min(in_a, out_a))
+        if env < 0.999:
+            img = Image.blend(Image.new("RGB", (W, H), (0, 0, 0)), img, env)
+        out.append(np.asarray(img.convert("RGB"), dtype=np.uint8))
+    return out
+
+
+def main() -> None:
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    out_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(repo, "output", "promo", "game-ui-studio-promo.mp4")
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+
+    raw = os.path.join(repo, "output", "promo", "raw")
+    web = os.path.join(repo, "output", "promo", "web")
+
+    # 真实生成结果：优先取竖版海报类素材
+    asset_dir = r"C:\Users\20633\.game-ui-studio\workbench\projects\prj_502ae00466b5\assets"
+    gallery = sorted(glob.glob(os.path.join(asset_dir, "*.png")))
+    gallery = [p for p in gallery if "cutout" not in os.path.basename(p)]
+    if len(gallery) < 14:
+        gallery = sorted(glob.glob(os.path.join(repo, "output", "**", "*.png"), recursive=True))[:40]
+
+    scenes: list[Scene] = [
+        TitleScene(),
+        FeatureScene(
+            "01 / HOST", "一个启动器，接管你的 ComfyUI",
+            ["自动发现本机 ComfyUI 安装", "一键探测 FLUX 3 / Qwen 2.1 / BiRefNet", "本机或局域网监听，生成安装提示词"],
+            os.path.join(raw, "nav-overview.png"),
+        ),
+        FeatureScene(
+            "02 / STUDIO", "AI 创作台：从提示词到成品",
+            ["8 种生成模式，串行队列避免显存溢出", "项目 / 资产库 / 历史全都在本地", "双击任意资产即可继续加工"],
+            os.path.join(web, "studio-create.png"),
+        ),
+        GalleryScene(gallery),
+        FeatureScene(
+            "03 / PIPELINE", "不是画一张图，是产出一套资产",
+            ["一键抠图、4× 放大、风格重绘", "局部重绘、生成式扩图", "拆解生成：截图 → 透明底独立素材"],
+            os.path.join(web, "studio-tools.png"),
+        ),
+        StatsScene(),
+        FeatureScene(
+            "04 / MCP", "让 AI Agent 直接调用你的生产线",
+            ["22 个 MCP 工具，HTTP 与 stdio 双传输", "生成、抠图、拆解、资产管理全覆盖", "一键生成接入提示词"],
+            os.path.join(raw, "nav-mcp.png"),
+        ),
+        OutroScene(),
+    ]
+
+    print(f"scenes: {len(scenes)}")
+    tmp_dir = os.path.join(repo, "output", "promo", "_frames")
+    os.makedirs(tmp_dir, exist_ok=True)
+
+    all_frames: list[np.ndarray] = []
+    for idx, scene in enumerate(scenes):
+        frames = int(scene.duration * FPS)
+        print(f"  scene {idx + 1}/{len(scenes)} {type(scene).__name__} {frames}f")
+        all_frames.extend(render_scene(scene, frames))
+
+    total = len(all_frames)
+    print(f"total frames: {total} ({total / FPS:.1f}s)")
+
+    ffmpeg = "ffmpeg"
+    cmd = [
+        ffmpeg, "-y",
+        "-f", "rawvideo", "-vcodec", "rawvideo",
+        "-s", f"{W}x{H}", "-pix_fmt", "rgb24", "-r", str(FPS),
+        "-i", "-",
+        "-c:v", "libx264", "-preset", "slow", "-crf", "18",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        out_path,
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    for i, arr in enumerate(all_frames):
+        proc.stdin.write(arr.tobytes())
+        if i % 120 == 0:
+            print(f"  encode {i}/{total}", flush=True)
+    proc.stdin.close()
+    err = proc.stderr.read().decode("utf-8", "ignore")
+    code = proc.wait()
+    if code != 0:
+        print(err[-3000:])
+        raise SystemExit(f"ffmpeg failed: {code}")
+
+    print(f"video: {out_path} ({os.path.getsize(out_path) / 1024 / 1024:.1f} MB)")
+
+
+if __name__ == "__main__":
+    main()
