@@ -263,9 +263,9 @@ public sealed class ComfyUiService : IDisposable
 
     public async Task<BackendReadiness> CheckBackendsAsync(int port, CancellationToken cancellationToken = default)
     {
-        if (_installation is null) return new BackendReadiness(false, false, false, "ComfyUI 尚未启动。", "GPU 信息不可用");
+        if (_installation is null) return BackendReadiness.Unavailable("ComfyUI 尚未启动。");
         var script = Path.Combine(AppPaths.ToolsDirectory, "comfyui_ui.py");
-        if (!File.Exists(script)) return new BackendReadiness(false, false, false, $"缺少状态检查脚本：{script}", "GPU 信息不可用");
+        if (!File.Exists(script)) return BackendReadiness.Unavailable($"缺少状态检查脚本：{script}");
         var psi = new ProcessStartInfo
         {
             FileName = _installation.PythonExecutable,
@@ -282,7 +282,7 @@ public sealed class ComfyUiService : IDisposable
         psi.ArgumentList.Add("--backend");
         psi.ArgumentList.Add("auto");
         using var process = Process.Start(psi);
-        if (process is null) return new BackendReadiness(false, false, false, "无法启动后端状态检查。", "GPU 信息不可用");
+        if (process is null) return BackendReadiness.Unavailable("无法启动后端状态检查。");
         var stdout = await process.StandardOutput.ReadToEndAsync(cancellationToken);
         var stderr = await process.StandardError.ReadToEndAsync(cancellationToken);
         await process.WaitForExitAsync(cancellationToken);
@@ -301,23 +301,27 @@ public sealed class ComfyUiService : IDisposable
                 _ => "FLUX 3 Klein 与 Qwen-Image 2.1 均未就绪。",
             };
             message += birefnetReady ? " BiRefNet 已就绪。" : " BiRefNet 未就绪。";
+            var gpuName = "";
+            var vramTotal = 0d;
+            var vramFree = 0d;
             var gpuSummary = "GPU 信息不可用";
             if (root.TryGetProperty("gpu", out var gpu))
             {
-                var name = gpu.TryGetProperty("name", out var gpuName) ? gpuName.GetString() : null;
-                var total = gpu.TryGetProperty("vram_total_gb", out var totalValue) ? totalValue.GetDouble() : 0;
-                var free = gpu.TryGetProperty("vram_free_gb", out var freeValue) ? freeValue.GetDouble() : 0;
-                if (!string.IsNullOrWhiteSpace(name))
-                    gpuSummary = $"{name.Replace("cuda:0 ", "").Replace(" : cudaMallocAsync", "")} · {total:0.##} GB 显存 · {free:0.##} GB 可用";
+                gpuName = gpu.TryGetProperty("name", out var gpuNameValue)
+                    ? gpuNameValue.GetString() ?? ""
+                    : "";
+                vramTotal = gpu.TryGetProperty("vram_total_gb", out var totalValue) ? totalValue.GetDouble() : 0;
+                vramFree = gpu.TryGetProperty("vram_free_gb", out var freeValue) ? freeValue.GetDouble() : 0;
+                if (!string.IsNullOrWhiteSpace(gpuName))
+                    gpuSummary = $"{gpuName.Replace("cuda:0 ", "").Replace(" : cudaMallocAsync", "")} · {vramTotal:0.##} GB 显存 · {vramFree:0.##} GB 可用";
             }
-            return new BackendReadiness(fluxReady, qwenReady, birefnetReady, message, gpuSummary);
+            return new BackendReadiness(fluxReady, qwenReady, birefnetReady, message, gpuSummary, gpuName, vramTotal, vramFree);
         }
         catch
         {
             var detail = string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim();
-            return new BackendReadiness(false, false, false,
-                string.IsNullOrWhiteSpace(detail) ? $"后端检查失败，退出码 {process.ExitCode}。" : detail,
-                "GPU 信息不可用");
+            return BackendReadiness.Unavailable(
+                string.IsNullOrWhiteSpace(detail) ? $"后端检查失败，退出码 {process.ExitCode}。" : detail);
         }
     }
 

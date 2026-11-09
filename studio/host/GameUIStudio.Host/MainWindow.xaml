@@ -236,8 +236,29 @@
                                     <StackPanel>
                                         <TextBlock Text="运行设备" Foreground="{StaticResource MutedBrush}" FontSize="11" FontWeight="SemiBold"/>
                                         <TextBlock x:Name="GpuSummaryText" Text="等待 ComfyUI 启动" FontSize="15" FontWeight="SemiBold" Margin="0,7,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="模型后端" Foreground="{StaticResource MutedBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,17,0,0"/>
-                                        <TextBlock Text="FLUX 3 Klein + Qwen-Image 2.1" FontSize="14" Margin="0,5,0,0"/>
+                                        <TextBlock x:Name="GpuVramText" Text="" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
+
+                                        <TextBlock Text="模型后端" Foreground="{StaticResource MutedBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,16,0,0"/>
+                                        <StackPanel Margin="0,7,0,0">
+                                            <Grid Margin="0,0,0,5">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <Ellipse x:Name="PanelFluxDot" Width="6" Height="6" Fill="#B6BFCE" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                                <TextBlock Grid.Column="1" Text="FLUX 3 Klein" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock x:Name="PanelFluxText" Grid.Column="2" Text="未检查" FontSize="12" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <Grid Margin="0,0,0,5">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <Ellipse x:Name="PanelQwenDot" Width="6" Height="6" Fill="#B6BFCE" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                                <TextBlock Grid.Column="1" Text="Qwen-Image 2.1" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock x:Name="PanelQwenText" Grid.Column="2" Text="未检查" FontSize="12" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <Ellipse x:Name="PanelBirefnetDot" Width="6" Height="6" Fill="#B6BFCE" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                                <TextBlock Grid.Column="1" Text="BiRefNet" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock x:Name="PanelBirefnetText" Grid.Column="2" Text="未检查" FontSize="12" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
                             </Grid>

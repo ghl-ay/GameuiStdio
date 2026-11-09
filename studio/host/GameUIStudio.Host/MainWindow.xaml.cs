@@ -61,6 +61,9 @@ public partial class MainWindow : Window
     private bool _exitRequested;
     private bool _trayHintShown;
     private bool _trayUnavailable;
+    private ServiceStatus? _lastServiceStatus;
+    private BackendReadiness? _backendReadiness;
+    private bool _backendChecking;
     private int _pendingUiLogCount;
     private int _visibleLogLength;
     private string? _lanAddress;
@@ -75,7 +78,15 @@ public partial class MainWindow : Window
         _comfy.StatusChanged += status =>
         {
             if (Dispatcher.HasShutdownStarted) return;
-            Dispatcher.BeginInvoke(() => UpdateServiceStatus(status), DispatcherPriority.Background);
+            var wasHealthy = _lastServiceStatus is { Healthy: true };
+            Dispatcher.BeginInvoke(() =>
+            {
+                UpdateServiceStatus(status);
+
+                // 服务刚变成就绪时顺手探一次后端：否则概览页会一直停在「未检查」，
+                // 用户看到「正在运行」却配着三张「未检查」卡片，很割裂。
+                if (status.Healthy && !wasHealthy) _ = ProbeBackendsAsync(quiet: true);
+            }, DispatcherPriority.Background);
         };
         _logFlushTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
@@ -299,26 +310,8 @@ public partial class MainWindow : Window
 
     private async void QwenButton_Click(object sender, RoutedEventArgs e)
     {
-        try
-        {
-            ReadConfigFromUi();
-            QwenStatusText.Text = "正在检查 FLUX 3 / Qwen 2.1 / BiRefNet…";
-            var result = await _comfy.CheckBackendsAsync(_config.ComfyUiPort);
-            QwenStatusText.Text = result.Message;
-            SetReadiness(FluxReadinessText, result.FluxReady);
-            SetReadiness(QwenReadinessText, result.QwenReady);
-            SetReadiness(BirefnetReadinessText, result.BirefnetReady);
-            GpuSummaryText.Text = result.GpuSummary;
-            AppendLog(result.Message);
-        }
-        catch (Exception error)
-        {
-            QwenStatusText.Text = "后端检查失败";
-            SetReadiness(FluxReadinessText, false);
-            SetReadiness(QwenReadinessText, false);
-            SetReadiness(BirefnetReadinessText, false);
-            Error("后端检查失败", error);
-        }
+        ReadConfigFromUi();
+        await ProbeBackendsAsync(quiet: false);
     }
 
     private void CopyPromptButton_Click(object sender, RoutedEventArgs e)
@@ -718,18 +711,21 @@ public partial class MainWindow : Window
         var health = await _studioRunner.GetHealthAsync();
         if (health.Ok)
         {
-            var healthyBrush = new SolidColorBrush(Color.FromRgb(49, 88, 214));
-            SidebarStatusText.Text = "ComfyUI 可用";
+            // 走统一入口，不要再单独改这几个控件：否则头部徽章、左下角卡片
+            // 和概览大标题会各自显示不同的文案。
+            UpdateServiceStatus(new ServiceStatus(true, true, health.Message));
             SidebarEndpointText.Text = health.ComfyUrl;
-            StatusText.Text = health.Message;
-            SidebarStatusDot.Fill = healthyBrush;
-            StatusDot.Fill = healthyBrush;
         }
         return _studioServer.Url;
     }
 
     private void UpdateServiceStatus(ServiceStatus status)
     {
+        _lastServiceStatus = status;
+
+        // 服务停止时后端状态必然失效，清回「未检查」，避免残留上一次的 Ready。
+        if (!status.Running) _backendReadiness = null;
+
         StatusText.Text = status.Message;
         SidebarStatusText.Text = status.Message;
         OverviewHeadlineText.Text = status.Healthy ? "ComfyUI 正在运行" : status.Running ? "ComfyUI 正在启动" : "准备启动";
@@ -738,7 +734,125 @@ public partial class MainWindow : Window
         StatusDot.Fill = brush;
         SidebarStatusDot.Fill = brush;
         StatusBadge.Background = status.Healthy ? new SolidColorBrush(Color.FromRgb(234, 238, 255)) : status.Running ? new SolidColorBrush(Color.FromRgb(250, 242, 226)) : new SolidColorBrush(Color.FromRgb(237, 241, 248));
+
+        // 服务停了，后端探测结论也就作废了：清掉头部那行，否则会残留
+        // 「FLUX 3 Klein 与 Qwen-Image 2.1 均已就绪」这种过期信息。
+        if (!status.Running)
+        {
+            _backendReadiness = null;
+            QwenStatusText.Text = "后端状态未检查";
+            SetReadinessIdle(FluxReadinessText);
+            SetReadinessIdle(QwenReadinessText);
+            SetReadinessIdle(BirefnetReadinessText);
+        }
+
         UpdateEndpointLabels();
+        RefreshDevicePanel();
+    }
+
+    /// <summary>
+    /// 渲染「运行设备 / 模型后端」面板。
+    ///
+    /// 这里的关键是设备面板要跟着服务状态走：服务已经运行但还没探测过后端时，
+    /// 显示「检查中/未检查」而不是「等待 ComfyUI 启动」——后者只在服务确实没起来时才对。
+    /// 之前的实现把这两件事混在一处，于是出现过「ComfyUI 正在运行」和
+    /// 「等待 ComfyUI 启动」同时出现在屏幕上的矛盾画面。
+    /// </summary>
+    private void RefreshDevicePanel()
+    {
+        var service = _lastServiceStatus;
+
+        if (_backendReadiness is { Probed: true } readiness)
+        {
+            GpuSummaryText.Text = string.IsNullOrWhiteSpace(readiness.GpuName)
+                ? "GPU 信息不可用"
+                : CleanGpuName(readiness.GpuName);
+            GpuVramText.Text = readiness.VramTotalGb > 0
+                ? $"{readiness.VramTotalGb:0.##} GB 显存 · {readiness.VramFreeGb:0.##} GB 可用"
+                : "";
+
+            SetBackendRow(PanelFluxDot, PanelFluxText, readiness.FluxReady);
+            SetBackendRow(PanelQwenDot, PanelQwenText, readiness.QwenReady);
+            SetBackendRow(PanelBirefnetDot, PanelBirefnetText, readiness.BirefnetReady);
+            return;
+        }
+
+        // 没探测过：服务在跑就说明「还没检查」，没跑才是「等待启动」。
+        GpuSummaryText.Text = service is { Running: true }
+            ? (_backendChecking ? "正在读取设备信息…" : "尚未检查")
+            : "等待 ComfyUI 启动";
+        GpuVramText.Text = service is { Running: true } && !_backendChecking
+            ? "点「检查全部后端」读取显卡与模型状态"
+            : "";
+
+        var idleText = service is { Running: true } ? "未检查" : "—";
+        SetBackendRowIdle(PanelFluxDot, PanelFluxText, idleText);
+        SetBackendRowIdle(PanelQwenDot, PanelQwenText, idleText);
+        SetBackendRowIdle(PanelBirefnetDot, PanelBirefnetText, idleText);
+    }
+
+    private static string CleanGpuName(string name)
+        => name.Replace("cuda:0 ", "").Replace(" : cudaMallocAsync", "").Trim();
+
+    private static void SetBackendRow(System.Windows.Shapes.Ellipse dot, TextBlock text, bool ready)
+    {
+        dot.Fill = new SolidColorBrush(ready ? Color.FromRgb(47, 125, 98) : Color.FromRgb(200, 75, 86));
+        text.Text = ready ? "就绪" : "缺失";
+        text.Foreground = new SolidColorBrush(ready ? Color.FromRgb(47, 125, 98) : Color.FromRgb(200, 75, 86));
+    }
+
+    private static void SetBackendRowIdle(System.Windows.Shapes.Ellipse dot, TextBlock text, string label)
+    {
+        dot.Fill = new SolidColorBrush(Color.FromRgb(182, 191, 206));
+        text.Text = label;
+        text.Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133));
+    }
+
+    /// <summary>
+    /// 跑一次后端探测并刷新界面。服务刚就绪时自动调用，用户不必手动点按钮。
+    /// </summary>
+    private async Task ProbeBackendsAsync(bool quiet)
+    {
+        if (_backendChecking) return;
+        if (!_comfy.IsRunning)
+        {
+            if (!quiet) QwenStatusText.Text = "ComfyUI 未运行，无法检查后端。";
+            return;
+        }
+
+        _backendChecking = true;
+        try
+        {
+            QwenStatusText.Text = "正在检查 FLUX 3 / Qwen 2.1 / BiRefNet…";
+            RefreshDevicePanel();
+
+            var result = await _comfy.CheckBackendsAsync(_config.ComfyUiPort);
+            _backendReadiness = result;
+
+            QwenStatusText.Text = result.Message;
+            SetReadiness(FluxReadinessText, result.FluxReady);
+            SetReadiness(QwenReadinessText, result.QwenReady);
+            SetReadiness(BirefnetReadinessText, result.BirefnetReady);
+            RefreshDevicePanel();
+
+            if (!quiet) AppendLog(result.Message);
+        }
+        catch (Exception error)
+        {
+            _backendReadiness = null;
+            QwenStatusText.Text = "后端检查失败";
+            SetReadiness(FluxReadinessText, false);
+            SetReadiness(QwenReadinessText, false);
+            SetReadiness(BirefnetReadinessText, false);
+            RefreshDevicePanel();
+            if (!quiet) Error("后端检查失败", error);
+            else AppendLog($"后端自动检查失败: {error.Message}");
+        }
+        finally
+        {
+            _backendChecking = false;
+            SetButtonsForState(false);
+        }
     }
 
     private void UpdateEndpointLabels()
@@ -748,6 +862,10 @@ public partial class MainWindow : Window
             : "127.0.0.1";
         var endpoint = $"http://{host}:{_config.ComfyUiPort}";
         OverviewEndpointText.Text = endpoint;
+
+        // 左下角那行只负责显示地址，状态由 SidebarStatusText 表达。
+        // 之前这里在未运行时写死「ComfyUI 未运行」，会把上面更精确的状态文案
+        // （比如「ComfyUI 停止超时，仍在运行」）覆盖掉，两行自相矛盾。
         SidebarEndpointText.Text = _comfy.IsRunning ? endpoint : "ComfyUI 未运行";
     }
 
@@ -755,6 +873,12 @@ public partial class MainWindow : Window
     {
         target.Text = ready ? "Ready" : "不可用";
         target.Foreground = new SolidColorBrush(ready ? Color.FromRgb(49, 88, 214) : Color.FromRgb(200, 75, 86));
+    }
+
+    private static void SetReadinessIdle(TextBlock target)
+    {
+        target.Text = "未检查";
+        target.Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133));
     }
 
     private void OpenDataFolderButton_Click(object sender, RoutedEventArgs e) => OpenFolder(AppPaths.DataDirectory);

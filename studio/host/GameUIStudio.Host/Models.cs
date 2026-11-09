@@ -32,12 +32,30 @@ public sealed record ComfyUiInstallation(
 
 public sealed record ServiceStatus(bool Running, bool Healthy, string Message);
 
+/// <summary>
+/// 一次后端探测的结果。
+///
+/// 注意它和 <see cref="ServiceStatus"/> 是两件事：
+///   ServiceStatus  = ComfyUI 进程/HTTP 服务是否活着，由轮询自动更新
+///   BackendReadiness = 模型与节点是否齐备，需要真正跑一次探测脚本
+/// 两者的时机不同步，UI 上必须分开呈现，否则会出现「服务在运行、
+/// 设备面板却写着等待启动」这种自相矛盾的画面。
+/// </summary>
 public sealed record BackendReadiness(
     bool FluxReady,
     bool QwenReady,
     bool BirefnetReady,
     string Message,
-    string GpuSummary);
+    string GpuSummary,
+    string GpuName = "",
+    double VramTotalGb = 0,
+    double VramFreeGb = 0,
+    bool Probed = true)
+{
+    /// <summary>探测没跑成（服务未启动、脚本缺失、输出解析失败）时的占位结果。</summary>
+    public static BackendReadiness Unavailable(string message, string gpuSummary = "GPU 信息不可用")
+        => new(false, false, false, message, gpuSummary, Probed: false);
+}
 
 public sealed class CatalogDocument
 {
