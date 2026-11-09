@@ -5,9 +5,27 @@ namespace GameUIStudio.Host;
 public static class AppPaths
 {
     public static string BaseDirectory => AppContext.BaseDirectory;
-    public static string DataDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "GameUIStudio");
+    // 数据目录解析顺序：
+    //   1. 环境变量 GAMEUI_DATA_DIR（调试/临时指定）
+    //   2. 程序目录下的 data\ 子目录（便携模式，打包版自带）
+    //   3. %LOCALAPPDATA%\GameUIStudio（默认）
+    // 之所以支持前两种：%LOCALAPPDATA%\GameUIStudio 一旦被高完整性进程（提权运行）写过，
+    // 普通权限启动就会在保存 config.json 时被拒绝并直接崩溃。
+    public static string DataDirectory
+    {
+        get
+        {
+            var overridden = Environment.GetEnvironmentVariable("GAMEUI_DATA_DIR");
+            if (!string.IsNullOrWhiteSpace(overridden)) return overridden;
+
+            var portable = Path.Combine(BaseDirectory, "data");
+            if (Directory.Exists(portable)) return portable;
+
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "GameUIStudio");
+        }
+    }
     public static string ConfigPath => Path.Combine(DataDirectory, "config.json");
     public static string LogsDirectory => Path.Combine(DataDirectory, "logs");
     public static string ToolsDirectory => Path.Combine(BaseDirectory, "Tools");
