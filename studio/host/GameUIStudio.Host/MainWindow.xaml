@@ -1,27 +1,35 @@
 <Window x:Class="GameUIStudio.Host.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Game UI Studio" Height="900" Width="1520" MinHeight="760" MinWidth="1120" WindowStartupLocation="CenterScreen"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="Game UI Studio" Height="900" Width="1520" MinHeight="760" MinWidth="1280"
+        WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize"
         Icon="Assets/app.ico"
-        Background="#EFEDE7" Foreground="#172126"
-        FontFamily="Microsoft YaHei UI, Segoe UI"
+        Background="#ECECEC" Foreground="#161616"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
         FontSize="14"
-        Loaded="Window_Loaded" Closing="Window_Closing">
+        Loaded="Window_Loaded" Closing="Window_Closing" Activated="Window_Activated" StateChanged="Window_StateChanged" SizeChanged="Window_SizeChanged">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="44" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
     <Window.Resources>
-        <SolidColorBrush x:Key="InkBrush" Color="#172126"/>
-        <SolidColorBrush x:Key="MutedBrush" Color="#687476"/>
-        <SolidColorBrush x:Key="PaperBrush" Color="#FBFAF6"/>
-        <SolidColorBrush x:Key="LineBrush" Color="#D9D4C9"/>
-        <SolidColorBrush x:Key="AccentBrush" Color="#315BE3"/>
-        <SolidColorBrush x:Key="GoldBrush" Color="#F0AA45"/>
-        <SolidColorBrush x:Key="SuccessBrush" Color="#27886D"/>
-        <SolidColorBrush x:Key="WarningBrush" Color="#A66A24"/>
-        <SolidColorBrush x:Key="DangerBrush" Color="#C84B56"/>
+        <SolidColorBrush x:Key="InkBrush" Color="#161616"/>
+        <SolidColorBrush x:Key="MutedBrush" Color="#5A5A5A"/>
+        <SolidColorBrush x:Key="Muted2Brush" Color="#6F6F6F"/>
+        <SolidColorBrush x:Key="PaperBrush" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="ChromeBrush" Color="#F6F6F6"/>
+        <SolidColorBrush x:Key="LineBrush" Color="#EAEAEA"/>
+        <SolidColorBrush x:Key="Line2Brush" Color="#DCDCDC"/>
+        <SolidColorBrush x:Key="AccentBrush" Color="#161616"/>
+        <SolidColorBrush x:Key="GoldBrush" Color="#161616"/>
+        <SolidColorBrush x:Key="SuccessBrush" Color="#2F7A55"/>
+        <SolidColorBrush x:Key="WarningBrush" Color="#96690F"/>
+        <SolidColorBrush x:Key="DangerBrush" Color="#B03A2E"/>
 
         <Style TargetType="TextBox">
-            <Setter Property="Padding" Value="12,9"/>
+            <Setter Property="Padding" Value="11,8"/>
             <Setter Property="Margin" Value="0,4,0,0"/>
-            <Setter Property="MinHeight" Value="40"/>
+            <Setter Property="MinHeight" Value="38"/>
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
@@ -30,32 +38,32 @@
             <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
         <Style TargetType="ComboBox">
-            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="Padding" Value="9,6"/>
             <Setter Property="Margin" Value="0,4,0,0"/>
-            <Setter Property="MinHeight" Value="40"/>
+            <Setter Property="MinHeight" Value="38"/>
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
             <Setter Property="Background" Value="#FFFFFF"/>
         </Style>
         <Style TargetType="Button">
-            <Setter Property="Padding" Value="16,9"/>
-            <Setter Property="Margin" Value="0,4,9,4"/>
-            <Setter Property="MinHeight" Value="40"/>
+            <Setter Property="Padding" Value="15,8"/>
+            <Setter Property="Margin" Value="0,4,8,4"/>
+            <Setter Property="MinHeight" Value="36"/>
             <Setter Property="FontSize" Value="13.5"/>
             <Setter Property="Background" Value="#FFFFFF"/>
             <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line2Brush}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                        <Border x:Name="ButtonBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ButtonBorder" Property="Opacity" Value="0.86"/></Trigger>
-                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="ButtonBorder" Property="Opacity" Value="0.72"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ButtonBorder" Property="Background" Value="#F7F7F7"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="ButtonBorder" Property="Opacity" Value="0.75"/></Trigger>
                             <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ButtonBorder" Property="Opacity" Value="0.42"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -63,33 +71,125 @@
             </Setter>
         </Style>
         <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{StaticResource GoldBrush}"/>
-            <Setter Property="Foreground" Value="#172126"/>
-            <Setter Property="BorderBrush" Value="{StaticResource GoldBrush}"/>
+            <Setter Property="Background" Value="#161616"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#161616"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="17,9"/>
         </Style>
-        <Style x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="#12FFFFFF"/>
-            <Setter Property="Foreground" Value="#D9E2E1"/>
-            <Setter Property="BorderBrush" Value="#2EFFFFFF"/>
+        <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="#FFFFFF"/>
+            <Setter Property="Foreground" Value="#4F4F4F"/>
+            <Setter Property="BorderBrush" Value="#DCDCDC"/>
         </Style>
         <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
             <Setter Property="BorderBrush" Value="#E2C0C5"/>
         </Style>
+        <Style x:Key="IconButton" TargetType="Button">
+            <Setter Property="Width" Value="32"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="#666666"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="IconBorder" Background="{TemplateBinding Background}" CornerRadius="7">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="IconBorder" Property="Background" Value="#EFEFEF"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="IconBorder" Property="Opacity" Value="0.65"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="CaptionButton" TargetType="Button">
+            <Setter Property="Width" Value="46"/>
+            <Setter Property="Height" Value="44"/>
+            <Setter Property="MinHeight" Value="44"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#4A4A4A"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="CapBorder" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="CapBorder" Property="Background" Value="#E8E8E8"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="CapBorder" Property="Opacity" Value="0.72"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="CloseCaptionButton" TargetType="Button" BasedOn="{StaticResource CaptionButton}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="CapBorder" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="CapBorder" Property="Background" Value="#C42B1C"/><Setter Property="Foreground" Value="#FFFFFF"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="CapBorder" Property="Opacity" Value="0.72"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="NavButton" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#4F4F4F"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Margin" Value="0,1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="NavBorder" Height="36" Padding="10,0" CornerRadius="8" Background="Transparent" BorderThickness="1" BorderBrush="Transparent">
+                            <ContentPresenter VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="NavBorder" Property="Background" Value="#EDEDED"/></Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="NavBorder" Property="Background" Value="#FFFFFF"/>
+                                <Setter TargetName="NavBorder" Property="BorderBrush" Value="#E6E6E6"/>
+                                <Setter Property="Foreground" Value="#161616"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="NavIcon" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe Fluent Icons"/>
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="Width" Value="25"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Opacity" Value="0.78"/>
+        </Style>
         <Style x:Key="Card" TargetType="Border">
             <Setter Property="Background" Value="{StaticResource PaperBrush}"/>
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="18"/>
-            <Setter Property="Padding" Value="22"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="20"/>
             <Setter Property="Margin" Value="0,0,0,16"/>
-            <Setter Property="Effect">
-                <Setter.Value><DropShadowEffect Color="#263334" BlurRadius="20" ShadowDepth="2" Opacity="0.07"/></Setter.Value>
-            </Setter>
         </Style>
         <Style x:Key="Label" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
             <Setter Property="Margin" Value="0,8,0,0"/>
@@ -100,315 +200,241 @@
             <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
         <Style x:Key="SectionTitle" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="Georgia, Microsoft YaHei UI"/>
-            <Setter Property="FontSize" Value="25"/>
+            <Setter Property="FontFamily" Value="Segoe UI Variable Display, Microsoft YaHei UI"/>
+            <Setter Property="FontSize" Value="24"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
         </Style>
-        <Style x:Key="NavButton" TargetType="RadioButton">
-            <Setter Property="Foreground" Value="#A9BABD"/>
-            <Setter Property="FontSize" Value="14"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Margin" Value="0,2"/>
+        <Style x:Key="Pill" TargetType="Border">
+            <Setter Property="CornerRadius" Value="999"/>
+            <Setter Property="Padding" Value="11,5"/>
+            <Setter Property="Background" Value="#F4F4F4"/>
+        </Style>
+        <Style x:Key="RecentRowButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
-                    <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="NavBorder" Padding="12,10" CornerRadius="10" Background="Transparent" BorderThickness="3,0,0,0" BorderBrush="Transparent">
-                            <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"/>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="RecentBorder" Background="{TemplateBinding Background}" BorderBrush="#F0F0F0" BorderThickness="0,1,0,0" Padding="0,10">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="NavBorder" Property="Background" Value="#1B2C32"/></Trigger>
-                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="NavBorder" Property="Background" Value="#22343B"/><Setter TargetName="NavBorder" Property="BorderBrush" Value="#F0AA45"/><Setter Property="Foreground" Value="#FFFFFF"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="RecentBorder" Property="Background" Value="#F8F8F8"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="RecentBorder" Property="Opacity" Value="0.7"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="RecentBorder" Property="Opacity" Value="0.45"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
-        <Style x:Key="NavIcon" TargetType="TextBlock">
-            <Setter Property="FontFamily" Value="Segoe Fluent Icons"/>
-            <Setter Property="FontSize" Value="18"/>
-            <Setter Property="Width" Value="28"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-        <Style x:Key="Pill" TargetType="Border">
-            <Setter Property="CornerRadius" Value="999"/>
-            <Setter Property="Padding" Value="13,7"/>
-            <Setter Property="Background" Value="#EDF1F5"/>
-        </Style>
-        <Style x:Key="EntryCardButton" TargetType="Button">
-            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
-            <Setter Property="Background" Value="#FBFAF6"/>
+        <Style x:Key="EntryActionButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="0"/>
             <Setter Property="Margin" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="EntryBorder" Background="{TemplateBinding Background}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="18" Padding="22">
-                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+                        <Border x:Name="ActionBorder" Background="{TemplateBinding Background}" CornerRadius="9" Padding="12,10">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="EntryBorder" Property="Background" Value="#FFFFFF"/><Setter TargetName="EntryBorder" Property="BorderBrush" Value="#BFC8C3"/></Trigger>
-                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="EntryBorder" Property="Opacity" Value="0.86"/></Trigger>
-                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="EntryBorder" Property="Opacity" Value="0.45"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ActionBorder" Property="Background" Value="#F7F7F7"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="ActionBorder" Property="Opacity" Value="0.7"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ActionBorder" Property="Opacity" Value="0.45"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
     </Window.Resources>
-
-    <Grid>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="220"/>
-            <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
-
-        <Border Grid.Column="0" CornerRadius="0,24,24,0" Background="#111D23">
-            <Grid Margin="18,24,18,18">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-
-                <StackPanel Orientation="Horizontal" Margin="7,0,0,28">
-                    <Border Width="46" Height="46" CornerRadius="14" Background="#F0AA45" Margin="0,0,12,0">
-                        <TextBlock Text="G" FontFamily="Georgia" FontSize="29" FontWeight="Black" Foreground="#172126" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="GAME UI" Foreground="#D5E1DD" FontFamily="Consolas" FontWeight="Bold" FontSize="12"/>
-                        <TextBlock Text="Studio" Foreground="White" FontFamily="Georgia" FontSize="27" Margin="0,2,0,0"/>
-                    </StackPanel>
-                </StackPanel>
-
-                <StackPanel Grid.Row="1">
-                    <TextBlock Text="工作区" Foreground="#81959A" FontSize="12" FontWeight="SemiBold" Margin="12,6,0,8"/>
-                    <RadioButton x:Name="NavOverview" GroupName="Navigation" IsChecked="True" Tag="overview" Checked="Nav_Checked" Style="{StaticResource NavButton}">
-                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8A5;" Style="{StaticResource NavIcon}"/><TextBlock Text="AI 创作" VerticalAlignment="Center"/></StackPanel>
-                    </RadioButton>
-                    <RadioButton x:Name="NavStudio" GroupName="Navigation" Tag="studio" Checked="Nav_Checked" Style="{StaticResource NavButton}">
-                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7FC;" Style="{StaticResource NavIcon}"/><TextBlock Text="创作台" VerticalAlignment="Center"/></StackPanel>
-                    </RadioButton>
-                    <RadioButton x:Name="NavLogs" GroupName="Navigation" Tag="logs" Checked="Nav_Checked" Style="{StaticResource NavButton}">
-                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" Style="{StaticResource NavIcon}"/><TextBlock Text="运行日志" VerticalAlignment="Center"/></StackPanel>
-                    </RadioButton>
-
-                    <TextBlock Text="连接与维护" Foreground="#81959A" FontSize="12" FontWeight="SemiBold" Margin="12,24,0,8"/>
-                    <RadioButton x:Name="NavClient" GroupName="Navigation" Tag="client" Checked="Nav_Checked" Style="{StaticResource NavButton}">
-                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C8;" Style="{StaticResource NavIcon}"/><TextBlock Text="集成与客户端" VerticalAlignment="Center"/></StackPanel>
-                    </RadioButton>
-                    <RadioButton x:Name="NavMcp" GroupName="Navigation" Tag="mcp" Checked="Nav_Checked" Style="{StaticResource NavButton}">
-                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE968;" Style="{StaticResource NavIcon}"/><TextBlock Text="MCP 服务" VerticalAlignment="Center"/></StackPanel>
-                    </RadioButton>
-                    <RadioButton x:Name="NavComfy" GroupName="Navigation" Tag="comfy" Checked="Nav_Checked" Style="{StaticResource NavButton}">
-                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE950;" Style="{StaticResource NavIcon}"/><TextBlock Text="ComfyUI" VerticalAlignment="Center"/></StackPanel>
-                    </RadioButton>
-                </StackPanel>
-
-                <Grid Grid.Row="2" Margin="0,18,0,0">
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <RadioButton x:Name="NavSettings" GroupName="Navigation" Tag="settings" Checked="Nav_Checked" Style="{StaticResource NavButton}">
-                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE713;" Style="{StaticResource NavIcon}"/><TextBlock Text="设置" VerticalAlignment="Center"/></StackPanel>
-                    </RadioButton>
-                    <Button x:Name="ExitButton" Grid.Row="1" Content="退出程序" Click="ExitButton_Click" Background="Transparent" BorderThickness="0" Foreground="#D99DA2" HorizontalContentAlignment="Left" Padding="14,9" ToolTipService.ToolTip="彻底关闭启动器、创作台服务和 ComfyUI 子进程"/>
-                    <TextBlock Grid.Row="2" Text="LOCAL BUILD  ·  v0.2.0" Foreground="#6C8187" FontFamily="Consolas" FontSize="11" Margin="14,8,0,0"/>
-                </Grid>
-            </Grid>
-        </Border>
-
-        <Grid Grid.Column="1" Margin="32,24,34,20">
+    <Border x:Name="WindowFrame" Background="#FCFCFC" BorderBrush="#E2E2E2" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+        <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="44"/>
                 <RowDefinition Height="*"/>
+                <RowDefinition Height="26"/>
             </Grid.RowDefinitions>
 
-            <Grid x:Name="PageHeaderPanel" Grid.Row="0" Margin="2,0,2,20">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel>
-                    <TextBlock x:Name="PageTitleText" Text="AI 创作" FontFamily="Georgia, Microsoft YaHei UI" FontSize="34" Foreground="{StaticResource InkBrush}"/>
-                    <TextBlock x:Name="PageSubtitleText" Text="Studio 已在后台自动准备完成。" Foreground="{StaticResource MutedBrush}" FontSize="14" Margin="0,6,0,0"/>
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Border x:Name="StatusBadge" Style="{StaticResource Pill}" Background="#EDF1F5" Margin="0,0,10,0">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#8B98AE" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="StatusText" Text="正在准备" Foreground="{StaticResource InkBrush}" FontWeight="SemiBold" FontSize="13"/>
-                        </StackPanel>
-                    </Border>
-                    <Button x:Name="QwenButton" Content="检查环境" Click="QwenButton_Click"/>
-                </StackPanel>
-            </Grid>
+            <Border x:Name="TitleBar" Grid.Row="0" Background="#F6F6F6" BorderBrush="#EAEAEA" BorderThickness="0,0,0,1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,14,0">
+                        <Border Width="19" Height="19" CornerRadius="5" Background="#161616" Margin="0,0,9,0">
+                            <TextBlock Text="G" Foreground="#FFFFFF" FontFamily="Georgia" FontWeight="Bold" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock Text="Game UI Studio" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <Border Grid.Column="1" Width="1" Height="14" Background="#DCDCDC" VerticalAlignment="Center"/>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                        <Ellipse Width="5" Height="5" Fill="#B4B4B4" Margin="0,0,8,0"/>
+                        <TextBlock x:Name="TitleProjectText" Text="未命名项目" Foreground="#5A5A5A" FontSize="12.5" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TitleWindowSizeText" Text="1520 × 900" Foreground="#8A8A8A" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Orientation="Horizontal">
+                        <Button x:Name="MinimizeButton" Style="{StaticResource CaptionButton}" Content="—" Click="MinimizeButton_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                        <Button x:Name="MaximizeButton" Style="{StaticResource CaptionButton}" Content="□" Click="MaximizeButton_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                        <Button x:Name="CloseButton" Style="{StaticResource CloseCaptionButton}" Content="✕" Click="CloseButton_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
 
             <Grid Grid.Row="1">
-                <ScrollViewer x:Name="OverviewPanel" VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <Border Height="380" CornerRadius="26" Background="#16262D" ClipToBounds="True" Margin="0,0,0,0">
-                            <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="360"/></Grid.ColumnDefinitions>
-                                <StackPanel Margin="43,34,36,24">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Border Width="34" Height="1" Background="{StaticResource GoldBrush}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                        <TextBlock x:Name="HeroKickerText" Text="AUTO START" Foreground="#9CAFB2" FontSize="12" FontWeight="Bold"/>
-                                    </StackPanel>
-                                    <TextBlock FontFamily="Georgia, Microsoft YaHei UI" FontSize="54" Foreground="White" TextWrapping="Wrap" LineHeight="60" Margin="0,16,0,0">现在开始，<LineBreak/><Run Foreground="#FFC36E">做一张游戏界面。</Run></TextBlock>
-                                    <TextBlock Text="所有服务会在后台自动准备。进入创作台生成整屏 UI、拆解组件，或直接用图像工具精修素材。" Foreground="#AABABC" FontSize="15" LineHeight="25" TextWrapping="Wrap" MaxWidth="680" Margin="0,14,0,0"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
-                                        <Button x:Name="HeroOpenStudioButton" Content="进入 AI 创作台" Style="{StaticResource PrimaryButton}" Click="OpenStudioButton_Click" MinWidth="190" Height="50" Margin="0,0,12,0"/>
-                                        <Button x:Name="OpenButton" Content="打开 ComfyUI" Style="{StaticResource GhostButton}" Click="OpenButton_Click" Height="50" Margin="0,0,10,0"/>
-                                        <Button x:Name="StartButton" Content="启动服务" Style="{StaticResource PrimaryButton}" Click="StartButton_Click" Visibility="Collapsed" Height="50"/>
-                                    </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
-                                        <Ellipse Width="7" Height="7" Fill="#70D2B1" Margin="0,0,9,0" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="HeroRuntimeText" Text="正在自动启动 ComfyUI…" Foreground="#7F9497" FontSize="13" TextWrapping="Wrap"/>
-                                    </StackPanel>
-                                </StackPanel>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="216"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
 
-                                <Border Grid.Column="1" Background="#1A2F36" BorderBrush="#2A4148" BorderThickness="1,0,0,0" Padding="24,22,22,18">
-                                    <StackPanel>
-                                        <TextBlock Text="SYSTEM SIGNAL" Foreground="#8EA2A5" FontSize="12" FontWeight="Bold"/>
-                                        <Grid Margin="0,17,0,0">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                            <TextBlock x:Name="OverviewHeadlineText" Text="正在启动" FontFamily="Georgia, Microsoft YaHei UI" FontSize="28" Foreground="#7BD9B8"/>
-                                            <TextBlock x:Name="BackendScoreText" Grid.Column="1" Text="0 / 5" Foreground="#6D8587" FontFamily="Consolas" FontSize="13" VerticalAlignment="Bottom" Margin="0,0,0,3"/>
-                                        </Grid>
-                                        <TextBlock x:Name="QwenStatusText" Text="正在等待 ComfyUI 服务就绪…" Foreground="#8FA2A5" FontSize="12.5" LineHeight="19" TextWrapping="Wrap" MaxHeight="38" TextTrimming="CharacterEllipsis" Margin="0,7,0,0"/>
+                <Border Grid.Column="0" Background="#F6F6F6" BorderBrush="#EAEAEA" BorderThickness="0,0,1,0">
+                    <Grid Margin="10,14,10,10">
+                        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <StackPanel Grid.Row="0">
+                            <TextBlock Text="创作" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Margin="10,4,0,7"/>
+                            <RadioButton x:Name="NavOverview" GroupName="Navigation" IsChecked="True" Tag="overview" Checked="Nav_Checked" Style="{StaticResource NavButton}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7FC;" Style="{StaticResource NavIcon}"/><TextBlock Text="创作台" VerticalAlignment="Center"/></StackPanel>
+                            </RadioButton>
+                            <TextBlock Text="运行" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Margin="10,20,0,7"/>
+                            <RadioButton x:Name="NavLogs" GroupName="Navigation" Tag="logs" Checked="Nav_Checked" Style="{StaticResource NavButton}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" Style="{StaticResource NavIcon}"/><TextBlock Text="运行日志" VerticalAlignment="Center"/></StackPanel>
+                            </RadioButton>
+                            <TextBlock Text="连接" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Margin="10,20,0,7"/>
+                            <RadioButton x:Name="NavClient" GroupName="Navigation" Tag="client" Checked="Nav_Checked" Style="{StaticResource NavButton}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C8;" Style="{StaticResource NavIcon}"/><TextBlock Text="集成与客户端" VerticalAlignment="Center"/></StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="NavMcp" GroupName="Navigation" Tag="mcp" Checked="Nav_Checked" Style="{StaticResource NavButton}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE968;" Style="{StaticResource NavIcon}"/><TextBlock Text="MCP 服务" VerticalAlignment="Center"/></StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="NavComfy" GroupName="Navigation" Tag="comfy" Checked="Nav_Checked" Style="{StaticResource NavButton}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE950;" Style="{StaticResource NavIcon}"/><TextBlock Text="ComfyUI" VerticalAlignment="Center"/></StackPanel>
+                            </RadioButton>
+                        </StackPanel>
+                        <StackPanel Grid.Row="1">
+                            <Border Height="1" Background="#EAEAEA" Margin="10,0,10,8"/>
+                            <RadioButton x:Name="NavSettings" GroupName="Navigation" Tag="settings" Checked="Nav_Checked" Style="{StaticResource NavButton}">
+                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE713;" Style="{StaticResource NavIcon}"/><TextBlock Text="设置" VerticalAlignment="Center"/></StackPanel>
+                            </RadioButton>
+                            <Button x:Name="ExitButton" Content="退出程序" Click="ExitButton_Click" Style="{StaticResource SecondaryButton}" Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Center" Padding="12,7" Foreground="#8B4448" FontSize="12" Margin="0,3,0,0" ToolTipService.ToolTip="彻底关闭启动器、创作台服务和 ComfyUI 子进程"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
 
-                                        <StackPanel Margin="0,10,0,0">
-                                            <Grid Height="32">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                <Ellipse x:Name="ComfySignalDot" Width="7" Height="7" Fill="#B6BFCE" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                                <TextBlock Grid.Column="1" Text="ComfyUI" Foreground="#C2CECD" FontSize="14" VerticalAlignment="Center"/>
-                                                <TextBlock x:Name="ComfySignalText" Grid.Column="2" Text="OFFLINE" Foreground="#708588" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center"/>
-                                            </Grid>
-                                            <Border Height="1" Background="#2A4148"/>
-                                            <Grid Height="32">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                <Ellipse x:Name="PanelFluxDot" Width="7" Height="7" Fill="#B6BFCE" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                                <TextBlock Grid.Column="1" Text="FLUX 3 Klein" Foreground="#C2CECD" FontSize="14" VerticalAlignment="Center"/>
-                                                <TextBlock x:Name="PanelFluxText" Grid.Column="2" Text="—" Foreground="#708588" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center"/>
-                                            </Grid>
-                                            <Border Height="1" Background="#2A4148"/>
-                                            <Grid Height="32">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                <Ellipse x:Name="PanelQwenDot" Width="7" Height="7" Fill="#B6BFCE" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                                <TextBlock Grid.Column="1" Text="Qwen-Image 2.1" Foreground="#C2CECD" FontSize="14" VerticalAlignment="Center"/>
-                                                <TextBlock x:Name="PanelQwenText" Grid.Column="2" Text="—" Foreground="#708588" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center"/>
-                                            </Grid>
-                                            <Border Height="1" Background="#2A4148"/>
-                                            <Grid Height="32">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                <Ellipse x:Name="PanelMossDot" Width="7" Height="7" Fill="#B6BFCE" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                                <TextBlock Grid.Column="1" Text="MOSS-Image" Foreground="#C2CECD" FontSize="14" VerticalAlignment="Center"/>
-                                                <TextBlock x:Name="PanelMossText" Grid.Column="2" Text="—" Foreground="#708588" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center"/>
-                                            </Grid>
-                                            <Border Height="1" Background="#2A4148"/>
-                                            <Grid Height="32">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                <Ellipse x:Name="PanelBirefnetDot" Width="7" Height="7" Fill="#B6BFCE" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                                <TextBlock Grid.Column="1" Text="BiRefNet" Foreground="#C2CECD" FontSize="14" VerticalAlignment="Center"/>
-                                                <TextBlock x:Name="PanelBirefnetText" Grid.Column="2" Text="—" Foreground="#708588" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center"/>
-                                            </Grid>
-                                            <Border Height="1" Background="#2A4148"/>
-                                        </StackPanel>
+                <Grid Grid.Column="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition x:Name="EnvironmentColumn" Width="320"/>
+                    </Grid.ColumnDefinitions>
 
-                                        <StackPanel Margin="0,10,0,0">
-                                            <TextBlock Text="运行设备" Foreground="#8EA2A5" FontSize="11.5" FontWeight="SemiBold"/>
-                                            <TextBlock x:Name="GpuSummaryText" Text="正在读取设备信息…" Foreground="#D5DFDD" FontSize="12.5" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,5,0,0"/>
-                                            <TextBlock x:Name="GpuVramText" Text="" Foreground="#72878A" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
-                                        </StackPanel>
-
-                                        <Grid Margin="0,10,0,0">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                            <TextBlock Text="LOCAL ENDPOINT" Foreground="#708588" FontSize="11.5"/>
-                                            <TextBlock x:Name="OverviewEndpointText" Grid.Column="1" Text="http://127.0.0.1:8188" Foreground="#708588" FontFamily="Consolas" FontSize="11.5"/>
-                                        </Grid>
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
-                        </Border>
-                        <Grid Margin="2,18,2,11">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Grid x:Name="PageHost" Grid.Column="0" Margin="34,30,0,24">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <Grid x:Name="PageHeaderPanel" Grid.Row="0" Margin="0,0,0,22">
                             <StackPanel>
-                                <TextBlock Text="选择入口" FontFamily="Georgia, Microsoft YaHei UI" FontSize="25" Foreground="{StaticResource InkBrush}"/>
-                                <TextBlock Text="从正在做的事情开始，而不是从启动器开始。" Foreground="{StaticResource MutedBrush}" FontSize="13.5" Margin="0,7,0,0"/>
+                                <TextBlock x:Name="PageTitleText" Text="创作台" FontFamily="Segoe UI Variable Display, Microsoft YaHei UI" FontSize="30" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}"/>
+                                <TextBlock x:Name="PageSubtitleText" Text="正在准备本地创作环境。" Foreground="{StaticResource MutedBrush}" FontSize="14" Margin="0,7,0,0" TextWrapping="Wrap"/>
                             </StackPanel>
-                            <TextBlock Grid.Column="1" Text="所有入口均连接真实本地服务" Foreground="#8C9695" FontSize="12" VerticalAlignment="Bottom" Margin="0,0,2,3"/>
                         </Grid>
 
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="1*"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="1*"/>
-                            </Grid.ColumnDefinitions>
-
-                            <Button x:Name="EntryCreateButton" Grid.Column="0" Style="{StaticResource EntryCardButton}" Click="OpenStudioButton_Click" Margin="0,0,8,0">
-                                <Grid>
-                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <Border Width="43" Height="43" CornerRadius="12" Background="#E9EDFF" HorizontalAlignment="Left">
-                                            <TextBlock Text="&#xE7FC;" FontFamily="Segoe Fluent Icons" FontSize="20" Foreground="#315BE3" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <TextBlock Grid.Column="1" Text="01" Foreground="#A5ACA8" FontFamily="Consolas" FontSize="12" VerticalAlignment="Top"/>
-                                    </Grid>
-                                    <TextBlock Grid.Row="1" Text="生成整屏 UI" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}" Margin="0,19,0,0"/>
-                                    <TextBlock Grid.Row="2" Text="用 FLUX 3 Klein 从描述或参考图生成完整游戏界面。" Foreground="#74807F" FontSize="14" LineHeight="24" TextWrapping="Wrap" Margin="0,8,0,0"/>
-                                    <Border Grid.Row="4" BorderBrush="#E8E3D9" BorderThickness="0,1,0,0" Padding="0,13,0,0" Margin="0,17,0,0">
-                                        <Grid><TextBlock Text="新建页面" Foreground="#586665" FontSize="13" FontWeight="SemiBold"/><TextBlock Text="→" Foreground="#87918F" FontSize="16" HorizontalAlignment="Right"/></Grid>
+                        <Grid Grid.Row="1">
+                            <ScrollViewer x:Name="OverviewPanel" VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <Border Background="#FFFFFF" BorderBrush="#EAEAEA" BorderThickness="1" CornerRadius="12" Height="226" ClipToBounds="True">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="1.4*"/><ColumnDefinition Width="1*"/></Grid.ColumnDefinitions>
+                                            <Grid Grid.Column="0" Margin="24,22,26,20">
+                                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                                <StackPanel>
+                                                    <TextBlock Text="主要入口" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="10.5"/>
+                                                    <TextBlock Text="生成整屏 UI" FontFamily="Segoe UI Variable Display, Microsoft YaHei UI" FontSize="21" FontWeight="SemiBold" Foreground="#161616" Margin="0,7,0,0"/>
+                                                    <TextBlock Text="按参考风格生成完整的游戏界面，再拆解为可编辑组件。" Foreground="#5A5A5A" FontSize="14" LineHeight="21" TextWrapping="Wrap" Margin="0,6,0,0" MaxWidth="430"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Row="2">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Button x:Name="HeroOpenStudioButton" Content="进入创作台  →" Style="{StaticResource PrimaryButton}" Click="OpenStudioButton_Click" Height="38" MinWidth="146" Margin="0,0,10,0"/>
+                                                        <Button x:Name="LoadReferenceButton" Content="载入参考图" Style="{StaticResource SecondaryButton}" Click="LoadReferenceButton_Click" Height="38" MinWidth="120"/>
+                                                    </StackPanel>
+                                                    <TextBlock x:Name="StartMetaText" Text="正在读取本地环境…" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" TextWrapping="Wrap" Margin="0,12,0,0"/>
+                                                </StackPanel>
+                                            </Grid>
+                                            <Border Grid.Column="1" BorderBrush="#EAEAEA" BorderThickness="1,0,0,0">
+                                                <StackPanel Margin="12,10,12,10">
+                                                    <Button x:Name="EntryDecomposeButton" Style="{StaticResource EntryActionButton}" Click="OpenStudioButton_Click">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                            <Border Width="28" Height="28" CornerRadius="7" Background="#F4F4F4"><TextBlock Text="▦" FontSize="15" Foreground="#5A5A5A" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                                                            <StackPanel Grid.Column="1" Margin="8,0,8,0"><TextBlock Text="拆解参考图" Foreground="#161616" FontSize="14" FontWeight="SemiBold"/><TextBlock Text="拆出按钮、图标与面板，输出独立组件" Foreground="#6F6F6F" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/></StackPanel>
+                                                            <TextBlock Grid.Column="2" Text="›" Foreground="#8A8A8A" FontSize="20" VerticalAlignment="Center"/>
+                                                        </Grid>
+                                                    </Button>
+                                                    <Border Height="1" Background="#F0F0F0" Margin="12,4"/>
+                                                    <Button x:Name="EntryToolsButton" Style="{StaticResource EntryActionButton}" Click="OpenStudioButton_Click">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                            <Border Width="28" Height="28" CornerRadius="7" Background="#F4F4F4"><TextBlock Text="✦" FontSize="15" Foreground="#5A5A5A" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                                                            <StackPanel Grid.Column="1" Margin="8,0,8,0"><TextBlock Text="精修图像素材" Foreground="#161616" FontSize="14" FontWeight="SemiBold"/><TextBlock Text="抠图、放大、改色、多参考图合成" Foreground="#6F6F6F" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/></StackPanel>
+                                                            <TextBlock Grid.Column="2" Text="›" Foreground="#8A8A8A" FontSize="20" VerticalAlignment="Center"/>
+                                                        </Grid>
+                                                    </Button>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
                                     </Border>
-                                </Grid>
-                            </Button>
-
-                            <Button x:Name="EntryDecomposeButton" Grid.Column="1" Style="{StaticResource EntryCardButton}" Click="OpenStudioButton_Click" Margin="8,0">
-                                <Grid>
-                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <Border Width="43" Height="43" CornerRadius="12" Background="#FBF0DD" HorizontalAlignment="Left">
-                                            <TextBlock Text="&#xE8B9;" FontFamily="Segoe Fluent Icons" FontSize="20" Foreground="#AA6C1E" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <TextBlock Grid.Column="1" Text="02" Foreground="#A5ACA8" FontFamily="Consolas" FontSize="12" VerticalAlignment="Top"/>
-                                    </Grid>
-                                    <TextBlock Grid.Row="1" Text="拆解参考图" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}" Margin="0,19,0,0"/>
-                                    <TextBlock Grid.Row="2" Text="上传界面截图，拆成可复用的按钮、图标与面板素材。" Foreground="#74807F" FontSize="14" LineHeight="24" TextWrapping="Wrap" Margin="0,8,0,0"/>
-                                    <Border Grid.Row="4" BorderBrush="#E8E3D9" BorderThickness="0,1,0,0" Padding="0,13,0,0" Margin="0,17,0,0">
-                                        <Grid><TextBlock Text="开始拆解" Foreground="#586665" FontSize="13" FontWeight="SemiBold"/><TextBlock Text="→" Foreground="#87918F" FontSize="16" HorizontalAlignment="Right"/></Grid>
+                                    <Border Background="#FFFFFF" BorderBrush="#EAEAEA" BorderThickness="1" CornerRadius="12" Height="382" Padding="20" Margin="0,24,0,0">
+                                        <Grid>
+                                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                            <Grid>
+                                                <StackPanel>
+                                                    <TextBlock Text="最近会话" FontFamily="Segoe UI Variable Display, Microsoft YaHei UI" FontSize="18" FontWeight="SemiBold" Foreground="#161616"/>
+                                                    <TextBlock x:Name="RecentSessionsCountText" Text="本地记录" Foreground="#6F6F6F" FontSize="11.5" Margin="0,4,0,0"/>
+                                                </StackPanel>
+                                                <TextBlock Text="按打开时间排序" Foreground="#6F6F6F" FontSize="11.5" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,0,0"/>
+                                            </Grid>
+                                            <Grid Grid.Row="1" Margin="0,16,0,6">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="2.4*"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="1.15*"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="24"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="名称" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="10.5"/>
+                                                <TextBlock Grid.Column="1" Text="类型" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="10.5"/>
+                                                <TextBlock Grid.Column="2" Text="模型" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="10.5"/>
+                                                <TextBlock Grid.Column="3" Text="更新时间" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="10.5"/>
+                                            </Grid>
+                                            <Grid Grid.Row="2">
+                                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                                    <ItemsControl x:Name="RecentSessionsList">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Button Style="{StaticResource RecentRowButton}" Click="RecentSessionButton_Click">
+                                                                    <Grid>
+                                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="2.4*"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="1.15*"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="24"/></Grid.ColumnDefinitions>
+                                                                        <StackPanel Orientation="Horizontal">
+                                                                            <Border Width="27" Height="27" CornerRadius="7" Background="#F4F4F4" Margin="0,0,10,0"><TextBlock Text="{Binding Glyph}" FontSize="14" Foreground="#5A5A5A" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                                                                            <TextBlock Text="{Binding Title}" Foreground="#161616" FontSize="13.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                                        </StackPanel>
+                                                                        <TextBlock Grid.Column="1" Text="{Binding Kind}" Foreground="#4F4F4F" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                                        <TextBlock Grid.Column="2" Text="{Binding Model}" Foreground="#4F4F4F" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                                        <TextBlock Grid.Column="3" Text="{Binding Updated}" Foreground="#6F6F6F" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                                        <TextBlock Grid.Column="4" Text="›" Foreground="#A0A0A0" FontSize="18" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                                    </Grid>
+                                                                </Button>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </ScrollViewer>
+                                                <TextBlock x:Name="RecentSessionsEmptyText" Text="暂无最近会话，进入创作台开始第一个任务。" Foreground="#8A8A8A" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Visible"/>
+                                            </Grid>
+                                            <Grid Grid.Row="3" Margin="0,10,0,0">
+                                                <Button x:Name="OpenAllSessionsButton" Content="查看全部会话  →" Click="OpenAllSessionsButton_Click" Style="{StaticResource SecondaryButton}" Background="Transparent" BorderThickness="0" Padding="0" HorizontalContentAlignment="Left" FontSize="12" Foreground="#4F4F4F"/>
+                                                <TextBlock Text="全部记录保存在本机，不上传" Foreground="#8A8A8A" FontSize="11.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </Grid>
                                     </Border>
-                                </Grid>
-                            </Button>
-
-                            <Button x:Name="EntryToolsButton" Grid.Column="2" Style="{StaticResource EntryCardButton}" Click="OpenStudioButton_Click" Margin="8,0,0,0">
-                                <Grid>
-                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <Border Width="43" Height="43" CornerRadius="12" Background="#E1F3EB" HorizontalAlignment="Left">
-                                            <TextBlock Text="&#xE8A5;" FontFamily="Segoe Fluent Icons" FontSize="20" Foreground="#27886D" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <TextBlock Grid.Column="1" Text="03" Foreground="#A5ACA8" FontFamily="Consolas" FontSize="12" VerticalAlignment="Top"/>
-                                    </Grid>
-                                    <TextBlock Grid.Row="1" Text="精修图像素材" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}" Margin="0,19,0,0"/>
-                                    <TextBlock Grid.Row="2" Text="抠图、放大、改色或多参考编辑，使用 Qwen 与 BiRefNet。" Foreground="#74807F" FontSize="14" LineHeight="24" TextWrapping="Wrap" Margin="0,8,0,0"/>
-                                    <Border Grid.Row="4" BorderBrush="#E8E3D9" BorderThickness="0,1,0,0" Padding="0,13,0,0" Margin="0,17,0,0">
-                                        <Grid><TextBlock Text="打开工具" Foreground="#586665" FontSize="13" FontWeight="SemiBold"/><TextBlock Text="→" Foreground="#87918F" FontSize="16" HorizontalAlignment="Right"/></Grid>
-                                    </Border>
-                                </Grid>
-                            </Button>
-                        </Grid>
-
-                        <Grid Margin="2,18,2,10">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal">
-                                <Ellipse Width="7" Height="7" Fill="#27886D" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                <TextBlock Text="本地优先 · 作品不会上传" Foreground="#657471" FontSize="12"/>
-                            </StackPanel>
-                            <TextBlock Grid.Column="1" Text="Game UI Studio · Workspace" Foreground="#909895" FontSize="12"/>
-                        </Grid>
-                    </StackPanel>
-                </ScrollViewer>
-
+                                </StackPanel>
+                            </ScrollViewer>
                 <ScrollViewer x:Name="ComfyPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <Border Style="{StaticResource Card}">
@@ -557,8 +583,113 @@
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
+                        </Grid>
+                    </Grid>
 
+                    <Border x:Name="EnvironmentRail" Grid.Column="1" Margin="28,30,34,24" Background="Transparent">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,15">
+                                    <TextBlock Text="环境" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="11" FontWeight="SemiBold"/>
+                                    <Button Style="{StaticResource IconButton}" Click="QwenButton_Click" HorizontalAlignment="Right" ToolTip="刷新环境状态">
+                                        <TextBlock Text="&#xE72C;" FontFamily="Segoe Fluent Icons" FontSize="15"/>
+                                    </Button>
+                                </Grid>
+
+                                <Border x:Name="StatusBadge" Background="Transparent" Padding="0" Margin="0,0,0,0">
+                                    <StackPanel>
+                                        <Grid>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#8B98AE" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="OverviewHeadlineText" Text="正在启动" Foreground="#161616" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="LastCheckText" Text="未检查" Foreground="#6F6F6F" FontSize="11.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+                                        <TextBlock x:Name="RuntimeStatusText" Text="正在等待 ComfyUI 服务就绪…" Foreground="#5A5A5A" FontSize="13" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                        <TextBlock x:Name="OverviewEndpointText" Text="http://127.0.0.1:8188" Foreground="#5A5A5A" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" Margin="0,3,0,0"/>
+                                        <TextBlock x:Name="StatusText" Text="" Visibility="Collapsed"/>
+                                        <TextBlock x:Name="QwenStatusText" Text="" Visibility="Collapsed"/>
+                                        <TextBlock x:Name="ComfySignalText" Text="" Visibility="Collapsed"/>
+                                        <Ellipse x:Name="ComfySignalDot" Width="1" Height="1" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                    <Button x:Name="QwenButton" Content="检查环境" Style="{StaticResource SecondaryButton}" Click="QwenButton_Click" Width="178" Height="34" Margin="0,0,8,0"/>
+                                    <Button x:Name="StartButton" Content="启动服务" Style="{StaticResource PrimaryButton}" Click="StartButton_Click" Visibility="Collapsed" Height="34" Margin="0"/>
+                                </StackPanel>
+
+                                <Border Height="1" Background="#EEEEEE" Margin="0,18,0,16"/>
+                                <Grid Margin="0,0,0,8">
+                                    <TextBlock Text="模型" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="10.5"/>
+                                    <TextBlock x:Name="BackendScoreText" Text="0 / 4" Foreground="#6F6F6F" FontSize="11" HorizontalAlignment="Right"/>
+                                </Grid>
+                                <StackPanel>
+                                    <Grid Height="39">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <Ellipse x:Name="PanelFluxDot" Width="7" Height="7" Fill="#B6BFCE" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="FLUX 3 Klein" Foreground="#161616" FontSize="13"/><Border Background="#F4F4F4" CornerRadius="4" Padding="5,1" Margin="8,0,0,0"><TextBlock Text="生成" Foreground="#6F6F6F" FontSize="10.5"/></Border></StackPanel>
+                                        <TextBlock x:Name="PanelFluxText" Grid.Column="2" Text="—" Foreground="#6F6F6F" FontSize="11.5" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <Grid Height="39">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <Ellipse x:Name="PanelQwenDot" Width="7" Height="7" Fill="#B6BFCE" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="Qwen-Image 2.1" Foreground="#161616" FontSize="13"/><Border Background="#F4F4F4" CornerRadius="4" Padding="5,1" Margin="8,0,0,0"><TextBlock Text="编辑" Foreground="#6F6F6F" FontSize="10.5"/></Border></StackPanel>
+                                        <TextBlock x:Name="PanelQwenText" Grid.Column="2" Text="—" Foreground="#6F6F6F" FontSize="11.5" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <Grid Height="39">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <Ellipse x:Name="PanelMossDot" Width="7" Height="7" Fill="#B6BFCE" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="MOSS-Image" Foreground="#161616" FontSize="13"/><Border Background="#F4F4F4" CornerRadius="4" Padding="5,1" Margin="8,0,0,0"><TextBlock Text="编辑" Foreground="#6F6F6F" FontSize="10.5"/></Border></StackPanel>
+                                        <TextBlock x:Name="PanelMossText" Grid.Column="2" Text="—" Foreground="#6F6F6F" FontSize="11.5" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <Grid Height="39">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <Ellipse x:Name="PanelBirefnetDot" Width="7" Height="7" Fill="#B6BFCE" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="BiRefNet" Foreground="#161616" FontSize="13"/><Border Background="#F4F4F4" CornerRadius="4" Padding="5,1" Margin="8,0,0,0"><TextBlock Text="抠图" Foreground="#6F6F6F" FontSize="10.5"/></Border></StackPanel>
+                                        <TextBlock x:Name="PanelBirefnetText" Grid.Column="2" Text="—" Foreground="#6F6F6F" FontSize="11.5" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </StackPanel>
+
+                                <Border Height="1" Background="#EEEEEE" Margin="0,16,0,16"/>
+                                <Grid Margin="0,0,0,9"><TextBlock Text="硬件" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="10.5"/><TextBlock Text="独占" Foreground="#6F6F6F" FontSize="11" HorizontalAlignment="Right"/></Grid>
+                                <Grid><TextBlock Text="GPU" Foreground="#5A5A5A" FontSize="12.5"/><TextBlock x:Name="GpuSummaryText" Text="等待 ComfyUI 启动" Foreground="#4F4F4F" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/></Grid>
+                                <Grid Margin="0,6,0,0"><TextBlock Text="显存" Foreground="#5A5A5A" FontSize="12.5"/><TextBlock x:Name="GpuVramText" Text="—" Foreground="#4F4F4F" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" HorizontalAlignment="Right"/></Grid>
+                                <ProgressBar x:Name="VramUsageBar" Height="4" Minimum="0" Maximum="100" Value="0" Background="#EEEEEE" Foreground="#2B2B2B" BorderThickness="0" Margin="0,8,0,0"/>
+                                <Grid Margin="0,8,0,0"><TextBlock Text="任务队列" Foreground="#5A5A5A" FontSize="12.5"/><TextBlock x:Name="QueueStatusText" Text="空闲" Foreground="#4F4F4F" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" HorizontalAlignment="Right"/></Grid>
+
+                                <Border Height="1" Background="#EEEEEE" Margin="0,16,0,16"/>
+                                <Grid Margin="0,0,0,8"><TextBlock Text="检查结果" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="10.5"/><TextBlock x:Name="CheckTimeText" Text="未检查" Foreground="#6F6F6F" FontSize="11" HorizontalAlignment="Right"/></Grid>
+                                <TextBlock x:Name="ModelCheckSummaryText" Text="ComfyUI 未运行 · 模型 0 / 4" Foreground="#5A5A5A" FontSize="12" TextWrapping="Wrap"/>
+
+                                <Border Height="1" Background="#EEEEEE" Margin="0,16,0,16"/>
+                                <Grid>
+                                    <StackPanel><TextBlock Text="输出目录" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="10.5"/><TextBlock x:Name="OutputDirectoryText" Text="—" Foreground="#5A5A5A" FontFamily="Cascadia Mono, Consolas" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,6,0,0"/></StackPanel>
+                                    <Button Style="{StaticResource IconButton}" Click="OpenOutputFolderButton_Click" HorizontalAlignment="Right" VerticalAlignment="Bottom" ToolTip="打开输出目录">
+                                        <TextBlock Text="&#xE8E5;" FontFamily="Segoe Fluent Icons" FontSize="14"/>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
             </Grid>
+
+            <Border Grid.Row="2" Background="#F6F6F6" BorderBrush="#EAEAEA" BorderThickness="0,1,0,0" Padding="14,0">
+                <Grid>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="FooterStatusDot" Width="6" Height="6" Fill="#8B98AE" Margin="0,0,7,0"/>
+                        <TextBlock x:Name="FooterEndpointText" Text="ComfyUI 未连接" Foreground="#5A5A5A" FontSize="11.5"/>
+                        <Border Width="1" Height="12" Background="#DCDCDC" Margin="10,0"/>
+                        <TextBlock x:Name="FooterStartupText" Text="启动 —" Foreground="#6F6F6F" FontSize="11.5"/>
+                        <Border Width="1" Height="12" Background="#DCDCDC" Margin="10,0"/>
+                        <TextBlock x:Name="FooterVramText" Text="显存 —" Foreground="#6F6F6F" FontSize="11.5"/>
+                        <Border Width="1" Height="12" Background="#DCDCDC" Margin="10,0"/>
+                        <TextBlock x:Name="FooterQueueText" Text="队列空闲" Foreground="#6F6F6F" FontSize="11.5"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"><TextBlock Text="本地优先" Foreground="#6F6F6F" FontSize="11.5"/><Border Width="1" Height="12" Background="#DCDCDC" Margin="10,0"/><TextBlock x:Name="FooterOutputText" Text="输出 —" Foreground="#6F6F6F" FontSize="11.5"/></StackPanel>
+                </Grid>
+            </Border>
         </Grid>
-    </Grid>
+    </Border>
 </Window>

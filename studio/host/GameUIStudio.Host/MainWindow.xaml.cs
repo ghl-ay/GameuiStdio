@@ -32,6 +32,14 @@ using Color = System.Windows.Media.Color;
 
 namespace GameUIStudio.Host;
 
+public sealed class RecentSessionItem
+{
+    public string Title { get; init; } = "";
+    public string Kind { get; init; } = "";
+    public string Model { get; init; } = "";
+    public string Updated { get; init; } = "";
+    public string Glyph { get; init; } = "";
+}
 public partial class MainWindow : Window
 {
     private readonly HostConfigStore _configStore = new();
@@ -73,6 +81,7 @@ public partial class MainWindow : Window
     private string? _autoStartError;
     private double? _lastStartupSeconds;
     private bool _backendCheckFailed;
+    private DateTime? _lastBackendProbeAt;
     private bool? _firewallConfigured;
     private string? _lanAddress;
     private string? _lanSubnet;
@@ -165,6 +174,38 @@ public partial class MainWindow : Window
         }
     }
 
+    private void Window_Activated(object? sender, EventArgs e)
+    {
+        if (!IsLoaded) return;
+        RefreshRecentSessions();
+        UpdateWindowSizeText();
+    }
+
+    private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateWindowSizeText();
+    }
+
+    private void UpdateWindowSizeText()
+    {
+        if (TitleWindowSizeText is null) return;
+        TitleWindowSizeText.Text = $"{ActualWidth:0} × {ActualHeight:0}";
+    }
+
+    private void Window_StateChanged(object? sender, EventArgs e)
+    {
+        if (WindowFrame is null || MaximizeButton is null) return;
+        var maximized = WindowState == WindowState.Maximized;
+        WindowFrame.CornerRadius = maximized ? new CornerRadius(0) : new CornerRadius(8);
+        MaximizeButton.Content = maximized ? "❐" : "□";
+    }
+
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void MaximizeButton_Click(object sender, RoutedEventArgs e)
+        => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
     private void PopulateControls()
     {
         ComfyRootBox.Text = _config.ComfyUiRoot;
@@ -338,8 +379,21 @@ public partial class MainWindow : Window
 
             if (previousComfyRunning && _comfy.IsExternalRunning && RequiresComfyRestart(previous, requested))
             {
-                throw new InvalidOperationException(
-                    "检测到外部启动的 ComfyUI，它不受 Game UI Studio 控制。请先关闭外部实例，或手动以 --listen 0.0.0.0 启动后再切换网络模式。");
+                var takeover = MessageBox.Show(
+                    "检测到外部启动的 ComfyUI，当前只监听本机地址。\n\n" +
+                    "切换到局域网需要关闭这个外部 ComfyUI，然后由 Game UI Studio 以 0.0.0.0 重新启动。\n\n" +
+                    "正在执行的 ComfyUI 任务会被中断。是否继续接管？",
+                    "切换网络模式",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.No);
+                if (takeover != MessageBoxResult.Yes)
+                    throw new InvalidOperationException("已取消接管外部 ComfyUI，网络设置未修改。");
+
+                UpdateServiceStatus(new ServiceStatus(true, false, "正在关闭外部 ComfyUI…"));
+                await _comfy.StopExternalAsync(TimeSpan.FromSeconds(15));
+                comfyMutationAttempted = true;
+                AppendLog("External ComfyUI stopped for LAN takeover.");
             }
 
             if (requested.ListenMode == ListenMode.Local && previous.ListenMode == ListenMode.Lan)
@@ -808,11 +862,202 @@ public partial class MainWindow : Window
         });
     }
 
+    private void RefreshRecentSessions()
+    {
+        if (_studioStore is null) return;
+        try
+        {
+            var projects = _studioStore.ListProjects();
+            var active = projects.FirstOrDefault();
+            TitleProjectText.Text = active?.Name ?? "未命名项目";
+            OutputDirectoryText.Text = _studioStore.RootDirectory;
+            FooterOutputText.Text = $"输出 {_studioStore.RootDirectory}";
+
+            var jobs = projects
+                .SelectMany(project => _studioStore.ListJobs(project.Id, 12))
+                .OrderByDescending(JobTime)
+                .Take(6)
+                .Select(ToRecentSession)
+                .ToList();
+
+            RecentSessionsList.ItemsSource = jobs;
+            RecentSessionsEmptyText.Visibility = jobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            RecentSessionsCountText.Text = jobs.Count == 0 ? "本地记录" : $"本地记录 · {jobs.Count} 条";
+
+            var queue = _studioRunner?.ActiveJobCount ?? 0;
+            QueueStatusText.Text = queue == 0 ? "空闲" : $"{queue} 个任务";
+            FooterQueueText.Text = queue == 0 ? "队列空闲" : $"队列 {queue}";
+        }
+        catch (Exception error)
+        {
+            AppendLog($"最近会话读取失败: {error.Message}");
+        }
+    }
+
+    private static RecentSessionItem ToRecentSession(StudioJob job)
+    {
+        var kind = RecentKindLabel(job);
+        var title = job.Label?.Trim();
+        if (string.IsNullOrWhiteSpace(title) && job.Generation?.Prompt is { Length: > 0 } prompt)
+            title = prompt.Trim();
+        if (string.IsNullOrWhiteSpace(title)) title = $"{kind}任务";
+        if (title.Length > 42) title = title[..42].TrimEnd() + "…";
+
+        return new RecentSessionItem
+        {
+            Title = title,
+            Kind = kind,
+            Model = RecentModelLabel(job),
+            Updated = RelativeJobTime(job),
+            Glyph = RecentGlyph(job),
+        };
+    }
+
+    private static string RecentKindLabel(StudioJob job)
+    {
+        if (job.Generation is { } generation)
+        {
+            return generation.Mode switch
+            {
+                "page" => "整屏 UI",
+                "component" => "组件",
+                "panel" => "九宫格",
+                "character" => "角色设计",
+                "reference" => "参考构图",
+                "qwen21" => "文生图",
+                "qwen21-edit" => "参考改图",
+                "moss" => "MOSS 文生图",
+                "moss-layout" => "MOSS 排版",
+                "moss-edit" => "MOSS 改图",
+                _ => generation.Mode,
+            };
+        }
+        return job.Tool switch
+        {
+            "cutout" => "抠图",
+            "upscale" => "放大",
+            "restyle" => "风格重绘",
+            "local-edit" => "局部编辑",
+            "crop" => "裁切",
+            "outpaint" => "扩图",
+            "decompose" => "组件拆解",
+            _ => job.Tool,
+        };
+    }
+
+    private static string RecentModelLabel(StudioJob job)
+    {
+        if (job.Generation is { } generation)
+        {
+            return generation.Model switch
+            {
+                "flux3" => "FLUX 3 Klein",
+                "qwen21" => "Qwen-Image 2.1",
+                "moss" => "MOSS-Image",
+                _ => "自动",
+            };
+        }
+        return job.Tool switch
+        {
+            "cutout" => "BiRefNet",
+            "decompose" => "Qwen / BiRefNet",
+            "restyle" or "local-edit" or "outpaint" => "Qwen-Image 2.1",
+            "upscale" => "本地放大",
+            "crop" => "本地工具",
+            _ => "—",
+        };
+    }
+
+    private static string RecentGlyph(StudioJob job)
+    {
+        if (job.Generation is { } generation)
+        {
+            return generation.Mode switch
+            {
+                "page" or "reference" => "▦",
+                "component" or "panel" => "◇",
+                "character" => "◉",
+                _ => "✦",
+            };
+        }
+        return job.Tool == "decompose" ? "▦" : "◇";
+    }
+
+    private static DateTime JobTime(StudioJob job)
+    {
+        var raw = job.FinishedAt ?? job.CreatedAt;
+        return DateTimeOffset.TryParse(raw, out var parsed) ? parsed.LocalDateTime : DateTime.MinValue;
+    }
+
+    private static string RelativeJobTime(StudioJob job)
+    {
+        var time = JobTime(job);
+        if (time == DateTime.MinValue) return "—";
+        var age = DateTime.Now - time;
+        if (age < TimeSpan.FromMinutes(1)) return "刚刚";
+        if (age < TimeSpan.FromHours(1)) return $"{Math.Max(1, (int)age.TotalMinutes)} 分钟前";
+        if (time.Date == DateTime.Today) return $"今天 {time:HH:mm}";
+        if (time.Date == DateTime.Today.AddDays(-1)) return $"昨天 {time:HH:mm}";
+        return time.ToString("M 月 d 日");
+    }
     private async void OpenStudioButton_Click(object sender, RoutedEventArgs e)
     {
         await RunServiceOperationAsync("无法打开 AI 创作台", OpenStudioWindowAsync);
     }
 
+    private async void LoadReferenceButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_studioStore is null)
+        {
+            await RunServiceOperationAsync("无法载入参考图", EnsureStudioServerAsync);
+            if (_studioStore is null) return;
+        }
+
+        var project = _studioStore.ListProjects().FirstOrDefault()
+                      ?? _studioStore.CreateProject("我的游戏", "本地游戏美术资产项目");
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "载入参考图",
+            Filter = "图片文件|*.png;*.jpg;*.jpeg;*.webp|所有文件|*.*",
+            Multiselect = false,
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        try
+        {
+            var bytes = File.ReadAllBytes(dialog.FileName);
+            WorkbenchAssetUpload.SaveFromBytes(_studioStore, project.Id, "reference", Path.GetFileName(dialog.FileName), bytes);
+            RefreshRecentSessions();
+            await RunServiceOperationAsync("无法打开 AI 创作台", OpenStudioWindowAsync);
+        }
+        catch (Exception error)
+        {
+            Error("载入参考图失败", error);
+        }
+    }
+
+    private async void OpenAllSessionsButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RunServiceOperationAsync("无法打开 AI 创作台", OpenStudioWindowAsync);
+    }
+
+    private async void RecentSessionButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RunServiceOperationAsync("无法打开 AI 创作台", OpenStudioWindowAsync);
+    }
+
+    private void OpenOutputFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            OpenFolder(_studioStore?.RootDirectory ?? AppPaths.DataDirectory);
+        }
+        catch (Exception error)
+        {
+            Error("无法打开输出目录", error);
+        }
+    }
     private void OpenButton_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -1000,29 +1245,31 @@ public partial class MainWindow : Window
 
     private void NavigateTo(string page)
     {
-        if (page == "studio")
-        {
-            _ = RunServiceOperationAsync("无法打开 AI 创作台", OpenStudioWindowAsync);
-            NavOverview.IsChecked = true;
-            return;
-        }
-
-        OverviewPanel.Visibility = page == "overview" ? Visibility.Visible : Visibility.Collapsed;
+        var overview = page == "overview";
+        OverviewPanel.Visibility = overview ? Visibility.Visible : Visibility.Collapsed;
         ComfyPanel.Visibility = page == "comfy" ? Visibility.Visible : Visibility.Collapsed;
         ClientPanel.Visibility = page == "client" ? Visibility.Visible : Visibility.Collapsed;
         McpPanel.Visibility = page == "mcp" ? Visibility.Visible : Visibility.Collapsed;
         LogsPanel.Visibility = page == "logs" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPanel.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        EnvironmentRail.Visibility = overview ? Visibility.Visible : Visibility.Collapsed;
+        EnvironmentColumn.Width = new GridLength(overview ? 320 : 0);
+        PageHost.Margin = overview ? new Thickness(34, 30, 0, 24) : new Thickness(34, 30, 34, 24);
         PageHeaderPanel.Visibility = Visibility.Visible;
         (PageTitleText.Text, PageSubtitleText.Text) = page switch
         {
             "comfy" => ("ComfyUI", "配置安装目录、监听方式、局域网访问和本地服务。"),
-            "client" => ("客户端安装", "生成安装提示词，让目标电脑的 AI 自动部署技能与 MCP。"),
+            "client" => ("集成与客户端", "生成安装提示词，让目标电脑的 AI 自动部署技能与 MCP。"),
             "mcp" => ("MCP 服务", "查看 MCP 端点与连接状态，一键生成 AI 连接提示词。"),
             "logs" => ("运行日志", "查看 ComfyUI 输出、服务操作和错误信息。"),
             "settings" => ("设置", "查看本地数据、配置文件和日志位置。"),
-            _ => ("AI 创作", "Studio 会在后台自动准备环境，直接开始游戏 UI 创作。"),
+            _ => ("创作台", "环境已就绪。生成整屏界面，或从参考图拆出可复用的按钮、图标与面板。"),
         };
+        if (overview)
+        {
+            RefreshRecentSessions();
+            RefreshRuntimeState();
+        }
         if (page == "mcp") RefreshMcpPage();
     }
 
@@ -1207,7 +1454,7 @@ public partial class MainWindow : Window
                 return;
             }
             _studioWindow = new StudioWindow(url);
-            _studioWindow.Closed += (_, _) => _studioWindow = null;
+            _studioWindow.Closed += (_, _) => { _studioWindow = null; RefreshRecentSessions(); };
             _studioWindow.Show();
         }
         catch (Exception error)
@@ -1244,41 +1491,31 @@ public partial class MainWindow : Window
     private void UpdateServiceStatus(ServiceStatus status)
     {
         _lastServiceStatus = status;
-
-        // 服务停止时后端状态必然失效，避免残留上一次的 Ready。
         if (!status.Running)
         {
             _backendReadiness = null;
             _backendCheckFailed = false;
+            _lastBackendProbeAt = null;
         }
 
         StatusText.Text = status.Message;
         var color = status.Healthy
             ? Color.FromRgb(39, 136, 109)
             : status.Running
-                ? Color.FromRgb(166, 106, 36)
+                ? Color.FromRgb(150, 105, 15)
                 : !string.IsNullOrWhiteSpace(_autoStartError)
-                    ? Color.FromRgb(200, 75, 86)
+                    ? Color.FromRgb(176, 58, 46)
                     : Color.FromRgb(139, 152, 174);
         var brush = new SolidColorBrush(color);
         StatusDot.Fill = brush;
+        FooterStatusDot.Fill = brush;
         StatusText.Foreground = brush;
-        StatusBadge.Background = status.Healthy
-            ? new SolidColorBrush(Color.FromRgb(225, 243, 235))
-            : status.Running
-                ? new SolidColorBrush(Color.FromRgb(251, 240, 221))
-                : !string.IsNullOrWhiteSpace(_autoStartError)
-                    ? new SolidColorBrush(Color.FromRgb(248, 231, 232))
-                    : new SolidColorBrush(Color.FromRgb(237, 241, 245));
+        StatusBadge.Background = System.Windows.Media.Brushes.Transparent;
 
         UpdateEndpointLabels();
         RefreshRuntimeState();
     }
 
-    /// <summary>
-    /// 首页所有状态都从这里刷新：ComfyUI、三个模型后端、GPU、启动耗时和按钮可用性。
-    /// 数据只来自 ServiceStatus / BackendReadiness，不使用任何静态占位结论。
-    /// </summary>
     private void RefreshRuntimeState()
     {
         var service = _lastServiceStatus;
@@ -1288,126 +1525,139 @@ public partial class MainWindow : Window
         var probed = readiness is { Probed: true };
         var fluxReady = probed && readiness!.FluxReady;
         var qwenReady = probed && readiness!.QwenReady;
-        var birefnetReady = probed && readiness!.BirefnetReady;
         var mossReady = probed && readiness!.MossReady;
+        var birefnetReady = probed && readiness!.BirefnetReady;
+        var readyCount = (fluxReady ? 1 : 0) + (qwenReady ? 1 : 0) + (mossReady ? 1 : 0) + (birefnetReady ? 1 : 0);
 
-        var readyCount = (healthy ? 1 : 0) + (fluxReady ? 1 : 0) + (qwenReady ? 1 : 0) + (mossReady ? 1 : 0) + (birefnetReady ? 1 : 0);
-        BackendScoreText.Text = $"{readyCount} / 5";
-
-        SetComfySignal(ComfySignalDot, ComfySignalText, running, healthy);
+        BackendScoreText.Text = $"{readyCount} / 4";
         SetBackendRow(PanelFluxDot, PanelFluxText, fluxReady, probed, running, _backendChecking);
         SetBackendRow(PanelQwenDot, PanelQwenText, qwenReady, probed, running, _backendChecking);
         SetBackendRow(PanelMossDot, PanelMossText, mossReady, probed, running, _backendChecking);
         SetBackendRow(PanelBirefnetDot, PanelBirefnetText, birefnetReady, probed, running, _backendChecking);
 
-        if (probed)
-        {
-            var gpuName = string.IsNullOrWhiteSpace(readiness!.GpuName)
-                ? "GPU 信息不可用"
-                : CleanGpuName(readiness.GpuName);
-            var vram = readiness.VramTotalGb > 0
-                ? $"{readiness.VramTotalGb:0.##} GB 显存 · {readiness.VramFreeGb:0.##} GB 可用"
-                : "";
-            GpuSummaryText.Text = string.IsNullOrWhiteSpace(vram) ? gpuName : $"{gpuName} · {vram}";
-            GpuSummaryText.ToolTip = GpuSummaryText.Text;
-            GpuVramText.Text = vram;
-        }
-        else
-        {
-            GpuSummaryText.Text = running
-                ? (_backendChecking ? "正在读取设备信息…" : "尚未检查")
-                : "等待 ComfyUI 启动";
-            GpuVramText.Text = running && !_backendChecking
-                ? "使用右上角“检查环境”读取设备与模型状态"
-                : "";
-        }
-
         if (healthy)
         {
             if (_backendChecking)
-            {
-                SetStatusHeading("正在检查", "CHECKING BACKENDS", Color.FromRgb(217, 166, 75));
-            }
+                SetStatusHeading("正在检查", Color.FromRgb(150, 105, 15));
             else if (_backendCheckFailed)
-            {
-                SetStatusHeading("检查失败", "CHECK FAILED", Color.FromRgb(200, 75, 86));
-            }
+                SetStatusHeading("检查失败", Color.FromRgb(176, 58, 46));
             else if (probed)
-            {
-                var allReady = fluxReady && qwenReady && mossReady && birefnetReady;
-                var anyReady = fluxReady || qwenReady || mossReady || birefnetReady;
                 SetStatusHeading(
-                    allReady ? "全部正常" : anyReady ? "部分可用" : "需要检查",
-                    allReady ? "WORKSPACE READY" : "MODEL CHECK",
-                    allReady ? Color.FromRgb(123, 217, 184) : anyReady ? Color.FromRgb(239, 181, 91) : Color.FromRgb(240, 155, 160));
-            }
+                    readyCount == 4 ? "已就绪" : readyCount > 0 ? "部分可用" : "需要处理",
+                    readyCount == 4 ? Color.FromRgb(39, 136, 109) : readyCount > 0 ? Color.FromRgb(150, 105, 15) : Color.FromRgb(176, 58, 46));
             else
-            {
-                SetStatusHeading("服务已连接", "SERVICE READY", Color.FromRgb(123, 217, 184));
-            }
+                SetStatusHeading("服务就绪", Color.FromRgb(39, 136, 109));
         }
         else if (running)
         {
-            SetStatusHeading("正在启动", "AUTO START", Color.FromRgb(239, 181, 91));
+            SetStatusHeading("正在启动", Color.FromRgb(150, 105, 15));
         }
         else if (!string.IsNullOrWhiteSpace(_autoStartError))
         {
-            SetStatusHeading("启动未完成", "ACTION REQUIRED", Color.FromRgb(240, 155, 160));
+            SetStatusHeading("需要处理", Color.FromRgb(176, 58, 46));
         }
         else
         {
-            SetStatusHeading("尚未启动", "SERVICE OFFLINE", Color.FromRgb(139, 152, 174));
+            SetStatusHeading("未启动", Color.FromRgb(111, 111, 111));
         }
+
+        if (probed)
+        {
+            var gpuName = string.IsNullOrWhiteSpace(readiness!.GpuName) ? "GPU 信息不可用" : CleanGpuName(readiness.GpuName);
+            var used = Math.Max(0, readiness.VramTotalGb - readiness.VramFreeGb);
+            var percent = readiness.VramTotalGb > 0 ? Math.Clamp(used / readiness.VramTotalGb * 100, 0, 100) : 0;
+            GpuSummaryText.Text = gpuName;
+            GpuSummaryText.ToolTip = gpuName;
+            GpuVramText.Text = readiness.VramTotalGb > 0 ? $"{used:0.#} / {readiness.VramTotalGb:0.#} GB" : "—";
+            VramUsageBar.Value = percent;
+            FooterVramText.Text = readiness.VramTotalGb > 0 ? $"显存 {used:0.#} / {readiness.VramTotalGb:0.#} GB" : "显存 —";
+        }
+        else
+        {
+            GpuSummaryText.Text = running ? (_backendChecking ? "正在读取设备信息…" : "尚未检查") : "等待 ComfyUI 启动";
+            GpuSummaryText.ToolTip = null;
+            GpuVramText.Text = "—";
+            VramUsageBar.Value = 0;
+            FooterVramText.Text = "显存 —";
+        }
+
+        var queueCount = _studioRunner?.ActiveJobCount ?? 0;
+        QueueStatusText.Text = queueCount == 0 ? "空闲" : $"{queueCount} 个任务";
+        FooterQueueText.Text = queueCount == 0 ? "队列空闲" : $"队列 {queueCount}";
+        FooterStartupText.Text = _lastStartupSeconds is double startup ? $"启动 {startup:0.0} s" : "启动 —";
+        StartMetaText.Text = BuildStartMetaText(fluxReady, qwenReady, mossReady, birefnetReady);
+        RuntimeStatusText.Text = BuildRuntimeText(running, healthy);
+        LastCheckText.Text = FormatLastCheck();
+        CheckTimeText.Text = LastCheckText.Text;
+        ModelCheckSummaryText.Text = $"ComfyUI {(!running ? "未运行" : healthy ? "运行中" : "启动中")}  ·  模型 {readyCount} / 4";
+        if (OverviewPanel.Visibility == Visibility.Visible)
+        {
+            PageSubtitleText.Text = healthy
+                ? readyCount == 4
+                    ? "环境已就绪。生成整屏界面，或从参考图拆出可复用的按钮、图标与面板。"
+                    : "ComfyUI 已连接，正在检查模型后端。"
+                : running
+                    ? "正在自动准备本地创作环境。"
+                    : "ComfyUI 未运行，请检查环境或启动服务。";
+        }
+        OutputDirectoryText.Text = _studioStore?.RootDirectory ?? "—";
+        FooterOutputText.Text = _studioStore is null ? "输出 —" : $"输出 {_studioStore.RootDirectory}";
 
         if (_backendChecking)
-        {
-            SetBackendMessage("正在检查 FLUX 3 Klein、Qwen-Image 2.1、BiRefNet…", false);
-        }
+            SetBackendMessage("正在检查 FLUX 3 Klein、Qwen-Image 2.1、MOSS-Image、BiRefNet…", false);
         else if (readiness is { Message.Length: > 0 })
-        {
             SetBackendMessage(readiness.Message, _backendCheckFailed);
-        }
         else if (running)
-        {
             SetBackendMessage("服务已连接，正在等待模型状态检查。", false);
-        }
         else
-        {
             SetBackendMessage(_autoStartError ?? "ComfyUI 尚未运行。", !string.IsNullOrWhiteSpace(_autoStartError));
-        }
 
-        HeroRuntimeText.Text = BuildRuntimeText(running, healthy);
         UpdateActionAvailability();
     }
 
-    private void SetStatusHeading(string heading, string kicker, Color color)
+    private string BuildStartMetaText(bool fluxReady, bool qwenReady, bool mossReady, bool birefnetReady)
+    {
+        var models = new List<string>();
+        if (fluxReady) models.Add("FLUX 3 Klein");
+        if (qwenReady) models.Add("Qwen-Image 2.1");
+        if (mossReady) models.Add("MOSS-Image");
+        if (birefnetReady) models.Add("BiRefNet");
+        var startup = _lastStartupSeconds is double seconds ? $"启动 {seconds:0.0} s" : "启动 —";
+        return models.Count == 0 ? $"本地 ComfyUI 工作流 · {startup}" : $"{string.Join(" · ", models.Take(2))} · {startup}";
+    }
+
+    private string FormatLastCheck()
+    {
+        if (_backendChecking) return "检查中";
+        if (_lastBackendProbeAt is not { } checkedAt) return "未检查";
+        var age = DateTime.Now - checkedAt;
+        if (age < TimeSpan.FromMinutes(1)) return "刚刚检查";
+        if (age < TimeSpan.FromHours(1)) return $"{Math.Max(1, (int)age.TotalMinutes)} 分钟前";
+        return checkedAt.ToString("HH:mm");
+    }
+
+    private void SetStatusHeading(string heading, Color color)
     {
         OverviewHeadlineText.Text = heading;
         OverviewHeadlineText.Foreground = new SolidColorBrush(color);
-        HeroKickerText.Text = kicker;
     }
 
     private void SetBackendMessage(string message, bool error)
     {
         QwenStatusText.Text = message;
         QwenStatusText.ToolTip = message;
-        QwenStatusText.Foreground = new SolidColorBrush(error
-            ? Color.FromRgb(218, 128, 134)
-            : Color.FromRgb(143, 162, 165));
     }
 
     private string BuildRuntimeText(bool running, bool healthy)
     {
         if (_autoStarting) return "正在自动启动 ComfyUI，请稍候…";
         if (healthy)
-        {
             return _lastStartupSeconds is double seconds
-                ? $"自动启动完成 · 用时 {seconds:0.0} 秒 · 下次打开直接复用"
-                : "已连接 ComfyUI · 后台服务保持运行";
-        }
-        if (running) return "ComfyUI 正在启动，完成后会自动允许进入创作台。";
+                ? $"ComfyUI 运行中 · 启动 {seconds:0.0} s"
+                : "ComfyUI 运行中 · 后台服务保持运行";
+        if (running) return "ComfyUI 正在启动…";
         if (!string.IsNullOrWhiteSpace(_autoStartError)) return $"自动启动失败：{_autoStartError}";
-        return "服务未运行。点击“启动服务”重试。";
+        return "ComfyUI 未运行。";
     }
 
     private void UpdateActionAvailability()
@@ -1416,45 +1666,18 @@ public partial class MainWindow : Window
         var healthy = _lastServiceStatus?.Healthy == true;
         var canInteract = !_serviceBusy && !_autoStarting;
 
-        HeroOpenStudioButton.Content = healthy ? "进入 AI 创作台" : running ? "正在准备…" : "进入 AI 创作台";
+        HeroOpenStudioButton.Content = healthy ? "进入创作台  →" : running ? "正在准备…" : "进入创作台  →";
         HeroOpenStudioButton.IsEnabled = healthy && canInteract;
-        OpenButton.IsEnabled = running && canInteract;
+        LoadReferenceButton.IsEnabled = healthy && canInteract;
         QwenButton.IsEnabled = running && canInteract && !_backendChecking;
-        NavStudio.IsEnabled = healthy && canInteract;
-
         StartButton.Content = string.IsNullOrWhiteSpace(_autoStartError) ? "启动服务" : "重试启动";
         StartButton.Visibility = !running && !_autoStarting && !_serviceBusy ? Visibility.Visible : Visibility.Collapsed;
         StartButton.IsEnabled = !running && canInteract;
-
-        EntryCreateButton.IsEnabled = healthy && canInteract;
         EntryDecomposeButton.IsEnabled = healthy && canInteract;
         EntryToolsButton.IsEnabled = healthy && canInteract;
     }
-
     private static string CleanGpuName(string name)
         => name.Replace("cuda:0 ", "").Replace(" : cudaMallocAsync", "").Trim();
-
-    private static void SetComfySignal(System.Windows.Shapes.Ellipse dot, TextBlock text, bool running, bool healthy)
-    {
-        if (healthy)
-        {
-            dot.Fill = new SolidColorBrush(Color.FromRgb(39, 136, 109));
-            text.Text = "CONNECTED";
-            text.Foreground = new SolidColorBrush(Color.FromRgb(112, 210, 177));
-        }
-        else if (running)
-        {
-            dot.Fill = new SolidColorBrush(Color.FromRgb(217, 166, 75));
-            text.Text = "STARTING";
-            text.Foreground = new SolidColorBrush(Color.FromRgb(239, 181, 91));
-        }
-        else
-        {
-            dot.Fill = new SolidColorBrush(Color.FromRgb(112, 133, 136));
-            text.Text = "OFFLINE";
-            text.Foreground = new SolidColorBrush(Color.FromRgb(112, 133, 136));
-        }
-    }
 
     private static void SetBackendRow(
         System.Windows.Shapes.Ellipse dot,
@@ -1469,17 +1692,17 @@ public partial class MainWindow : Window
         if (ready)
         {
             color = Color.FromRgb(39, 136, 109);
-            label = "READY";
+            label = "已就绪";
         }
         else if (checking)
         {
             color = Color.FromRgb(217, 166, 75);
-            label = "检查中";
+            label = "校验中";
         }
         else if (!running)
         {
             color = Color.FromRgb(112, 133, 136);
-            label = "OFFLINE";
+            label = "—";
         }
         else if (!probed)
         {
@@ -1488,7 +1711,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            color = Color.FromRgb(200, 75, 86);
+            color = Color.FromRgb(176, 58, 46);
             label = "未就绪";
         }
         dot.Fill = new SolidColorBrush(color);
@@ -1516,12 +1739,14 @@ public partial class MainWindow : Window
             var result = await _comfy.CheckBackendsAsync(_config.ComfyUiPort);
             _backendReadiness = result;
             _backendCheckFailed = !result.Probed;
+            _lastBackendProbeAt = DateTime.Now;
             if (!quiet) AppendLog(result.Message);
         }
         catch (Exception error)
         {
             _backendReadiness = BackendReadiness.Unavailable($"后端检查失败：{error.Message}");
             _backendCheckFailed = true;
+            _lastBackendProbeAt = DateTime.Now;
             if (!quiet) Error("后端检查失败", error);
             else AppendLog($"后端自动检查失败: {error.Message}");
         }
@@ -1541,6 +1766,7 @@ public partial class MainWindow : Window
         var endpoint = $"http://{host}:{_config.ComfyUiPort}";
         OverviewEndpointText.Text = endpoint;
         OverviewEndpointText.ToolTip = endpoint;
+        FooterEndpointText.Text = "ComfyUI " + endpoint.Replace("http://", "");
     }
     private void UpdateNetworkActionState()
     {

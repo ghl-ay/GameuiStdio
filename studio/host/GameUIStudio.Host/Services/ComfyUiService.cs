@@ -397,6 +397,78 @@ public sealed class ComfyUiService : IDisposable
         return stopped;
     }
 
+    /// <summary>
+    /// 关闭占用端口的外部 ComfyUI。仅允许关闭 python 进程，调用方必须先向用户确认。
+    /// </summary>
+    public async Task<bool> StopExternalAsync(TimeSpan? timeout = null)
+    {
+        if (!_externalRunning) return false;
+
+        var pid = FindListeningProcessId(_port);
+        if (pid is null)
+        {
+            _externalRunning = false;
+            StatusChanged?.Invoke(new ServiceStatus(false, false, "已断开外部 ComfyUI"));
+            return true;
+        }
+
+        using var listener = Process.GetProcessById(pid.Value);
+        var processName = listener.ProcessName;
+        if (!processName.Contains("python", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"端口 {_port} 被进程 {processName}（PID {pid.Value}）占用，无法自动关闭。请手动结束该进程后重试。");
+        }
+
+        try
+        {
+            listener.Kill(entireProcessTree: true);
+            using var cts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(15));
+            await listener.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new TimeoutException("外部 ComfyUI 未能在限定时间内退出。");
+        }
+        finally
+        {
+            _externalRunning = false;
+            _ownsProcess = false;
+            _process = null;
+        }
+
+        if (!await WaitForPortReleasedAsync(_port, timeout ?? TimeSpan.FromSeconds(15)).ConfigureAwait(false))
+            throw new TimeoutException($"外部 ComfyUI 已结束，但端口 {_port} 仍未释放。");
+
+        StatusChanged?.Invoke(new ServiceStatus(false, false, "已关闭外部 ComfyUI"));
+        return true;
+    }
+
+    private static int? FindListeningProcessId(int port)
+    {
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = Path.Combine(Environment.SystemDirectory, "netstat.exe"),
+                Arguments = "-ano -p tcp",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                CreateNoWindow = true,
+            },
+        };
+        if (!process.Start()) return null;
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit(3000);
+        foreach (var line in output.Split('\n'))
+        {
+            var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 5 || !parts[3].Equals("LISTENING", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!parts[1].EndsWith($":{port}", StringComparison.OrdinalIgnoreCase)) continue;
+            if (int.TryParse(parts[4], out var pid)) return pid;
+        }
+        return null;
+    }
     public void Stop()
     {
         StopAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();

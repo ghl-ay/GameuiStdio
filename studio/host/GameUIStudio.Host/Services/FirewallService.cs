@@ -9,13 +9,13 @@ public sealed class FirewallService
     public async Task<bool> IsConfiguredAsync(HostConfig config, CancellationToken cancellationToken = default)
     {
         if (!Directory.Exists(AppPaths.LogsDirectory)) Directory.CreateDirectory(AppPaths.LogsDirectory);
-        var (hostProgram, comfyProgram) = await GetRuleProgramsAsync(config, cancellationToken);
+        var (hostProgram, _) = await GetRuleProgramsAsync(config, cancellationToken);
         var expectedRules = string.Join(",", new[]
         {
             config.ComfyUiPort,
             config.DistributionPort,
             Workbench.StudioServer.PreferredPort,
-        }.Select(port => $@"@{{ Name = 'GameUIStudio_{port}'; DisplayName = 'Game UI Studio {port}'; Port = {port}; Program = '{EscapePowerShellValue(port == config.ComfyUiPort ? comfyProgram : hostProgram)}'; LocalAddress = '{EscapePowerShellValue(config.LanAddress)}'; InterfaceAlias = '{EscapePowerShellValue(config.LanInterfaceAlias)}' }}"));
+        }.Select(port => $@"@{{ Name = 'GameUIStudio_{port}'; DisplayName = 'Game UI Studio {port}'; Port = {port}; Program = '{EscapePowerShellValue(port == config.ComfyUiPort ? "" : hostProgram)}'; LocalAddress = '{EscapePowerShellValue(config.LanAddress)}'; InterfaceAlias = '{EscapePowerShellValue(config.LanInterfaceAlias)}' }}"));
         var remoteAddresses = string.Join(",", GetRemoteAddressVariants(config.LanSubnet)
             .Select(value => $"'{value.Replace("'", "''", StringComparison.Ordinal)}'"));
         var script = $$"""
@@ -111,7 +111,7 @@ exit 0
 
         Directory.CreateDirectory(AppPaths.LogsDirectory);
         var logPath = Path.Combine(AppPaths.LogsDirectory, $"firewall-{(remove ? "remove" : "apply")}-{DateTime.Now:yyyyMMdd-HHmmss}.log");
-        var (hostProgram, comfyProgram) = remove
+        var (hostProgram, _) = remove
             ? ("", "")
             : await GetRuleProgramsAsync(config, cancellationToken);
         var psi = new ProcessStartInfo
@@ -131,7 +131,7 @@ exit 0
             "-Ports", $"{config.ComfyUiPort},{config.DistributionPort},{Workbench.StudioServer.PreferredPort}",
             "-ComfyPort", config.ComfyUiPort.ToString(),
             "-HostProgram", hostProgram,
-            "-ComfyProgram", comfyProgram,
+            "-ComfyProgram", "",
             "-LogPath", logPath,
         };
         if (remove)

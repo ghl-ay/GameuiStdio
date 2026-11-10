@@ -189,6 +189,14 @@ def prepare_skills(stage: Path) -> None:
     )
 
 
+def normalize_shell_scripts(stage: Path) -> None:
+    for path in stage.rglob("*.sh"):
+        if not path.is_file():
+            continue
+        data = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        path.write_bytes(data)
+        path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
 def prepare_installer_files(stage: Path) -> None:
     client = STUDIO / "client"
     copy_tree(client, stage, ignore={"tests", "__pycache__"})
@@ -329,6 +337,8 @@ def build_platform(
         stage.mkdir(parents=True, exist_ok=True)
         prepare_installer_files(stage)
         prepare_skills(stage)
+        if platform.startswith("macos"):
+            normalize_shell_scripts(stage)
         copy_tree(
             material,
             stage / "image-master",
