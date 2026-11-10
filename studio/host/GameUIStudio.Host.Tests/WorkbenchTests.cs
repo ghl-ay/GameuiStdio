@@ -1,6 +1,7 @@
 ﻿using System.Drawing;
 using System.Drawing.Imaging;
 using GameUIStudio.Host;
+using GameUIStudio.Host.Services;
 using GameUIStudio.Host.Services.Workbench;
 using Xunit;
 
@@ -493,5 +494,168 @@ public sealed class DecomposeToolTests
         var mirroredPx = padX - 1 - 5;
         Assert.InRange(baseImage.GetPixel(5, 32).R, (mirroredPx * 4) % 256 - 2, (mirroredPx * 4) % 256 + 2);
         Assert.InRange(baseImage.GetPixel(30, 32).R, (2 * 4) % 256 - 2, (2 * 4) % 256 + 2);
+    }
+}
+
+public sealed class WorkbenchDirectoryManagerTests
+{
+    [Fact]
+    public void ValidateSwitchRejectsSameNestedAndNonEmptyTargets()
+    {
+        using var temp = new TempDirectory();
+        var source = Path.Combine(temp.Path, "source");
+        Directory.CreateDirectory(source);
+
+        Assert.Throws<InvalidOperationException>(() => WorkbenchDirectoryManager.ValidateSwitch(source, source));
+
+        var child = Path.Combine(source, "child");
+        Assert.Throws<InvalidOperationException>(() => WorkbenchDirectoryManager.ValidateSwitch(source, child));
+
+        var targetParent = Path.Combine(temp.Path, "target-parent");
+        var nestedSource = Path.Combine(targetParent, "source");
+        Directory.CreateDirectory(nestedSource);
+        Assert.Throws<InvalidOperationException>(() => WorkbenchDirectoryManager.ValidateSwitch(nestedSource, targetParent));
+
+        var nonEmpty = Path.Combine(temp.Path, "non-empty");
+        Directory.CreateDirectory(nonEmpty);
+        File.WriteAllText(Path.Combine(nonEmpty, "existing.txt"), "keep");
+        Assert.Throws<InvalidOperationException>(() => WorkbenchDirectoryManager.ValidateSwitch(source, nonEmpty));
+
+        var fileTarget = Path.Combine(temp.Path, "target-file");
+        File.WriteAllText(fileTarget, "not a directory");
+        Assert.Throws<InvalidOperationException>(() => WorkbenchDirectoryManager.ValidateSwitch(source, fileTarget));
+    }
+
+    [Fact]
+    public void ValidateSwitchAcceptsNewOrEmptyTarget()
+    {
+        using var temp = new TempDirectory();
+        var source = Path.Combine(temp.Path, "source");
+        Directory.CreateDirectory(source);
+
+        var newTarget = Path.Combine(temp.Path, "new-target");
+        Assert.Equal(Path.GetFullPath(newTarget), WorkbenchDirectoryManager.ValidateSwitch(source, newTarget));
+
+        var emptyTarget = Path.Combine(temp.Path, "empty-target");
+        Directory.CreateDirectory(emptyTarget);
+        Assert.Equal(Path.GetFullPath(emptyTarget), WorkbenchDirectoryManager.ValidateSwitch(source, emptyTarget));
+    }
+
+    [Fact]
+    public async Task CopyAtomicAsyncCopiesCompleteWorkspaceAndKeepsSource()
+    {
+        using var temp = new TempDirectory();
+        var source = Path.Combine(temp.Path, "source");
+        var target = Path.Combine(temp.Path, "target");
+        Directory.CreateDirectory(Path.Combine(source, "projects", "prj_1", "assets"));
+        Directory.CreateDirectory(Path.Combine(source, "jobs"));
+        File.WriteAllText(Path.Combine(source, "workbench.json"), "{\"projects\":[]}");
+        File.WriteAllText(Path.Combine(source, "projects", "prj_1", "assets", "asset.png"), "png-data");
+
+        await WorkbenchDirectoryManager.CopyAtomicAsync(source, target);
+
+        Assert.True(Directory.Exists(source));
+        Assert.True(Directory.Exists(Path.Combine(target, "projects", "prj_1", "assets")));
+        Assert.True(Directory.Exists(Path.Combine(target, "jobs")));
+        Assert.Equal("{\"projects\":[]}", File.ReadAllText(Path.Combine(target, "workbench.json")));
+        Assert.Equal("png-data", File.ReadAllText(Path.Combine(target, "projects", "prj_1", "assets", "asset.png")));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path, ".target.tmp-*"));
+
+        WorkbenchDirectoryManager.CleanupFailedTarget(target);
+        Assert.False(Directory.Exists(target));
+        Assert.True(Directory.Exists(source));
+    }
+
+    [Fact]
+    public async Task CopiedWorkspaceCanBeReloadedWithProjectsAssetsAndJobs()
+    {
+        using var temp = new TempDirectory();
+        var source = Path.Combine(temp.Path, "source");
+        var store = new WorkbenchStore(source);
+        store.Initialize();
+        var project = store.ListProjects().Single();
+        Directory.CreateDirectory(store.GetAssetDirectory(project.Id));
+        var file = Path.Combine(store.GetAssetDirectory(project.Id), "asset.png");
+        File.WriteAllBytes(file, new byte[] { 1, 2, 3 });
+        var asset = store.AddAsset(new StudioAssetRecord
+        {
+            Id = WorkbenchStore.NewId("ast"),
+            ProjectId = project.Id,
+            Name = "copied",
+            FileName = "asset.png",
+            FilePath = file,
+            FileSize = 3,
+            CreatedAt = WorkbenchStore.Now(),
+        });
+        var jobId = WorkbenchStore.NewId("job");
+        var logPath = store.GetJobLogPath(jobId);
+        Directory.CreateDirectory(store.JobsDirectory);
+        File.WriteAllText(logPath, "log");
+        store.UpsertJob(new StudioJob
+        {
+            Id = jobId,
+            ProjectId = project.Id,
+            Tool = "generate",
+            Status = "succeeded",
+            Label = "copied job",
+            LogPath = logPath,
+            CreatedAt = WorkbenchStore.Now(),
+        });
+
+        var target = Path.Combine(temp.Path, "target");
+        await WorkbenchDirectoryManager.CopyAtomicAsync(source, target);
+        var reloaded = new WorkbenchStore(target);
+
+        Assert.Equal(project.Id, Assert.Single(reloaded.ListProjects()).Id);
+        Assert.Equal(asset.Id, Assert.Single(reloaded.ListAssets(project.Id)).Id);
+        var copiedJob = Assert.Single(reloaded.ListJobs(project.Id));
+        Assert.Equal("copied job", copiedJob.Label);
+        var copiedAsset = Assert.IsType<StudioAssetRecord>(reloaded.GetAssetRecord(asset.Id));
+        Assert.StartsWith(Path.GetFullPath(target), copiedAsset.FilePath, StringComparison.OrdinalIgnoreCase);
+        Assert.NotNull(copiedJob.LogPath);
+        Assert.StartsWith(Path.GetFullPath(target), copiedJob.LogPath!, StringComparison.OrdinalIgnoreCase);
+
+        Assert.True(reloaded.PurgeAsset(asset.Id));
+        Assert.False(File.Exists(copiedAsset.FilePath));
+        Assert.True(File.Exists(file));
+    }
+}
+
+public sealed class SkillUpdatePromptTests
+{
+    [Theory]
+    [InlineData("macos-arm64", "codex")]
+    [InlineData("macos-x64", "cursor")]
+    [InlineData("windows-x64", "codex")]
+    [InlineData("windows-x64", "cursor")]
+    public void BuildsPlatformSpecificManagedSyncCommand(string platform, string client)
+    {
+        var prompt = new ClientPromptBuilder().BuildSkillUpdate(platform, client);
+
+        Assert.Contains("game-ui-studio-maintenance", prompt.Text);
+        Assert.Contains("只运行托管同步器", prompt.Text);
+        Assert.Contains("不要手工复制", prompt.Text);
+        Assert.Contains($"--client {client} --json", prompt.Text);
+        Assert.Contains("restart_required", prompt.Text);
+        if (platform.StartsWith("macos", StringComparison.Ordinal))
+        {
+            Assert.Contains("game-ui-studio-sync", prompt.Text);
+            Assert.DoesNotContain("game-ui-studio-sync.cmd", prompt.Text);
+            Assert.Contains("bash", prompt.Text);
+        }
+        else
+        {
+            Assert.Contains("game-ui-studio-sync.cmd", prompt.Text);
+            Assert.Contains("PowerShell", prompt.Text);
+            Assert.Contains("Test-Path", prompt.Text);
+        }
+    }
+
+    [Fact]
+    public void RejectsUnknownPlatformOrClient()
+    {
+        var builder = new ClientPromptBuilder();
+        Assert.Throws<ArgumentException>(() => builder.BuildSkillUpdate("linux-x64", "codex"));
+        Assert.Throws<ArgumentException>(() => builder.BuildSkillUpdate("windows-x64", "unknown"));
     }
 }

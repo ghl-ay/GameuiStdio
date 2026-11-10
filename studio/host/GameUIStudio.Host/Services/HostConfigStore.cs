@@ -72,8 +72,22 @@ public sealed class HostConfigStore
     public void Save(HostConfig config)
     {
         AppPaths.EnsureDataDirectories();
-        File.WriteAllText(
-            AppPaths.ConfigPath,
-            JsonSerializer.Serialize(config, JsonOptions) + Environment.NewLine);
+        var temp = AppPaths.ConfigPath + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(config, JsonOptions) + Environment.NewLine);
+            File.Move(temp, AppPaths.ConfigPath, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
+            catch
+            {
+                // 清理临时配置失败不覆盖原始异常。
+            }
+        }
     }
 }

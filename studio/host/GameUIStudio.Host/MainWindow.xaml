@@ -496,8 +496,37 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="安装提示词" Style="{StaticResource SectionTitle}"/><TextBlock x:Name="CopyStatusText" Grid.Column="1" Foreground="{StaticResource SuccessBrush}" VerticalAlignment="Center"/></Grid>
-                                <TextBox x:Name="PromptPreviewBox" Height="250" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12" Margin="0,12,0,8" Text="启动服务后在此显示安装提示词。"/>
+                                <TextBox x:Name="PromptPreviewBox" Height="250" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="13" Margin="0,12,0,8" Text="启动服务后在此显示安装提示词。"/>
                                 <WrapPanel><Button x:Name="CopyPromptButton" Content="复制安装提示词" Style="{StaticResource PrimaryButton}" Click="CopyPromptButton_Click"/><Button x:Name="OpenInstallPageButton" Content="打开安装页" Click="OpenInstallPageButton_Click"/></WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Skill 更新提示词" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="客户端已安装 0.1.2 或更高版本后，可用下面这段提示词触发托管增量更新。" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,14" TextWrapping="Wrap"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="1*"/></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                        <TextBlock Text="目标平台" Style="{StaticResource Label}"/>
+                                        <ComboBox x:Name="UpdateSkillPlatformCombo" SelectionChanged="UpdateSkillPrompt_SelectionChanged">
+                                            <ComboBoxItem Content="macOS Apple Silicon" Tag="macos-arm64"/>
+                                            <ComboBoxItem Content="macOS Intel" Tag="macos-x64"/>
+                                            <ComboBoxItem Content="Windows x64" Tag="windows-x64" IsSelected="True"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="AI 客户端" Style="{StaticResource Label}"/>
+                                        <ComboBox x:Name="UpdateSkillClientCombo" SelectionChanged="UpdateSkillPrompt_SelectionChanged">
+                                            <ComboBoxItem Content="Codex" Tag="codex" IsSelected="True"/>
+                                            <ComboBoxItem Content="Cursor" Tag="cursor"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Grid>
+                                <TextBox x:Name="UpdateSkillPromptBox" Height="190" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="13" Margin="0,12,0,8"/>
+                                <WrapPanel>
+                                    <Button x:Name="CopyUpdateSkillPromptButton" Content="复制更新提示词" Style="{StaticResource PrimaryButton}" Click="CopyUpdateSkillPromptButton_Click"/>
+                                    <TextBlock x:Name="UpdateSkillCopyStatusText" Foreground="{StaticResource SuccessBrush}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -542,7 +571,7 @@
                                     <ComboBoxItem Content="本机 Agent（Codex / Cursor · stdio 薄桥）" Tag="local" IsSelected="True"/>
                                     <ComboBoxItem Content="远程 Agent（局域网 · Streamable HTTP）" Tag="remote"/>
                                 </ComboBox>
-                                <TextBox x:Name="McpPromptBox" Height="270" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12" Margin="0,12,0,8" Text="启动服务后在此显示连接提示词。"/>
+                                <TextBox x:Name="McpPromptBox" Height="270" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="13" Margin="0,12,0,8" Text="启动服务后在此显示连接提示词。"/>
                                 <WrapPanel>
                                     <Button x:Name="McpCopyPromptButton" Content="复制连接提示词" Style="{StaticResource PrimaryButton}" Click="McpCopyPromptButton_Click"/>
                                     <Button x:Name="McpCopyEndpointButton" Content="复制 /mcp 地址" Click="McpCopyEndpointButton_Click"/>
@@ -579,6 +608,24 @@
                                 <TextBlock Text="配置文件" Style="{StaticResource Label}"/><TextBlock x:Name="ConfigPathText" Style="{StaticResource Value}" FontFamily="Consolas" FontSize="12"/>
                                 <TextBlock Text="日志目录" Style="{StaticResource Label}"/><TextBlock x:Name="LogDirectoryText" Style="{StaticResource Value}" FontFamily="Consolas" FontSize="12"/>
                                 <WrapPanel Margin="0,14,0,0"><Button x:Name="OpenDataFolderButton" Content="打开数据目录" Click="OpenDataFolderButton_Click"/><Button x:Name="OpenConfigButton" Content="定位配置文件" Click="OpenConfigButton_Click"/><Button x:Name="SettingsOpenLogsButton" Content="打开日志目录" Click="OpenLogFolderButton_Click"/></WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="工作区输出目录" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="项目、资产、任务和生成结果都会保存到这里。更换目录时会复制现有工作区，旧目录会保留。" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,14" TextWrapping="Wrap"/>
+                                <TextBlock Text="输出目录" Style="{StaticResource Label}"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="OutputDirectoryBox" Grid.Column="0"/>
+                                    <Button x:Name="BrowseOutputDirectoryButton" Grid.Column="1" Content="选择" Click="BrowseOutputDirectoryButton_Click"/>
+                                    <Button x:Name="UseDefaultOutputDirectoryButton" Grid.Column="2" Content="默认目录" Click="UseDefaultOutputDirectoryButton_Click"/>
+                                </Grid>
+                                <WrapPanel Margin="0,12,0,0">
+                                    <Button x:Name="ApplyOutputDirectoryButton" Content="应用更改" Style="{StaticResource PrimaryButton}" Click="ApplyOutputDirectoryButton_Click"/>
+                                    <Button x:Name="OpenOutputDirectoryButton" Content="打开当前目录" Click="OpenOutputDirectoryButton_Click"/>
+                                    <TextBlock x:Name="OutputDirectoryStatusText" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap"/>
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -664,10 +711,14 @@
 
                                 <Border Height="1" Background="#EEEEEE" Margin="0,16,0,16"/>
                                 <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <StackPanel><TextBlock Text="输出目录" Foreground="#6F6F6F" FontFamily="Cascadia Mono, Consolas" FontSize="10.5"/><TextBlock x:Name="OutputDirectoryText" Text="—" Foreground="#5A5A5A" FontFamily="Cascadia Mono, Consolas" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,6,0,0"/></StackPanel>
-                                    <Button Style="{StaticResource IconButton}" Click="OpenOutputFolderButton_Click" HorizontalAlignment="Right" VerticalAlignment="Bottom" ToolTip="打开输出目录">
-                                        <TextBlock Text="&#xE8E5;" FontFamily="Segoe Fluent Icons" FontSize="14"/>
-                                    </Button>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
+                                        <Button Content="更改" Style="{StaticResource SecondaryButton}" Click="ChangeOutputDirectoryButton_Click" Height="28" MinHeight="28" Padding="9,3" FontSize="11" Margin="0,0,4,0"/>
+                                        <Button Style="{StaticResource IconButton}" Click="OpenOutputFolderButton_Click" ToolTip="打开输出目录">
+                                            <TextBlock Text="&#xE8E5;" FontFamily="Segoe Fluent Icons" FontSize="14"/>
+                                        </Button>
+                                    </StackPanel>
                                 </Grid>
                             </StackPanel>
                         </ScrollViewer>

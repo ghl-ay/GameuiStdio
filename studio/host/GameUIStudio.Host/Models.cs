@@ -22,6 +22,7 @@ public sealed class HostConfig
     public string ExtraArguments { get; set; } = "";
     public int DistributionPort { get; set; } = 8190;
     public string ClientDistDirectory { get; set; } = "";
+    public string OutputDirectory { get; set; } = "";
 }
 
 public sealed record ComfyUiInstallation(

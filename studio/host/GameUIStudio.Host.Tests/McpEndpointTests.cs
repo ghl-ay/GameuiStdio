@@ -24,13 +24,14 @@ public sealed class McpEndpointTests : IDisposable
     private readonly StudioServer _server;
     private readonly HttpClient _http = new();
     private string? _sessionId;
+    private volatile bool _writesBlocked;
 
     public McpEndpointTests()
     {
         _store = new WorkbenchStore(_temp.Path);
         _store.Initialize();
         _runner = new GenerationRunner(_store, () => new HostConfig());
-        _server = new StudioServer(_store, _runner);
+        _server = new StudioServer(_store, _runner, () => _writesBlocked);
         _server.StartAsync().Wait(TimeSpan.FromSeconds(15));
     }
 
@@ -94,6 +95,28 @@ public sealed class McpEndpointTests : IDisposable
         Assert.Contains("studio_restore_asset", names);
         Assert.Contains("studio_purge_asset", names);
         Assert.Contains("studio_optimize_prompt", names);
+    }
+
+    [Fact]
+    public async Task WorkbenchSwitchingRejectsNewWritesButAllowsReads()
+    {
+        _sessionId = null;
+        _writesBlocked = true;
+        try
+        {
+            using var read = await _http.GetAsync($"{BaseUrl}/api/projects");
+            Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+
+            using var write = await _http.PostAsync(
+                $"{BaseUrl}/api/projects",
+                new StringContent("{\"name\":\"blocked\"}", Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.Conflict, write.StatusCode);
+            Assert.Contains("切换输出目录", await write.Content.ReadAsStringAsync());
+        }
+        finally
+        {
+            _writesBlocked = false;
+        }
     }
 
     [Fact]

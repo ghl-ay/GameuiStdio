@@ -46,6 +46,7 @@ public partial class MainWindow : Window
     private readonly ComfyUiService _comfy = new();
     private readonly FirewallService _firewall = new();
     private readonly WorkflowInstaller _workflowInstaller = new();
+    private readonly ClientPromptBuilder _promptBuilder = new();
     private readonly SemaphoreSlim _serviceOperationGate = new(1, 1);
     private readonly ConcurrentQueue<string> _pendingUiLogs = new();
     private readonly Channel<string> _logFileChannel = Channel.CreateBounded<string>(
@@ -81,6 +82,8 @@ public partial class MainWindow : Window
     private string? _autoStartError;
     private double? _lastStartupSeconds;
     private bool _backendCheckFailed;
+    private volatile bool _workbenchWritesBlocked;
+    private string? _outputDirectoryWarning;
     private DateTime? _lastBackendProbeAt;
     private bool? _firewallConfigured;
     private string? _lanAddress;
@@ -138,7 +141,10 @@ public partial class MainWindow : Window
             UpdateEndpointLabels();
             NavigateTo("overview");
             _configStore.Save(_config);
-            _studioStore = new WorkbenchStore();
+            _studioStore = CreateWorkbenchStore();
+            _configStore.Save(_config);
+            OutputDirectoryBox.Text = _studioStore.RootDirectory;
+            OutputDirectoryStatusText.Text = _outputDirectoryWarning ?? "";
             _studioRunner = new GenerationRunner(_studioStore, () => _config);
             await _studioRunner.StartAsync();
             AppendLog($"Workbench: {_studioStore.RootDirectory}");
@@ -146,7 +152,7 @@ public partial class MainWindow : Window
             {
                 if (_config.ListenMode == ListenMode.Lan)
                     ValidateNetworkSettings(_config);
-                _studioServer = new StudioServer(_studioStore, _studioRunner);
+                _studioServer = new StudioServer(_studioStore, _studioRunner, () => _workbenchWritesBlocked);
                 await _studioServer.StartAsync(_config.ListenMode == ListenMode.Lan ? _config.LanAddress : null);
                 AppendLog($"Workbench server: {_studioServer.Url}");
                 if (_studioServer.LanUrl is not null) AppendLog($"Workbench LAN: {_studioServer.LanUrl}");
@@ -163,6 +169,7 @@ public partial class MainWindow : Window
             UpdateNetworkActionState();
             UpdateNetworkStatus();
             RefreshMcpPage();
+            RefreshUpdateSkillPromptPreview();
         }
 
         _ = AutoStartServicesAsync();
@@ -206,6 +213,27 @@ public partial class MainWindow : Window
         => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+    private WorkbenchStore CreateWorkbenchStore()
+    {
+        var configured = (_config.OutputDirectory ?? "").Trim();
+        var useDefault = string.IsNullOrWhiteSpace(configured);
+        try
+        {
+            var path = useDefault
+                ? WorkbenchStore.DefaultRootDirectory
+                : WorkbenchDirectoryManager.ValidateConfiguredDirectory(configured);
+            var store = new WorkbenchStore(path);
+            if (useDefault) _config.OutputDirectory = store.RootDirectory;
+            _outputDirectoryWarning = null;
+            return store;
+        }
+        catch (Exception error) when (!useDefault)
+        {
+            _outputDirectoryWarning = $"配置的输出目录不可用，当前使用默认目录：{error.GetBaseException().Message}";
+            AppendLog(_outputDirectoryWarning);
+            return new WorkbenchStore(WorkbenchStore.DefaultRootDirectory);
+        }
+    }
     private void PopulateControls()
     {
         ComfyRootBox.Text = _config.ComfyUiRoot;
@@ -221,6 +249,7 @@ public partial class MainWindow : Window
         }
         ExtraArgsBox.Text = _config.ExtraArguments;
         ClientDistBox.Text = _config.ClientDistDirectory;
+        OutputDirectoryBox.Text = _config.OutputDirectory ?? "";
         DistributionPortBox.Text = _config.DistributionPort.ToString();
         if (!string.IsNullOrWhiteSpace(_config.LanAddress))
         {
@@ -550,7 +579,7 @@ public partial class MainWindow : Window
             await current.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
         }
 
-        var replacement = new StudioServer(_studioStore, _studioRunner);
+        var replacement = new StudioServer(_studioStore, _studioRunner, () => _workbenchWritesBlocked);
         await replacement.StartAsync(expectedLan);
         _studioServer = replacement;
         AppendLog($"MCP endpoint rebound: {replacement.Url}" +
@@ -630,6 +659,7 @@ public partial class MainWindow : Window
         ComfyPortBox.Text = config.ComfyUiPort.ToString();
         ExtraArgsBox.Text = config.ExtraArguments;
         ClientDistBox.Text = config.ClientDistDirectory;
+        OutputDirectoryBox.Text = config.OutputDirectory ?? "";
         DistributionPortBox.Text = config.DistributionPort.ToString();
         _lanAddress = config.LanAddress;
         _lanSubnet = config.LanSubnet;
@@ -744,6 +774,7 @@ public partial class MainWindow : Window
         ExtraArguments = source.ExtraArguments,
         DistributionPort = source.DistributionPort,
         ClientDistDirectory = source.ClientDistDirectory,
+        OutputDirectory = source.OutputDirectory ?? "",
     };
 
     private async Task<bool> RunServiceOperationAsync(string errorTitle, Func<Task> operation)
@@ -1058,6 +1089,254 @@ public partial class MainWindow : Window
             Error("无法打开输出目录", error);
         }
     }
+    private void BrowseOutputDirectoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        using var dialog = new Forms.FolderBrowserDialog
+        {
+            Description = "选择新的 Game UI Studio 工作区输出目录",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = true,
+            SelectedPath = _studioStore?.RootDirectory ?? WorkbenchStore.DefaultRootDirectory,
+        };
+        if (dialog.ShowDialog() == Forms.DialogResult.OK)
+            OutputDirectoryBox.Text = dialog.SelectedPath;
+    }
+
+    private async void UseDefaultOutputDirectoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        OutputDirectoryBox.Text = WorkbenchStore.DefaultRootDirectory;
+        await ApplyOutputDirectoryFromUiAsync(OutputDirectoryBox.Text);
+    }
+
+    private async void ApplyOutputDirectoryButton_Click(object sender, RoutedEventArgs e)
+        => await ApplyOutputDirectoryFromUiAsync(OutputDirectoryBox.Text);
+
+    private async void ChangeOutputDirectoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        using var dialog = new Forms.FolderBrowserDialog
+        {
+            Description = "选择新的 Game UI Studio 工作区输出目录",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = true,
+            SelectedPath = _studioStore?.RootDirectory ?? WorkbenchStore.DefaultRootDirectory,
+        };
+        if (dialog.ShowDialog() != Forms.DialogResult.OK) return;
+        OutputDirectoryBox.Text = dialog.SelectedPath;
+        await ApplyOutputDirectoryFromUiAsync(dialog.SelectedPath);
+    }
+
+    private void OpenOutputDirectoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            OpenFolder(_studioStore?.RootDirectory ?? WorkbenchStore.DefaultRootDirectory);
+        }
+        catch (Exception error)
+        {
+            Error("无法打开输出目录", error);
+        }
+    }
+
+    private async Task ApplyOutputDirectoryFromUiAsync(string targetPath)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath))
+        {
+            OutputDirectoryStatusText.Text = "请输入输出目录。";
+            return;
+        }
+
+        await RunServiceOperationAsync("切换输出目录失败", () => ApplyWorkbenchDirectoryAsync(targetPath));
+    }
+
+    private async Task ApplyWorkbenchDirectoryAsync(string targetPath)
+    {
+        if (_studioStore is null)
+            throw new InvalidOperationException("工作区尚未初始化。");
+        if (_studioRunner?.ActiveJobCount > 0)
+            throw new InvalidOperationException("当前仍有运行中或排队中的任务，请等待任务完成或取消后再切换输出目录。");
+
+        var source = _studioStore.RootDirectory;
+        var normalizedTarget = Path.GetFullPath(targetPath.Trim());
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(Path.GetFullPath(source), normalizedTarget, comparison))
+        {
+            _config.OutputDirectory = normalizedTarget;
+            _configStore.Save(_config);
+            _outputDirectoryWarning = null;
+            OutputDirectoryBox.Text = normalizedTarget;
+            OutputDirectoryStatusText.Text = "当前已经使用这个输出目录。";
+            RefreshRuntimeState();
+            return;
+        }
+
+        var target = WorkbenchDirectoryManager.ValidateSwitch(source, normalizedTarget);
+        var previousConfigOutput = _config.OutputDirectory;
+        var previousWarning = _outputDirectoryWarning;
+        var reopenStudio = _studioWindow is not null;
+
+        _workbenchWritesBlocked = true;
+        try
+        {
+            // 写入闸门生效后再复查一次，避免校验期间新任务或上传进入。
+            if (_studioRunner?.ActiveJobCount > 0)
+                throw new InvalidOperationException("当前仍有运行中或排队中的任务，请等待任务完成或取消后再切换输出目录。");
+
+            if (reopenStudio)
+            {
+                _studioWindow!.Close();
+                _studioWindow = null;
+            }
+
+            var servicesStoppedForSwitch = false;
+            var targetCopyCreated = false;
+            try
+            {
+                OutputDirectoryStatusText.Text = "正在暂停创作台服务并复制工作区…";
+                await StopWorkbenchServicesAsync();
+                servicesStoppedForSwitch = true;
+                await WorkbenchDirectoryManager.CopyAtomicAsync(source, target);
+                targetCopyCreated = true;
+                await StartWorkbenchServicesAsync(target);
+                _config.OutputDirectory = target;
+                _configStore.Save(_config);
+                _outputDirectoryWarning = null;
+                OutputDirectoryBox.Text = target;
+                OutputDirectoryStatusText.Text = "输出目录已切换，旧目录已保留。";
+                RefreshRecentSessions();
+                RefreshRuntimeState();
+                RefreshMcpPage();
+                AppendLog($"Workbench output directory changed: {source} -> {target}");
+                if (reopenStudio) await OpenStudioWindowAsync();
+            }
+            catch (Exception error)
+            {
+                _config.OutputDirectory = previousConfigOutput;
+                _outputDirectoryWarning = previousWarning;
+                try
+                {
+                    _configStore.Save(_config);
+                }
+                catch (Exception saveError)
+                {
+                    AppendLog($"Output directory rollback config save failed: {saveError.Message}");
+                }
+
+                OutputDirectoryStatusText.Text = $"切换失败：{error.GetBaseException().Message}";
+                if (!servicesStoppedForSwitch)
+                {
+                    OutputDirectoryStatusText.Text += "；旧服务未确认完全停止，未继续复制或启动替代服务。";
+                    AppendLog("Output directory switch aborted because workbench services did not stop cleanly.");
+                    RefreshRecentSessions();
+                    RefreshRuntimeState();
+                    RefreshMcpPage();
+                    throw;
+                }
+
+                var targetStopped = false;
+                try
+                {
+                    await StopWorkbenchServicesAsync();
+                    targetStopped = true;
+                }
+                catch (Exception stopError)
+                {
+                    OutputDirectoryStatusText.Text += $"；新目录服务未确认停止，目标副本已保留：{stopError.GetBaseException().Message}";
+                    AppendLog($"Failed target service cleanup failed: {stopError.GetBaseException().Message}");
+                }
+
+                if (targetStopped)
+                {
+                    if (targetCopyCreated)
+                        WorkbenchDirectoryManager.CleanupFailedTarget(target);
+
+                    try
+                    {
+                        await StartWorkbenchServicesAsync(source);
+                        AppendLog("Workbench services restored to previous output directory.");
+                        if (reopenStudio) await OpenStudioWindowAsync();
+                    }
+                    catch (Exception restoreError)
+                    {
+                        OutputDirectoryStatusText.Text += $"；旧目录服务恢复失败：{restoreError.GetBaseException().Message}";
+                        AppendLog($"Workbench restore after output switch failed: {restoreError.GetBaseException().Message}");
+                    }
+                }
+
+                OutputDirectoryBox.Text = source;
+                RefreshRecentSessions();
+                RefreshRuntimeState();
+                RefreshMcpPage();
+                throw;
+            }
+        }
+        finally
+        {
+            _workbenchWritesBlocked = false;
+        }
+    }
+
+    private async Task StopWorkbenchServicesAsync()
+    {
+        Exception? failure = null;
+
+        var server = _studioServer;
+        if (server is not null)
+        {
+            try
+            {
+                await server.DisposeAsync();
+                _studioServer = null;
+            }
+            catch (Exception error)
+            {
+                failure = error;
+            }
+        }
+
+        var runner = _studioRunner;
+        if (runner is not null)
+        {
+            try
+            {
+                await runner.DisposeAsync();
+                _studioRunner = null;
+            }
+            catch (Exception error)
+            {
+                failure ??= error;
+            }
+        }
+
+        if (failure is null) _studioStore = null;
+        if (failure is not null) throw failure;
+    }
+
+    private async Task StartWorkbenchServicesAsync(string rootDirectory)
+    {
+        var store = new WorkbenchStore(rootDirectory);
+        var runner = new GenerationRunner(store, () => _config);
+        StudioServer? server = null;
+        try
+        {
+            await runner.StartAsync();
+            server = new StudioServer(store, runner, () => _workbenchWritesBlocked);
+            await server.StartAsync(_config.ListenMode == ListenMode.Lan ? _config.LanAddress : null);
+        }
+        catch
+        {
+            if (server is not null)
+            {
+                try { await server.DisposeAsync(); } catch { }
+            }
+            try { await runner.DisposeAsync(); } catch { }
+            throw;
+        }
+
+        _studioStore = store;
+        _studioRunner = runner;
+        _studioServer = server;
+        AppendLog($"Workbench rebound: {store.RootDirectory}");
+    }
     private void OpenButton_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -1147,6 +1426,58 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateSkillPrompt_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsLoaded) RefreshUpdateSkillPromptPreview();
+    }
+
+    private void RefreshUpdateSkillPromptPreview()
+    {
+        try
+        {
+            var platform = SelectedTag(UpdateSkillPlatformCombo);
+            var client = SelectedTag(UpdateSkillClientCombo);
+            if (string.IsNullOrWhiteSpace(platform) || string.IsNullOrWhiteSpace(client))
+            {
+                UpdateSkillPromptBox.Text = "请选择目标平台和 AI 客户端。";
+                return;
+            }
+            UpdateSkillPromptBox.Text = _promptBuilder.BuildSkillUpdate(platform, client).Text;
+            UpdateSkillCopyStatusText.Text = "";
+        }
+        catch (Exception error)
+        {
+            UpdateSkillPromptBox.Text = $"提示词生成失败：{error.Message}";
+        }
+    }
+
+    private void CopyUpdateSkillPromptButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(UpdateSkillPromptBox.Text))
+                RefreshUpdateSkillPromptPreview();
+
+            var owner = new WindowInteropHelper(this).Handle;
+            if (NativeClipboard.TrySetText(owner, UpdateSkillPromptBox.Text, out var clipboardError))
+            {
+                UpdateSkillCopyStatusText.Text = "已复制";
+                AppendLog($"Copied skill update prompt: {SelectedTag(UpdateSkillPlatformCombo)} / {SelectedTag(UpdateSkillClientCombo)}.");
+            }
+            else
+            {
+                UpdateSkillCopyStatusText.Text = "剪贴板暂不可用，提示词已选中";
+                UpdateSkillPromptBox.Focus();
+                UpdateSkillPromptBox.SelectAll();
+                AppendLog($"Skill update prompt clipboard copy failed: {clipboardError}");
+            }
+        }
+        catch (Exception error)
+        {
+            UpdateSkillCopyStatusText.Text = "复制失败";
+            Error("复制更新提示词失败", error);
+        }
+    }
     private async void OpenInstallPageButton_Click(object sender, RoutedEventArgs e)
     {
         await RunServiceOperationAsync("打开安装页失败", async () =>
@@ -1602,6 +1933,19 @@ public partial class MainWindow : Window
         }
         OutputDirectoryText.Text = _studioStore?.RootDirectory ?? "—";
         FooterOutputText.Text = _studioStore is null ? "输出 —" : $"输出 {_studioStore.RootDirectory}";
+        if (!string.IsNullOrWhiteSpace(_outputDirectoryWarning))
+        {
+            OutputDirectoryText.Text = $"{_studioStore?.RootDirectory ?? "—"} · 已回退默认目录";
+            OutputDirectoryText.Foreground = new SolidColorBrush(Color.FromRgb(176, 58, 46));
+            FooterOutputText.Foreground = new SolidColorBrush(Color.FromRgb(176, 58, 46));
+            if (OverviewPanel.Visibility == Visibility.Visible)
+                PageSubtitleText.Text = _outputDirectoryWarning;
+        }
+        else
+        {
+            OutputDirectoryText.Foreground = new SolidColorBrush(Color.FromRgb(90, 90, 90));
+            FooterOutputText.Foreground = new SolidColorBrush(Color.FromRgb(111, 111, 111));
+        }
 
         if (_backendChecking)
             SetBackendMessage("正在检查 FLUX 3 Klein、Qwen-Image 2.1、MOSS-Image、BiRefNet…", false);
@@ -1916,6 +2260,7 @@ public partial class MainWindow : Window
             ExtraArguments = ExtraArgsBox.Text.Trim(),
             DistributionPort = distributionPort,
             ClientDistDirectory = ClientDistBox.Text.Trim(),
+            OutputDirectory = _config.OutputDirectory ?? "",
         };
     }
 

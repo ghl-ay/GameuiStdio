@@ -15,6 +15,73 @@ public sealed class ClientPromptBuilder
         ["cursor"] = "Cursor",
     };
 
+    public GeneratedPrompt BuildSkillUpdate(string platform, string client)
+    {
+        if (!PlatformLabels.TryGetValue(platform, out var platformLabel))
+            throw new ArgumentException($"不支持的平台：{platform}");
+        if (!ClientLabels.TryGetValue(client, out var clientLabel))
+            throw new ArgumentException($"不支持的客户端：{client}");
+
+        string command;
+        string shell;
+        if (platform.StartsWith("macos", StringComparison.Ordinal))
+        {
+            shell = "bash";
+            command = $$"""
+studio_home="${GAME_UI_STUDIO_HOME:-$HOME/.game-ui-studio}"
+if [ ! -x "$studio_home/bin/game-ui-studio-sync" ]; then
+  echo "客户端版本过旧，需要安装最新版 Game UI Studio Client" >&2
+  exit 2
+fi
+"$studio_home/bin/game-ui-studio-sync" --client {{client}} --json
+""";
+        }
+        else
+        {
+            shell = "PowerShell";
+            command = $$"""
+$studioHome = if ($env:GAME_UI_STUDIO_HOME) { $env:GAME_UI_STUDIO_HOME } else { "$env:USERPROFILE\.game-ui-studio" }
+$sync = Join-Path $studioHome "bin\game-ui-studio-sync.cmd"
+if (-not (Test-Path -LiteralPath $sync -PathType Leaf)) {
+    Write-Error "客户端版本过旧，需要安装最新版 Game UI Studio Client"
+    exit 2
+}
+& $sync --client {{client}} --json
+""";
+        }
+
+        var text = $$"""
+请使用 `game-ui-studio-maintenance` skill，更新当前机器上的 Game UI Studio skills。
+
+目标环境：
+- 平台：{{platformLabel}}
+- AI 客户端：{{clientLabel}}
+
+执行要求：
+1. 只运行托管同步器，不要手工复制、删除或覆盖任何 skill 目录。
+2. 先检查对应平台的同步器是否存在；不存在时立即停止，并报告“客户端版本过旧，需要安装最新版 Game UI Studio Client”，不要回退为手工复制。
+3. 在 {{shell}} 中执行下面的检查与同步命令：
+
+```text
+{{command}}
+```
+
+4. 读取命令输出的 JSON，原样报告：
+   - 更新了哪些 skill
+   - 每个 skill 的旧版本和新版本
+   - restart_required 是否为 true
+5. 如果 restart_required=true，明确提醒用户：当前会话不会自动重载 skill，请新开会话或重启客户端。
+6. 如果同步失败，原样报告错误阶段和完整错误，不要修改无关的 MCP、模型、代理、项目或 shell 配置。
+""";
+
+        return new GeneratedPrompt
+        {
+            Platform = platform,
+            Client = client,
+            Text = text,
+        };
+    }
+
     public GeneratedPrompt Build(
         CatalogEntry entry,
         string client,

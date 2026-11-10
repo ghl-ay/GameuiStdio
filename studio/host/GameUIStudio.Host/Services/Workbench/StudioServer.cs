@@ -29,14 +29,16 @@ public sealed class StudioServer : IAsyncDisposable
     };
     private readonly WorkbenchStore _store;
     private readonly GenerationRunner _runner;
+    private readonly Func<bool>? _writesBlocked;
     private readonly McpToolCatalog _mcp;
     private readonly ConcurrentDictionary<string, DateTimeOffset> _mcpSessions = new(StringComparer.Ordinal);
     private WebApplication? _app;
 
-    public StudioServer(WorkbenchStore store, GenerationRunner runner)
+    public StudioServer(WorkbenchStore store, GenerationRunner runner, Func<bool>? writesBlocked = null)
     {
         _store = store;
         _runner = runner;
+        _writesBlocked = writesBlocked;
         _mcp = new McpToolCatalog(store, runner);
     }
 
@@ -86,6 +88,20 @@ public sealed class StudioServer : IAsyncDisposable
         });
 
         var app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            if (_writesBlocked?.Invoke() == true &&
+                (HttpMethods.IsPost(context.Request.Method) ||
+                 HttpMethods.IsPut(context.Request.Method) ||
+                 HttpMethods.IsPatch(context.Request.Method) ||
+                 HttpMethods.IsDelete(context.Request.Method)))
+            {
+                context.Response.StatusCode = StatusCodes.Status409Conflict;
+                await context.Response.WriteAsJsonAsync(new { error = "工作区正在切换输出目录，请稍后重试。" });
+                return;
+            }
+            await next();
+        });
         app.Use(async (context, next) =>
         {
             try

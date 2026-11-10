@@ -16,16 +16,19 @@ public sealed class WorkbenchStore
 
     public WorkbenchStore(string? rootDirectory = null)
     {
-        RootDirectory = rootDirectory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".game-ui-studio",
-            "workbench");
+        RootDirectory = Path.GetFullPath(
+            string.IsNullOrWhiteSpace(rootDirectory) ? DefaultRootDirectory : rootDirectory);
         StatePath = Path.Combine(RootDirectory, "workbench.json");
         JobsDirectory = Path.Combine(RootDirectory, "jobs");
         ProjectsDirectory = Path.Combine(RootDirectory, "projects");
         EnsureDirectories();
         Load();
     }
+
+    public static string DefaultRootDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        ".game-ui-studio",
+        "workbench");
 
     public string RootDirectory { get; }
     public string StatePath { get; }
@@ -308,11 +311,51 @@ public sealed class WorkbenchStore
             _state.Projects ??= new();
             _state.Assets ??= new();
             _state.Jobs ??= new();
+            RepairStoredPaths();
         }
         catch
         {
             _state = new WorkbenchState();
         }
+    }
+
+    private void RepairStoredPaths()
+    {
+        foreach (var asset in _state.Assets)
+        {
+            if (string.IsNullOrWhiteSpace(asset.FilePath)) continue;
+            var resolved = ResolveStoredPath(asset.FilePath);
+            if (IsInsideRoot(resolved))
+            {
+                asset.FilePath = resolved;
+                continue;
+            }
+
+            var fileName = Path.GetFileName(
+                string.IsNullOrWhiteSpace(asset.FileName) ? asset.FilePath : asset.FileName);
+            if (!string.IsNullOrWhiteSpace(fileName))
+                asset.FilePath = Path.Combine(GetAssetDirectory(asset.ProjectId), fileName);
+        }
+
+        foreach (var job in _state.Jobs)
+        {
+            if (string.IsNullOrWhiteSpace(job.LogPath)) continue;
+            var resolved = ResolveStoredPath(job.LogPath);
+            job.LogPath = IsInsideRoot(resolved) ? resolved : GetJobLogPath(job.Id);
+        }
+    }
+
+    private string ResolveStoredPath(string path) =>
+        Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(RootDirectory, path));
+
+    private bool IsInsideRoot(string path)
+    {
+        var relative = Path.GetRelativePath(RootDirectory, path);
+        return relative == "." ||
+               (!Path.IsPathRooted(relative) &&
+                relative != ".." &&
+                !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+                !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal));
     }
 
     private void SaveUnsafe()
