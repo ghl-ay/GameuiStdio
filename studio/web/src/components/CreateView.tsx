@@ -22,7 +22,7 @@ import {
   type NodeTypes,
   type Viewport,
 } from "@xyflow/react";
-import type { GenerationRequest, StudioAsset, StudioTemplate, ToolRunRequest } from "../types";
+import type { GenerationRequest, StudioAsset, StudioJob, StudioTemplate, ToolRunRequest } from "../types";
 import { studioTemplates } from "../templates";
 import { kindLabel } from "./AssetCard";
 import { AssetDetailModal } from "./AssetDetailModal";
@@ -262,6 +262,7 @@ function CanvasWorkspace({
   projectId,
   projectName,
   assets,
+  jobs,
   activeAsset,
   focusAssetRequest,
   referencePreset,
@@ -283,6 +284,7 @@ function CanvasWorkspace({
   projectId: string;
   projectName: string;
   assets: StudioAsset[];
+  jobs: StudioJob[];
   activeAsset?: StudioAsset;
   focusAssetRequest?: { assetId: string; token: number };
   referencePreset?: StudioAsset;
@@ -925,29 +927,20 @@ function CanvasWorkspace({
             <button className={`rail-button ${libraryOpen ? "active" : ""}`} data-tip="素材库 · 拖入画布" onClick={() => setLibraryOpen((value) => !value)}>
               <Icon name="image" size={17} />
             </button>
-          <button className="rail-button" data-tip="添加图片" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-            <Icon name="upload" size={17} />
-          </button>
-          <button className="rail-button" data-tip="适配画布" onClick={() => rf.fitView({ padding: 0.22, duration: 300 })}>
-            <Icon name="expand" size={17} />
-          </button>
-          <button className="rail-button" data-tip="整理排列" onClick={arrangeNodes}>
-            <Icon name="grid" size={17} />
-          </button>
-          <span className="rail-divider" />
-          <button className={`rail-button ${queueOpen ? "active" : ""}`} data-tip="任务队列" onClick={onToggleQueue}>
-            <Icon name="history" size={17} />
-            {runningJobs > 0 ? <b className="rail-badge">{runningJobs}</b> : null}
-          </button>
-          <span className={`rail-status ${serverReady ? "online" : ""}`} data-tip={serverReady ? `后端就绪 · ${readyBackends.join(" + ") || "默认"}` : "后端离线 · 可在 ComfyUI 查看服务"}>
-            <i />
-          </span>
-          </div>
-
-          <div className="canvas-zoom-stack">
-            <button onClick={() => rf.zoomIn({ duration: 180 })} title="放大">+</button>
-            <button onClick={() => rf.zoomOut({ duration: 180 })} title="缩小">−</button>
-            <button onClick={() => rf.fitView({ padding: 0.22, duration: 300 })} title="适配画布"><Icon name="expand" size={14} /></button>
+            <button className="rail-button" data-tip="添加图片" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+              <Icon name="upload" size={17} />
+            </button>
+            <button className="rail-button" data-tip="适配画布" onClick={() => rf.fitView({ padding: 0.22, duration: 300 })}>
+              <Icon name="expand" size={17} />
+            </button>
+            <button className="rail-button" data-tip="整理排列" onClick={arrangeNodes}>
+              <Icon name="grid" size={17} />
+            </button>
+            <span className="rail-divider" />
+            <button className={`rail-button ${queueOpen ? "active" : ""}`} data-tip="任务队列" onClick={onToggleQueue}>
+              <Icon name="history" size={17} />
+              {runningJobs > 0 ? <b className="rail-badge">{runningJobs}</b> : null}
+            </button>
           </div>
         </div>
 
@@ -1182,6 +1175,7 @@ function CanvasWorkspace({
           <AssetDetailModal
             asset={detailAsset}
             assets={assets}
+            jobs={jobs}
             onClose={() => setDetailAsset(null)}
             onDelete={onDeleteAsset}
             onContinue={(asset, tool) => { setDetailAsset(null); onOpenTool(asset, tool); }}
@@ -1197,6 +1191,7 @@ export function CreateView(props: {
   projectId: string;
   projectName: string;
   assets: StudioAsset[];
+  jobs: StudioJob[];
   activeAsset?: StudioAsset;
   focusAssetRequest?: { assetId: string; token: number };
   referencePreset?: StudioAsset;

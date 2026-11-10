@@ -338,6 +338,7 @@ export default function App() {
                   projectId={activeProject.id}
                   projectName={activeProject.name}
                   assets={assets}
+                  jobs={jobs}
                   activeAsset={activeAsset}
                   focusAssetRequest={focusAssetRequest}
                   referencePreset={referencePreset}
@@ -372,6 +373,7 @@ export default function App() {
               <AssetLibrary
                 assets={assets}
                 trashAssets={trashAssets}
+                jobs={jobs}
                 onDelete={deleteAsset}
                 onRestore={restoreAsset}
                 onPurge={purgeAsset}

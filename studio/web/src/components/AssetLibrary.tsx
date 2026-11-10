@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { StudioAsset } from "../types";
+import type { StudioAsset, StudioJob } from "../types";
 import { AssetCard } from "./AssetCard";
 import { EmptyState } from "./Common";
 import { AssetDetailModal } from "./AssetDetailModal";
@@ -19,6 +19,7 @@ const filters = [
 export function AssetLibrary({
   assets,
   trashAssets,
+  jobs,
   projectId,
   onDelete,
   onRestore,
@@ -29,6 +30,7 @@ export function AssetLibrary({
 }: {
   assets: StudioAsset[];
   trashAssets: StudioAsset[];
+  jobs: StudioJob[];
   projectId: string;
   onDelete: (asset: StudioAsset) => Promise<void>;
   onRestore: (asset: StudioAsset) => Promise<void>;
@@ -116,6 +118,7 @@ export function AssetLibrary({
         <AssetDetailModal
           asset={selected}
           assets={assets}
+          jobs={jobs}
           trashMode={trashMode}
           onClose={() => setSelected(null)}
           onDelete={onDelete}

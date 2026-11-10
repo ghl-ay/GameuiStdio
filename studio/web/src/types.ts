@@ -40,9 +40,15 @@ export interface StudioJob {
   label: string;
   progress: number;
   input: Record<string, unknown>;
+  generation?: {
+    model?: string;
+    mode?: string;
+    inputAssetIds?: string[];
+  };
   result?: {
     assets?: GeneratedAssetRef[];
     message?: string;
+    durationMs?: number;
     [key: string]: unknown;
   };
   error?: string;

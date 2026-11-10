@@ -76,6 +76,24 @@ export function formatTime(value?: string) {
   }).format(new Date(value));
 }
 
+export function formatDuration(ms?: number) {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return "";
+  if (ms < 1000) return `${Math.max(1, Math.round(ms))} 毫秒`;
+  const totalSeconds = ms / 1000;
+  if (totalSeconds < 59.95) {
+    return `${totalSeconds.toFixed(1).replace(/\.0$/, "")} 秒`;
+  }
+  const roundedSeconds = Math.round(totalSeconds);
+  if (roundedSeconds < 3600) {
+    const minutes = Math.floor(roundedSeconds / 60);
+    const seconds = roundedSeconds % 60;
+    return `${minutes} 分 ${String(seconds).padStart(2, "0")} 秒`;
+  }
+  const hours = Math.floor(roundedSeconds / 3600);
+  const minutes = Math.floor((roundedSeconds % 3600) / 60);
+  return `${hours} 小时 ${String(minutes).padStart(2, "0")} 分`;
+}
+
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
