@@ -64,8 +64,8 @@ powershell -ExecutionPolicy Bypass -File studio\build\build_host.ps1
 ## 使用流程
 
 1. Windows 上运行 `GameUIStudioHost.exe`。
-2. 选择已有 ComfyUI 根目录。
-3. 选择“仅本机”或“局域网”；切换模式会自动保存、申请管理员权限配置防火墙并重绑服务，无需重启程序。
+2. 进入「设置 > ComfyUI 服务」，选择已有 ComfyUI 根目录。
+3. 在「设置 > 网络与访问」选择“仅本机”或“局域网”，再点击“保存并应用”；启动器会按需申请管理员权限、配置防火墙并重绑服务。
 4. 等待局域网端点自检通过后再进行客户端安装。
 5. 在客户端安装区选择目标平台和 Codex/Cursor。
 6. 点击“复制安装提示词”，粘贴到目标电脑的 AI 客户端。

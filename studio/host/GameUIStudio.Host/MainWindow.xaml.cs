@@ -238,15 +238,7 @@ public partial class MainWindow : Window
     {
         ComfyRootBox.Text = _config.ComfyUiRoot;
         ComfyPortBox.Text = _config.ComfyUiPort.ToString();
-        _suppressListenModeChange = true;
-        try
-        {
-            ListenModeCombo.SelectedIndex = _config.ListenMode == ListenMode.Lan ? 1 : 0;
-        }
-        finally
-        {
-            _suppressListenModeChange = false;
-        }
+        SetListenModeSelection(_config.ListenMode);
         ExtraArgsBox.Text = _config.ExtraArguments;
         ClientDistBox.Text = _config.ClientDistDirectory;
         OutputDirectoryBox.Text = _config.OutputDirectory ?? "";
@@ -299,7 +291,7 @@ public partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(_config.ComfyUiRoot))
         {
-            _autoStartError = "未找到 ComfyUI 安装目录。请前往 ComfyUI 页面选择目录。";
+            _autoStartError = "未找到 ComfyUI 安装目录。请前往“设置 > ComfyUI 服务”选择目录。";
             UpdateServiceStatus(new ServiceStatus(false, false, "等待配置 ComfyUI"));
             return;
         }
@@ -352,19 +344,21 @@ public partial class MainWindow : Window
         UpdateNetworkStatus();
     }
 
-    private async void ListenModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void ListenModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_initializingControls || _suppressListenModeChange || !IsLoaded) return;
-        if (!await RunServiceOperationAsync("应用网络设置失败", ApplyNetworkSettingsAsync))
-            SetListenModeSelection(_config.ListenMode);
+        UpdateNetworkActionState();
+        UpdateNetworkStatus();
     }
 
     private async void ApplyNetworkButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!IsLanSelected)
-            SetListenModeSelection(ListenMode.Lan);
-        if (!await RunServiceOperationAsync("开启局域网失败", ApplyNetworkSettingsAsync))
-            SetListenModeSelection(_config.ListenMode);
+        var appliedMode = _config.ListenMode;
+        if (!await RunServiceOperationAsync("应用网络设置失败", ApplyNetworkSettingsAsync))
+        {
+            SetListenModeSelection(appliedMode);
+            UpdateNetworkActionState();
+        }
     }
 
     private void SetListenModeSelection(ListenMode mode)
@@ -380,8 +374,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool IsLanSelected =>
-        string.Equals(SelectedTag(ListenModeCombo), "Lan", StringComparison.OrdinalIgnoreCase);
+    private ListenMode SelectedListenMode =>
+        string.Equals(SelectedTag(ListenModeCombo), "Lan", StringComparison.OrdinalIgnoreCase)
+            ? ListenMode.Lan
+            : ListenMode.Local;
+
+    private bool HasPendingNetworkChanges =>
+        IsLoaded && SelectedListenMode != _config.ListenMode;
 
     /// <summary>
     /// 网络模式切换是一个事务：先验证并保存新配置，再按需重启 ComfyUI、重绑 MCP 与分发服务。
@@ -401,24 +400,40 @@ public partial class MainWindow : Window
         try
         {
             RefreshLanEndpoint();
-            ReadConfigFromUi();
+            ReadConfigFromUi(includePendingNetworkSelection: true);
             requested = CloneConfig(_config);
             ValidateNetworkSettings(requested);
             UpdateNetworkStatus("正在应用网络设置…", warning: true);
 
-            if (previousComfyRunning && _comfy.IsExternalRunning && RequiresComfyRestart(previous, requested))
+            var modeChanged = previous.ListenMode != requested.ListenMode;
+            var requiresComfyRestart = previousComfyRunning && RequiresComfyRestart(previous, requested);
+            var requiresExternalTakeover = requiresComfyRestart && _comfy.IsExternalRunning;
+            if (modeChanged || requiresComfyRestart)
             {
-                var takeover = MessageBox.Show(
-                    "检测到外部启动的 ComfyUI，当前只监听本机地址。\n\n" +
-                    "切换到局域网需要关闭这个外部 ComfyUI，然后由 Game UI Studio 以 0.0.0.0 重新启动。\n\n" +
-                    "正在执行的 ComfyUI 任务会被中断。是否继续接管？",
-                    "切换网络模式",
+                var target = requested.ListenMode == ListenMode.Lan
+                    ? $"局域网（{requested.LanAddress}）"
+                    : "仅本机（127.0.0.1）";
+                var message = modeChanged
+                    ? $"网络访问范围将切换为{target}，并同步重绑 ComfyUI、MCP 和客户端分发服务。"
+                    : "ComfyUI 服务配置已发生变化，需要重新应用网络和服务设置。";
+                if (requiresComfyRestart)
+                    message += "\n\nComfyUI 将被重启，正在执行的生成任务会中断。";
+                if (requiresExternalTakeover)
+                    message += "\n\n检测到外部启动的 ComfyUI；继续后将关闭该进程，并由 Game UI Studio 重新启动。";
+                message += "\n\n是否继续？";
+
+                var confirmation = MessageBox.Show(
+                    message,
+                    "应用网络设置",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Warning,
                     MessageBoxResult.No);
-                if (takeover != MessageBoxResult.Yes)
-                    throw new InvalidOperationException("已取消接管外部 ComfyUI，网络设置未修改。");
+                if (confirmation != MessageBoxResult.Yes)
+                    throw new OperationCanceledException("已取消应用网络设置。");
+            }
 
+            if (requiresExternalTakeover)
+            {
                 UpdateServiceStatus(new ServiceStatus(true, false, "正在关闭外部 ComfyUI…"));
                 await _comfy.StopExternalAsync(TimeSpan.FromSeconds(15));
                 comfyMutationAttempted = true;
@@ -447,7 +462,7 @@ public partial class MainWindow : Window
                 comfyMutationAttempted = true;
                 UpdateServiceStatus(new ServiceStatus(true, false, "正在重启 ComfyUI 以应用网络设置…"));
                 if (!await _comfy.StopAsync(TimeSpan.FromSeconds(15)))
-                    throw new TimeoutException("ComfyUI 未能停止，无法切换监听模式。");
+                    throw new TimeoutException("ComfyUI 未能停止，无法应用网络设置。");
                 await _comfy.StartAsync(requested);
             }
 
@@ -489,6 +504,14 @@ public partial class MainWindow : Window
             UpdateNetworkStatus();
             RefreshMcpPage();
             AppendLog($"Network mode applied: {_config.ListenMode} {_config.LanAddress}:{StudioServer.PreferredPort}");
+        }
+        catch (OperationCanceledException) when (!comfyMutationAttempted && !firewallMutationAttempted && !firewallChanged)
+        {
+            _config = previous;
+            ApplyConfigToControls(previous);
+            UpdateNetworkActionState();
+            UpdateNetworkStatus("已取消应用网络设置，当前配置未改变。", warning: true);
+            throw;
         }
         catch (Exception error)
         {
@@ -785,10 +808,16 @@ public partial class MainWindow : Window
             return false;
         }
 
+        var succeeded = false;
         SetButtonsForState(true);
         try
         {
             await operation();
+            succeeded = true;
+        }
+        catch (OperationCanceledException)
+        {
+            AppendLog($"{errorTitle}: 已取消。");
         }
         catch (Exception error)
         {
@@ -799,7 +828,7 @@ public partial class MainWindow : Window
             SetButtonsForState(false);
             _serviceOperationGate.Release();
         }
-        return true;
+        return succeeded;
     }
 
     private async Task StartDistributionAsync()
@@ -1578,7 +1607,6 @@ public partial class MainWindow : Window
     {
         var overview = page == "overview";
         OverviewPanel.Visibility = overview ? Visibility.Visible : Visibility.Collapsed;
-        ComfyPanel.Visibility = page == "comfy" ? Visibility.Visible : Visibility.Collapsed;
         ClientPanel.Visibility = page == "client" ? Visibility.Visible : Visibility.Collapsed;
         McpPanel.Visibility = page == "mcp" ? Visibility.Visible : Visibility.Collapsed;
         LogsPanel.Visibility = page == "logs" ? Visibility.Visible : Visibility.Collapsed;
@@ -1589,11 +1617,10 @@ public partial class MainWindow : Window
         PageHeaderPanel.Visibility = Visibility.Visible;
         (PageTitleText.Text, PageSubtitleText.Text) = page switch
         {
-            "comfy" => ("ComfyUI", "配置安装目录、监听方式、局域网访问和本地服务。"),
             "client" => ("集成与客户端", "生成安装提示词，让目标电脑的 AI 自动部署技能与 MCP。"),
             "mcp" => ("MCP 服务", "查看 MCP 端点与连接状态，一键生成 AI 连接提示词。"),
             "logs" => ("运行日志", "查看 ComfyUI 输出、服务操作和错误信息。"),
-            "settings" => ("设置", "查看本地数据、配置文件和日志位置。"),
+            "settings" => ("设置", "配置 ComfyUI 服务、网络访问、工作区与本地数据。"),
             _ => ("创作台", "环境已就绪。生成整屏界面，或从参考图拆出可复用的按钮、图标与面板。"),
         };
         if (overview)
@@ -1651,7 +1678,7 @@ public partial class MainWindow : Window
         if (remote)
         {
             var lanEndpoint = string.IsNullOrWhiteSpace(_studioServer!.LanUrl)
-                ? $"http://<主机局域网IP>:{StudioServer.PreferredPort}/mcp（当前未启用局域网，请先在 ComfyUI 页开启局域网模式）"
+                ? $"http://<主机局域网IP>:{StudioServer.PreferredPort}/mcp（当前未启用局域网，请先在“设置 > 网络与访问”中开启局域网模式）"
                 : $"{_studioServer.LanUrl.TrimEnd('/')}/mcp";
             McpPromptBox.Text = $"""
 请把下面的 MCP 服务接入你的配置，并验证连通后向我报告。
@@ -2114,11 +2141,10 @@ public partial class MainWindow : Window
     }
     private void UpdateNetworkActionState()
     {
-        var selectedLan = IsLanSelected;
-        ApplyNetworkButton.Content = selectedLan
-            ? (_config.ListenMode == ListenMode.Lan ? "重新应用局域网设置" : "应用局域网设置")
-            : "一键开启局域网访问";
-        FirewallButton.IsEnabled = selectedLan && _serviceOperationGate.CurrentCount > 0;
+        ApplyNetworkButton.Content = HasPendingNetworkChanges ? "保存并应用" : "重新应用网络设置";
+        FirewallButton.IsEnabled = _config.ListenMode == ListenMode.Lan &&
+                                    !HasPendingNetworkChanges &&
+                                    _serviceOperationGate.CurrentCount > 0;
     }
 
     private void UpdateNetworkStatus(string? message = null, bool warning = false, bool error = false)
@@ -2129,6 +2155,15 @@ public partial class MainWindow : Window
             NetworkApplyStatusText.Foreground = new SolidColorBrush(error
                 ? Color.FromRgb(200, 75, 86)
                 : warning ? Color.FromRgb(166, 106, 36) : Color.FromRgb(47, 125, 98));
+            return;
+        }
+
+        if (HasPendingNetworkChanges)
+        {
+            var current = _config.ListenMode == ListenMode.Lan ? "局域网" : "仅本机";
+            var pending = SelectedListenMode == ListenMode.Lan ? "局域网" : "仅本机";
+            NetworkApplyStatusText.Text = $"有未应用更改：当前为{current}，待应用为{pending}。请点击“保存并应用”。";
+            NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(166, 106, 36));
             return;
         }
 
@@ -2147,12 +2182,12 @@ public partial class MainWindow : Window
         }
         else if (_config.ListenMode == ListenMode.Lan)
         {
-            NetworkApplyStatusText.Text = "已选择局域网，但端点尚未绑定。请点击“重新应用局域网设置”。";
+            NetworkApplyStatusText.Text = "局域网设置尚未生效，请点击“重新应用网络设置”。";
             NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(166, 106, 36));
         }
         else
         {
-            NetworkApplyStatusText.Text = "当前：仅本机模式 · 切换到局域网会自动应用";
+            NetworkApplyStatusText.Text = "当前：仅本机模式 · 如需远程访问，请选择局域网并保存并应用";
             NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133));
         }
     }
@@ -2236,16 +2271,13 @@ public partial class MainWindow : Window
         if (TargetPlatformCombo.Items.Count > 0) TargetPlatformCombo.SelectedIndex = 0;
     }
 
-    private void ReadConfigFromUi()
+    private void ReadConfigFromUi(bool includePendingNetworkSelection = false)
     {
         if (!int.TryParse(ComfyPortBox.Text, out var comfyPort) || comfyPort is < 1 or > 65535)
             throw new InvalidOperationException("ComfyUI 端口无效。");
         if (!int.TryParse(DistributionPortBox.Text, out var distributionPort) || distributionPort is < 1 or > 65535)
             throw new InvalidOperationException("客户端分发端口无效。");
-        var modeItem = ListenModeCombo.SelectedItem as ComboBoxItem;
-        var mode = string.Equals(modeItem?.Tag?.ToString(), "Lan", StringComparison.OrdinalIgnoreCase)
-            ? ListenMode.Lan
-            : ListenMode.Local;
+        var mode = includePendingNetworkSelection ? SelectedListenMode : _config.ListenMode;
         _config = new HostConfig
         {
             SchemaVersion = 1,
@@ -2558,7 +2590,7 @@ public partial class MainWindow : Window
         ExitButton.IsEnabled = !busy;
         ListenModeCombo.IsEnabled = !busy;
         ApplyNetworkButton.IsEnabled = !busy;
-        FirewallButton.IsEnabled = !busy && IsLanSelected;
+        FirewallButton.IsEnabled = !busy && _config.ListenMode == ListenMode.Lan && !HasPendingNetworkChanges;
         UpdateActionAvailability();
     }
 

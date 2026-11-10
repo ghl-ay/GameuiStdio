@@ -4,10 +4,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 启动器设置页整合 ComfyUI 服务、网络与访问、工作区与存储、本地数据和应用信息；移除独立 ComfyUI 导航。
+- “监听模式”改为项目级“网络访问范围”，切换选项只标记待应用状态，点击“保存并应用”后才提权、配置防火墙并重绑 ComfyUI、MCP 和客户端分发服务。
+
 ### Added
 
 - Skill 增量同步：Host 生成独立 skill 清单和压缩包，客户端通过 `game-ui-studio-sync` 只下载变化项，SHA256 校验后备份并原子替换；安装包新增 `game-ui-studio-maintenance` skill，用户可直接说“更新 Game UI Studio skill”触发同步。
-- 网络模式一键应用：切换“仅本机/局域网”后自动保存配置、配置防火墙、按需重启 ComfyUI，并重绑 MCP 与客户端分发服务；失败时回滚原配置和服务监听，局域网 MCP 会执行本机自检并显示结果。
+- 网络模式事务式应用：保存后配置防火墙、按需重启 ComfyUI，并重绑 MCP 与客户端分发服务；失败时回滚原配置和服务监听，局域网 MCP 会执行本机自检并显示结果。
 - 新增 `game-ui-studio` MCP Server，Agent 可调用项目、资产、生成、任务和图像工具 API。
 - MCP 迁入 Host 进程：新增 Streamable HTTP 端点 `POST /mcp`（initialize 版本协商 + Mcp-Session-Id 会话 + tools/list + tools/call），工具定义唯一事实源为 C# 注册表，Host 升级即全端生效；局域网模式自动绑定 LAN 地址、防火墙开放 8191，端点不做 Token 校验（仅建议可信局域网使用）。
 - 客户机 stdio MCP 重写为哑代理薄桥：工具列表与调用全部转发 Host `/mcp`，仅保留 `studio_upload_asset_file` / `studio_download_asset_file` 两个本地文件工具；`studio_upload_asset` 改为 base64 内联、`studio_download_asset` 改为返回取件 URL（破坏性变更），安装器与安装提示词移除 Token 参数。

@@ -313,9 +313,6 @@
                             <RadioButton x:Name="NavMcp" GroupName="Navigation" Tag="mcp" Checked="Nav_Checked" Style="{StaticResource NavButton}">
                                 <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE968;" Style="{StaticResource NavIcon}"/><TextBlock Text="MCP 服务" VerticalAlignment="Center"/></StackPanel>
                             </RadioButton>
-                            <RadioButton x:Name="NavComfy" GroupName="Navigation" Tag="comfy" Checked="Nav_Checked" Style="{StaticResource NavButton}">
-                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE950;" Style="{StaticResource NavIcon}"/><TextBlock Text="ComfyUI" VerticalAlignment="Center"/></StackPanel>
-                            </RadioButton>
                         </StackPanel>
                         <StackPanel Grid.Row="1">
                             <Border Height="1" Background="#EAEAEA" Margin="10,0,10,8"/>
@@ -435,44 +432,6 @@
                                     </Border>
                                 </StackPanel>
                             </ScrollViewer>
-                <ScrollViewer x:Name="ComfyPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <Border Style="{StaticResource Card}">
-                            <StackPanel>
-                                <TextBlock Text="ComfyUI 安装" Style="{StaticResource SectionTitle}"/>
-                                <TextBlock Text="选择现有 ComfyUI Desktop 或便携版根目录。启动器不会复制模型或修改 ComfyUI 文件。" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,14"/>
-                                <TextBlock Text="安装目录" Style="{StaticResource Label}"/>
-                                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBox x:Name="ComfyRootBox" Grid.Column="0"/><Button x:Name="BrowseRootButton" Grid.Column="1" Content="选择" Click="BrowseRootButton_Click"/><Button x:Name="DetectRootButton" Grid.Column="2" Content="自动检测" Click="DetectRootButton_Click"/></Grid>
-                                <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="1.4*"/></Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Margin="0,0,12,0"><TextBlock Text="端口" Style="{StaticResource Label}"/><TextBox x:Name="ComfyPortBox" Text="8188"/></StackPanel>
-                                    <StackPanel Grid.Column="1" Margin="0,0,12,0"><TextBlock Text="监听模式" Style="{StaticResource Label}"/><ComboBox x:Name="ListenModeCombo" SelectedIndex="0" SelectionChanged="ListenModeCombo_SelectionChanged" ToolTipService.ToolTip="切换模式会自动保存并重绑相关服务，无需重启程序"><ComboBoxItem Content="仅本机" Tag="Local"/><ComboBoxItem Content="局域网" Tag="Lan"/></ComboBox></StackPanel>
-                                    <StackPanel Grid.Column="2"><TextBlock Text="额外参数" Style="{StaticResource Label}"/><TextBox x:Name="ExtraArgsBox" ToolTip="例如 --enable-manager"/></StackPanel>
-                                </Grid>
-                                <WrapPanel Margin="0,12,0,0"><Button x:Name="ComfyOpenButton" Content="打开 ComfyUI" Style="{StaticResource PrimaryButton}" Click="OpenButton_Click"/><Button x:Name="RestartButton" Content="重启服务" Click="RestartButton_Click"/><Button x:Name="StopButton" Content="停止服务" Click="StopButton_Click"/><Button x:Name="InstallWorkflowsButton" Content="安装 2 个 Qwen Workflow" Click="InstallWorkflowsButton_Click"/></WrapPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource Card}">
-                            <StackPanel>
-                                <TextBlock Text="局域网连接" Style="{StaticResource SectionTitle}"/>
-                                <TextBlock Text="切换到局域网后会自动申请管理员权限、配置防火墙并重绑服务。局域网模式只允许可信私有网段访问；image-master 始终只运行在各客户端本机。" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,14" TextWrapping="Wrap"/>
-                                <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="1.1*"/></Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Margin="0,0,10,0"><TextBlock Text="IPv4" Style="{StaticResource Label}"/><TextBox x:Name="LanAddressBox" IsReadOnly="True"/></StackPanel>
-                                    <StackPanel Grid.Column="1" Margin="0,0,10,0"><TextBlock Text="允许子网" Style="{StaticResource Label}"/><TextBox x:Name="LanSubnetBox"/></StackPanel>
-                                    <StackPanel Grid.Column="2"><TextBlock Text="网络接口" Style="{StaticResource Label}"/><TextBox x:Name="InterfaceAliasBox" IsReadOnly="True"/></StackPanel>
-                                </Grid>
-                                <WrapPanel Margin="0,12,0,0">
-                                    <Button x:Name="ApplyNetworkButton" Content="一键开启局域网访问" Style="{StaticResource PrimaryButton}" Click="ApplyNetworkButton_Click"/>
-                                    <Button x:Name="FirewallButton" Content="重新配置防火墙" Click="FirewallButton_Click"/>
-                                </WrapPanel>
-                                <TextBlock x:Name="NetworkApplyStatusText" Text="当前：仅本机模式" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,8,0,0" TextWrapping="Wrap"/>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-
                 <ScrollViewer x:Name="ClientPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <Border Style="{StaticResource Card}">
@@ -596,23 +555,58 @@
                     <StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="应用信息" Style="{StaticResource SectionTitle}"/>
-                                <TextBlock Text="Game UI Studio 0.1.0" FontSize="16" FontWeight="SemiBold" Margin="0,10,0,0"/>
-                                <TextBlock Text="Windows ComfyUI 主机与客户端安装中心" Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0"/>
+                                <TextBlock Text="ComfyUI 服务" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="选择现有 ComfyUI Desktop 或便携版根目录。启动器不会复制模型或修改 ComfyUI 文件。" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,14" TextWrapping="Wrap"/>
+                                <TextBlock Text="安装目录" Style="{StaticResource Label}"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="ComfyRootBox" Grid.Column="0"/>
+                                    <Button x:Name="BrowseRootButton" Grid.Column="1" Content="选择" Click="BrowseRootButton_Click"/>
+                                    <Button x:Name="DetectRootButton" Grid.Column="2" Content="自动检测" Click="DetectRootButton_Click"/>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="1.5*"/></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,12,0"><TextBlock Text="端口" Style="{StaticResource Label}"/><TextBox x:Name="ComfyPortBox" Text="8188"/></StackPanel>
+                                    <StackPanel Grid.Column="1"><TextBlock Text="额外参数" Style="{StaticResource Label}"/><TextBox x:Name="ExtraArgsBox" ToolTip="例如 --enable-manager"/></StackPanel>
+                                </Grid>
+                                <WrapPanel Margin="0,12,0,0">
+                                    <Button x:Name="ComfyOpenButton" Content="打开 ComfyUI" Style="{StaticResource PrimaryButton}" Click="OpenButton_Click"/>
+                                    <Button x:Name="RestartButton" Content="重启服务" Click="RestartButton_Click"/>
+                                    <Button x:Name="StopButton" Content="停止服务" Click="StopButton_Click"/>
+                                    <Button x:Name="InstallWorkflowsButton" Content="安装 2 个 Qwen Workflow" Click="InstallWorkflowsButton_Click"/>
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
+
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="本地数据" Style="{StaticResource SectionTitle}"/>
-                                <TextBlock Text="数据目录" Style="{StaticResource Label}"/><TextBlock x:Name="DataDirectoryText" Style="{StaticResource Value}" FontFamily="Consolas" FontSize="12"/>
-                                <TextBlock Text="配置文件" Style="{StaticResource Label}"/><TextBlock x:Name="ConfigPathText" Style="{StaticResource Value}" FontFamily="Consolas" FontSize="12"/>
-                                <TextBlock Text="日志目录" Style="{StaticResource Label}"/><TextBlock x:Name="LogDirectoryText" Style="{StaticResource Value}" FontFamily="Consolas" FontSize="12"/>
-                                <WrapPanel Margin="0,14,0,0"><Button x:Name="OpenDataFolderButton" Content="打开数据目录" Click="OpenDataFolderButton_Click"/><Button x:Name="OpenConfigButton" Content="定位配置文件" Click="OpenConfigButton_Click"/><Button x:Name="SettingsOpenLogsButton" Content="打开日志目录" Click="OpenLogFolderButton_Click"/></WrapPanel>
+                                <TextBlock Text="网络与访问" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="网络访问范围是项目级设置，会同步影响 ComfyUI（默认 8188）、MCP（8191）和客户端分发（默认 8190）。修改后点击“保存并应用”，不会在切换选项时立即重绑服务。" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,14" TextWrapping="Wrap"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="1*"/></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                        <TextBlock Text="网络访问范围" Style="{StaticResource Label}"/>
+                                        <ComboBox x:Name="ListenModeCombo" SelectedIndex="0" SelectionChanged="ListenModeCombo_SelectionChanged" ToolTipService.ToolTip="仅修改待应用设置，不会立即提权、修改防火墙或重启服务">
+                                            <ComboBoxItem Content="仅本机（127.0.0.1）" Tag="Local"/>
+                                            <ComboBoxItem Content="局域网（私有网段）" Tag="Lan"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="0,0,10,0"><TextBlock Text="IPv4" Style="{StaticResource Label}"/><TextBox x:Name="LanAddressBox" IsReadOnly="True"/></StackPanel>
+                                    <StackPanel Grid.Column="2"><TextBlock Text="网络接口" Style="{StaticResource Label}"/><TextBox x:Name="InterfaceAliasBox" IsReadOnly="True"/></StackPanel>
+                                </Grid>
+                                <TextBlock Text="允许访问的私有子网" Style="{StaticResource Label}"/>
+                                <TextBox x:Name="LanSubnetBox"/>
+                                <WrapPanel Margin="0,12,0,0">
+                                    <Button x:Name="ApplyNetworkButton" Content="保存并应用" Style="{StaticResource PrimaryButton}" Click="ApplyNetworkButton_Click"/>
+                                    <Button x:Name="FirewallButton" Content="重新配置防火墙" Click="FirewallButton_Click"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="NetworkApplyStatusText" Text="当前：仅本机模式" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,8,0,0" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
+
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="工作区输出目录" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="工作区与存储" Style="{StaticResource SectionTitle}"/>
                                 <TextBlock Text="项目、资产、任务和生成结果都会保存到这里。更换目录时会复制现有工作区，旧目录会保留。" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,14" TextWrapping="Wrap"/>
                                 <TextBlock Text="输出目录" Style="{StaticResource Label}"/>
                                 <Grid>
@@ -626,6 +620,24 @@
                                     <Button x:Name="OpenOutputDirectoryButton" Content="打开当前目录" Click="OpenOutputDirectoryButton_Click"/>
                                     <TextBlock x:Name="OutputDirectoryStatusText" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap"/>
                                 </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="本地数据" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="数据目录" Style="{StaticResource Label}"/><TextBlock x:Name="DataDirectoryText" Style="{StaticResource Value}" FontFamily="Consolas" FontSize="12"/>
+                                <TextBlock Text="配置文件" Style="{StaticResource Label}"/><TextBlock x:Name="ConfigPathText" Style="{StaticResource Value}" FontFamily="Consolas" FontSize="12"/>
+                                <TextBlock Text="日志目录" Style="{StaticResource Label}"/><TextBlock x:Name="LogDirectoryText" Style="{StaticResource Value}" FontFamily="Consolas" FontSize="12"/>
+                                <WrapPanel Margin="0,14,0,0"><Button x:Name="OpenDataFolderButton" Content="打开数据目录" Click="OpenDataFolderButton_Click"/><Button x:Name="OpenConfigButton" Content="定位配置文件" Click="OpenConfigButton_Click"/><Button x:Name="SettingsOpenLogsButton" Content="打开日志目录" Click="OpenLogFolderButton_Click"/></WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="应用信息" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="Game UI Studio 0.1.0" FontSize="16" FontWeight="SemiBold" Margin="0,10,0,0"/>
+                                <TextBlock Text="Windows ComfyUI 主机与客户端安装中心" Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
