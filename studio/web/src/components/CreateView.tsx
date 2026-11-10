@@ -30,17 +30,14 @@ import { Spinner } from "./Common";
 import { CanvasContextMenu, type ContextMenuEntry, type ContextMenuHeader } from "./ContextMenu";
 import { Icon } from "./Icons";
 
-const modes: Array<{ value: GenerationRequest["mode"]; label: string; note: string; needsRef?: boolean; textOnly?: boolean }> = [
+const modes: Array<{ value: GenerationRequest["mode"]; label: string; note: string; needsRef?: boolean }> = [
   { value: "page", label: "UI 页面", note: "整屏视觉稿" },
   { value: "component", label: "组件", note: "按钮 / 图标 / 道具" },
   { value: "panel", label: "九宫格", note: "弹窗 / 面板底板" },
   { value: "character", label: "角色设计", note: "立绘 / 角色设定" },
-  { value: "qwen21", label: "文本生图", note: "纯文字 / 无参考", textOnly: true },
+  { value: "qwen21", label: "文本生图", note: "纯文字 / 无参考" },
   { value: "reference", label: "参考构图", note: "保留参考布局", needsRef: true },
   { value: "qwen21-edit", label: "参考改图", note: "多图风格与编辑", needsRef: true },
-  { value: "moss", label: "MOSS 文本生图", note: "文字渲染强", textOnly: true },
-  { value: "moss-layout", label: "MOSS 布局排版", note: "按框控制排版", textOnly: true },
-  { value: "moss-edit", label: "MOSS 参考改图", note: "多图编辑", needsRef: true },
 ];
 
 const aspects = [
@@ -65,9 +62,6 @@ const quickPromptsByMode: Partial<Record<GenerationRequest["mode"], string[]>> =
   qwen21: ["一位风格化角色站在简洁背景中，全身构图，明确服装、材质和轮廓光"],
   reference: ["严格保留参考图的布局结构，只替换主题、材质和配色"],
   "qwen21-edit": ["保留参考图角色的识别特征，将服装升级为战斗装备，保持原画风，不要 UI"],
-  moss: ["奇幻风格背包界面，深色木质与金边，带清晰的背包标题和物品数量文字"],
-  "moss-layout": ["奇幻风格背包界面，左侧物品网格，右侧角色装备栏"],
-  "moss-edit": ["保留参考图布局结构，把整体美术风格换成暗黑奇幻，文字保持在原来的位置"],
 };
 
 const defaultAspectForMode: Partial<Record<GenerationRequest["mode"], string>> = {
@@ -77,8 +71,6 @@ const defaultAspectForMode: Partial<Record<GenerationRequest["mode"], string>> =
   character: "3:4",
   qwen21: "1:1",
   reference: "16:9",
-  moss: "16:9",
-  "moss-layout": "16:9",
 };
 
 const modelOptions: Array<{ value: GenerationRequest["model"]; label: string; backend?: "flux3" | "qwen21" | "moss" }> = [
@@ -99,6 +91,14 @@ interface PromptFavorite {
   prompt: string;
   mode: GenerationRequest["mode"];
   model: GenerationRequest["model"];
+}
+
+interface LegacyPromptFavorite {
+  id?: string;
+  name?: string;
+  prompt?: string;
+  mode?: string;
+  model?: string;
 }
 
 interface SavedCanvasNode {
@@ -133,19 +133,39 @@ interface CanvasActionContextValue {
 
 const CanvasActionContext = createContext<CanvasActionContextValue | null>(null);
 
+function normalizeFavoriteSelection(mode: string | undefined, model: string | undefined): Pick<PromptFavorite, "mode" | "model"> {
+  if (mode === "moss" || mode === "moss-layout") return { mode: "qwen21", model: "moss" };
+  if (mode === "moss-edit") return { mode: "qwen21-edit", model: "moss" };
+  const normalizedMode = modes.some((item) => item.value === mode)
+    ? mode as GenerationRequest["mode"]
+    : "qwen21";
+  const normalizedModel = modelOptions.some((item) => item.value === model)
+    ? model as GenerationRequest["model"]
+    : "auto";
+  return { mode: normalizedMode, model: normalizedModel };
+}
+
 function loadFavorites(): PromptFavorite[] {
   try {
     const raw = window.localStorage.getItem(favoriteStorageKey);
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as PromptFavorite[];
-    return Array.isArray(parsed) ? parsed.filter((item) => typeof item?.prompt === "string").slice(0, 20) : [];
+    const parsed = JSON.parse(raw) as LegacyPromptFavorite[];
+    if (!Array.isArray(parsed)) return [];
+    const favorites: PromptFavorite[] = [];
+    for (const [index, item] of parsed.entries()) {
+      if (typeof item?.prompt !== "string") continue;
+      favorites.push({
+        id: typeof item.id === "string" ? item.id : `legacy-${index}`,
+        name: typeof item.name === "string" && item.name.trim() ? item.name : item.prompt.slice(0, 26),
+        prompt: item.prompt,
+        ...normalizeFavoriteSelection(item.mode, item.model),
+      });
+      if (favorites.length === 20) break;
+    }
+    return favorites;
   } catch {
     return [];
   }
-}
-
-function mentionsReferenceImage(text: string) {
-  return /(图中的|图中|这张图|该图|原图|参考图|保留.{0,8}(特征|形象|风格|构图)|基于这张|修改图中)/.test(text);
 }
 
 function loadCanvasLayout(projectId: string): SavedCanvasLayout | null {
@@ -336,8 +356,7 @@ function CanvasWorkspace({
   const activeMode = modes.find((item) => item.value === mode) || modes[0];
   const selectedModel = modelOptions.find((item) => item.value === model) || modelOptions[0];
   const modelReady = !selectedModel.backend || readyBackends.includes(selectedModel.backend);
-  const needsReferenceForPrompt = Boolean(activeMode.textOnly && referenceAssets.length === 0 && mentionsReferenceImage(prompt));
-  const canGenerate = prompt.trim().length > 0 && (!activeMode.needsRef || referenceAssets.length > 0) && !needsReferenceForPrompt && serverReady && modelReady && !submitting;
+  const canGenerate = prompt.trim().length > 0 && (!activeMode.needsRef || referenceAssets.length > 0) && serverReady && modelReady && !submitting;
   useEffect(() => {
     if (!focusAssetRequest) return;
     const timer = window.setTimeout(() => {
@@ -448,7 +467,6 @@ function CanvasWorkspace({
 
   useEffect(() => {
     if (mode === "qwen21" && referenceAssets.length > 0) setMode("qwen21-edit");
-    if (mode === "moss" && referenceAssets.length > 0) setMode("moss-edit");
   }, [mode, referenceAssets.length]);
 
   function chooseMode(next: GenerationRequest["mode"]) {
@@ -458,16 +476,11 @@ function CanvasWorkspace({
     if (nextAspect) setAspect(nextAspect);
   }
 
-  /** 加参考图时跳到当前模型自己的改图模式，不要一律拉回 Qwen。 */
-  function editModeForModel(): GenerationRequest["mode"] {
-    return model === "moss" ? "moss-edit" : "qwen21-edit";
-  }
-
   function addReference(asset: StudioAsset) {
     setReferenceIds((current) => current.includes(asset.id) ? current : [...current, asset.id]);
-    // 仅在当前模式不支持参考图时才切换：参考构图 / 布局生成 / 参考改图本身吃参考图，不跳走。
-    if (mode !== "reference" && mode !== "layout" && mode !== "qwen21-edit" && mode !== "moss-edit") {
-      chooseMode(editModeForModel());
+    // 参考图统一进入通用改图模式；MOSS 模型由后端自动路由到 moss-edit。
+    if (mode !== "reference" && mode !== "layout" && mode !== "qwen21-edit") {
+      chooseMode("qwen21-edit");
     }
     focusPrompt();
   }
@@ -1134,7 +1147,6 @@ function CanvasWorkspace({
               </div>
             </div>
 
-            {needsReferenceForPrompt ? <div className="dock-error"><Icon name="alert" size={13} /> 这段描述需要参考图，请上传图片或切换到参考改图。</div> : null}
             {error ? <div className="dock-error"><Icon name="alert" size={13} /> {error}</div> : null}
 
             {advanced ? (

@@ -249,6 +249,15 @@ public sealed class GenerationArgumentsTests
     }
 
     [Fact]
+    public void MossModelRoutesGenericModesToInternalWorkflows()
+    {
+        Assert.Equal("moss", GenerationRunner.ResolveWorkflowMode("qwen21", "moss"));
+        Assert.Equal("moss", GenerationRunner.ResolveWorkflowMode("page", "moss"));
+        Assert.Equal("moss-edit", GenerationRunner.ResolveWorkflowMode("qwen21-edit", "moss", hasReferences: true));
+        Assert.Equal("moss-edit", GenerationRunner.ResolveWorkflowMode("reference", "moss", hasReferences: true));
+    }
+
+    [Fact]
     public void CharacterPromptExplicitlyRejectsUiOutput()
     {
         var prompt = GenerationRunner.BuildModePrompt("character", "一只拿篮球的小鸡", hasReferences: false);
@@ -272,6 +281,47 @@ public sealed class GenerationArgumentsTests
     }
 
     [Fact]
+    public void NegatedPromptTermsDoNotAddOppositeKeywordHints()
+    {
+        const string scenePrompt = "图中无人物、文字或人工痕迹";
+        Assert.Equal(scenePrompt, GenerationRunner.AppendEnglishPromptHints(scenePrompt));
+        Assert.DoesNotContain("zebra", GenerationRunner.AppendEnglishPromptHints("不要生成斑马"));
+    }
+
+    [Fact]
+    public void MossTextModesPassRawPromptWithoutUiSuffix()
+    {
+        var textRequest = new GenerationRequest
+        {
+            Mode = "qwen21",
+            Model = "moss",
+            Prompt = "原始丛林瀑布",
+            Aspect = "1:1",
+            Megapixels = 1,
+            Seed = 42,
+            Steps = 25,
+        };
+        var textArgs = GenerationRunner.BuildGenerationArguments(
+            textRequest, Array.Empty<string>(), "text.png", "http://127.0.0.1:8188");
+
+        var pageRequest = new GenerationRequest
+        {
+            Mode = "page",
+            Model = "moss",
+            Prompt = "奇幻游戏主界面",
+            Aspect = "16:9",
+            Megapixels = 1,
+            Seed = 42,
+            Steps = 25,
+        };
+        var pageArgs = GenerationRunner.BuildGenerationArguments(
+            pageRequest, Array.Empty<string>(), "page.png", "http://127.0.0.1:8188");
+
+        Assert.Contains("--raw-prompt", textArgs);
+        Assert.DoesNotContain("--raw-prompt", pageArgs);
+    }
+
+    [Fact]
     public void ReferenceTransformationPromptPrioritizesRequestedRedesign()
     {
         var prompt = GenerationRunner.BuildModePrompt("qwen21", "改成战斗机角色并换俯视角", hasReferences: true);
@@ -284,11 +334,28 @@ public sealed class GenerationArgumentsTests
     }
 
     [Fact]
-    public void ReferenceLanguageRequiresAnUploadedImage()
+    public async Task TextModeDoesNotInferReferenceRequirementFromPrompt()
     {
-        Assert.True(GenerationRunner.RequiresReferenceForPrompt("将图中的角色改成战斗机角色"));
-        Assert.True(GenerationRunner.RequiresReferenceForPrompt("保留原图的中分发型和背带裤"));
-        Assert.False(GenerationRunner.RequiresReferenceForPrompt("生成一个原创小鸡战斗机角色"));
+        using var temp = new TempDirectory();
+        var store = new WorkbenchStore(temp.Path);
+        store.Initialize();
+        var project = store.ListProjects().Single();
+        var runner = new GenerationRunner(store, () => new HostConfig());
+
+        var jobs = await runner.EnqueueGenerationAsync(new GenerationRequest
+        {
+            ProjectId = project.Id,
+            Mode = "qwen21",
+            Model = "qwen21",
+            Prompt = "将图中的角色改成战斗机角色",
+            Aspect = "1:1",
+            Megapixels = 1,
+            Seed = 42,
+            Steps = 25,
+        });
+
+        Assert.Single(jobs);
+        Assert.Empty(jobs[0].Generation!.InputAssetIds);
     }
 
     [Fact]

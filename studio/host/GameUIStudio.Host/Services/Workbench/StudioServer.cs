@@ -33,6 +33,7 @@ public sealed class StudioServer : IAsyncDisposable
     private readonly McpToolCatalog _mcp;
     private readonly ConcurrentDictionary<string, DateTimeOffset> _mcpSessions = new(StringComparer.Ordinal);
     private WebApplication? _app;
+    private string? _lanAddress;
 
     public StudioServer(WorkbenchStore store, GenerationRunner runner, Func<bool>? writesBlocked = null)
     {
@@ -135,7 +136,12 @@ public sealed class StudioServer : IAsyncDisposable
         }
 
         MapMcpEndpoint(app);
-        app.MapGet("/api/health", async (CancellationToken ct) => Results.Ok(await _runner.GetHealthAsync(ct)));
+        app.MapGet("/api/health", async (HttpContext context, CancellationToken ct) =>
+        {
+            var health = await _runner.GetHealthAsync(ct);
+            health.ComfyUrl = ResolveClientComfyUrl(context, health.ComfyUrl);
+            return Results.Ok(health);
+        });
 
         app.MapGet("/api/projects", () => Results.Ok(_store.ListProjects()));
         app.MapPost("/api/projects", (CreateProjectRequest request) =>
@@ -265,6 +271,7 @@ public sealed class StudioServer : IAsyncDisposable
             if (lan is not null && LanUrl is null)
                 throw new IOException($"MCP 未能绑定局域网地址 {lanAddress}:{PreferredPort}。");
 
+            _lanAddress = lanAddress;
             _mcp.BaseUrl = Url;
             _app = app;
             try
@@ -286,6 +293,7 @@ public sealed class StudioServer : IAsyncDisposable
             await app.DisposeAsync();
             Url = "";
             LanUrl = null;
+            _lanAddress = null;
             throw;
         }
     }
@@ -489,6 +497,16 @@ public sealed class StudioServer : IAsyncDisposable
         return Results.Json(message);
     }
 
+    private string ResolveClientComfyUrl(HttpContext context, string currentUrl)
+    {
+        var remote = context.Connection.RemoteIpAddress;
+        if (remote is null || IPAddress.IsLoopback(remote) || string.IsNullOrWhiteSpace(_lanAddress))
+            return currentUrl;
+        if (!Uri.TryCreate(currentUrl, UriKind.Absolute, out var uri))
+            return currentUrl;
+        return new UriBuilder(uri) { Host = _lanAddress }.Uri.GetLeftPart(UriPartial.Authority);
+    }
+
     private static bool IsPortAvailable(IPAddress address, int port)
     {
         try
@@ -511,6 +529,7 @@ public sealed class StudioServer : IAsyncDisposable
         _app = null;
         Url = "";
         LanUrl = null;
+        _lanAddress = null;
         _mcpSessions.Clear();
     }
 }

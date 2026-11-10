@@ -40,6 +40,7 @@ public sealed partial class GenerationRunner
         var mode = ResolveWorkflowMode(generationMode, model, hasReferences);
         var prompt = BuildModePrompt(generationMode, request.Prompt, hasReferences);
         var negative = BuildModeNegativePrompt(generationMode, request.NegativePrompt, request.Prompt, hasReferences);
+        var rawMossPrompt = model == "moss" && generationMode is "qwen21" or "character";
         var args = new List<string>
         {
             mode,
@@ -64,6 +65,10 @@ public sealed partial class GenerationRunner
             args.Add("--image");
             args.Add(inputPath);
         }
+        // MOSS 的 UI 后缀只适用于页面/组件/九宫格等 UI 模式。
+        // 文本生图和角色设计必须原样传递提示词，避免模型额外生成游戏界面。
+        if (rawMossPrompt)
+            args.Add("--raw-prompt");
         if (mode.StartsWith("qwen21", StringComparison.OrdinalIgnoreCase))
         {
             args.Add("--cache-device");
@@ -145,13 +150,35 @@ public sealed partial class GenerationRunner
         return text;
     }
 
+    private static bool IsNegatedPromptTerm(string prompt, int termIndex)
+    {
+        var start = Math.Max(0, termIndex - 12);
+        var prefix = prompt[start..termIndex];
+        return System.Text.RegularExpressions.Regex.IsMatch(
+            prefix,
+            @"(?:无|没有|不含|不要|禁止|避免|去除|移除|不出现|不能出现|不得出现|无需|不需要)[^。！？!?；;，,\n]{0,8}$");
+    }
+
+    private static bool ContainsAffirmedTerm(string prompt, string term)
+    {
+        var start = 0;
+        while (start < prompt.Length)
+        {
+            var index = prompt.IndexOf(term, start, StringComparison.OrdinalIgnoreCase);
+            if (index < 0) return false;
+            if (!IsNegatedPromptTerm(prompt, index)) return true;
+            start = index + term.Length;
+        }
+        return false;
+    }
+
     public static string AppendEnglishPromptHints(string prompt)
     {
         if (string.IsNullOrWhiteSpace(prompt)) return "";
         var hints = new List<string>();
         foreach (var (term, hint) in PromptKeywordHints)
         {
-            if (prompt.Contains(term, StringComparison.OrdinalIgnoreCase) && !hints.Contains(hint, StringComparer.OrdinalIgnoreCase))
+            if (ContainsAffirmedTerm(prompt, term) && !hints.Contains(hint, StringComparer.OrdinalIgnoreCase))
                 hints.Add(hint);
         }
         return hints.Count == 0 ? prompt : prompt + " English visual keywords: " + string.Join(", ", hints);
@@ -176,14 +203,6 @@ public sealed partial class GenerationRunner
             prompt,
             @"(改成|修改为|变成|转换为|换成|改造|重设计|redesign|transform|convert|change .* into)",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    }
-
-    public static bool RequiresReferenceForPrompt(string prompt)
-    {
-        if (string.IsNullOrWhiteSpace(prompt)) return false;
-        return System.Text.RegularExpressions.Regex.IsMatch(
-            prompt,
-            @"(图中的|图中|这张图|该图|原图|参考图|保留.{0,8}(特征|形象|风格|构图)|基于这张|修改图中)");
     }
 
     private static List<string> BuildCutoutArguments(string inputPath, string outputPath, string host) => new()

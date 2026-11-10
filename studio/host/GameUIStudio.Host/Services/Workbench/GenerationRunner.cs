@@ -81,8 +81,6 @@ public sealed partial class GenerationRunner : IAsyncDisposable
         var referenceIds = (request.InputAssetIds ?? new List<string>()).Distinct().ToList();
         if (mode is "reference" or "layout" or "qwen21-edit" or "moss-edit" && referenceIds.Count == 0)
             throw new InvalidOperationException("当前模式至少需要一张参考图。");
-        if (mode == "qwen21" && referenceIds.Count == 0 && RequiresReferenceForPrompt(request.Prompt))
-            throw new InvalidOperationException("提示词引用了图中的内容，请先上传参考图，或改用角色设计模式描述一个新角色。");
         foreach (var id in referenceIds)
         {
             var asset = _store.GetAssetRecord(id);

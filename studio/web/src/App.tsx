@@ -58,6 +58,7 @@ export default function App() {
 
   const serverReady = Boolean(health?.ok);
   const isWebView = Boolean((window as unknown as { chrome?: { webview?: unknown } }).chrome?.webview);
+  const comfyUrl = health?.comfyUrl || `http://${window.location.hostname}:8188`;
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -269,7 +270,7 @@ export default function App() {
           >
             <Icon name={theme === "dark" ? "sun" : "moon"} size={16} />
           </button>
-          <a className="rail-foot-button" data-tip="打开 ComfyUI" href="http://127.0.0.1:8188" target="_blank" rel="noreferrer">
+          <a className="rail-foot-button" data-tip="打开 ComfyUI" href={comfyUrl} target="_blank" rel="noreferrer">
             <Icon name="cpu" size={16} />
           </a>
         </div>
@@ -284,7 +285,7 @@ export default function App() {
 
         <div className="sidebar-footer">
           <span>本地优先 · 不上传作品</span>
-          <a href="http://127.0.0.1:8188" target="_blank" rel="noreferrer"><Icon name="settings" size={14} /> 打开 ComfyUI</a>
+          <a href={comfyUrl} target="_blank" rel="noreferrer"><Icon name="settings" size={14} /> 打开 ComfyUI</a>
         </div>
       </aside>
 
@@ -318,7 +319,7 @@ export default function App() {
             >
               <Icon name={isWebView ? "expand" : "download"} size={16} /> {isWebView ? "浏览器打开" : "复制地址"}
             </button>
-            <a className="top-action" href="http://127.0.0.1:8188" target="_blank" rel="noreferrer"><Icon name="cpu" size={16} /> ComfyUI</a>
+            <a className="top-action" href={comfyUrl} target="_blank" rel="noreferrer"><Icon name="cpu" size={16} /> ComfyUI</a>
             <div className={`health-chip ${serverReady ? "healthy" : "unhealthy"}`}>
               <span />
               {serverReady ? "服务正常" : "服务离线"}
