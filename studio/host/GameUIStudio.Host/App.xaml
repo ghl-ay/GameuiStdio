@@ -3,10 +3,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
-        <SolidColorBrush x:Key="InkBrush" Color="#172119"/>
-        <SolidColorBrush x:Key="MutedBrush" Color="#657066"/>
-        <SolidColorBrush x:Key="PaperBrush" Color="#FFFCF5"/>
-        <SolidColorBrush x:Key="LineBrush" Color="#D9D0C0"/>
-        <SolidColorBrush x:Key="AccentBrush" Color="#174A35"/>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/LightTheme.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
     </Application.Resources>
 </Application>

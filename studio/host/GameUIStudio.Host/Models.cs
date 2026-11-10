@@ -8,6 +8,13 @@ public enum ListenMode
     Lan,
 }
 
+public enum AppThemePreference
+{
+    System,
+    Light,
+    Dark,
+}
+
 public sealed class HostConfig
 {
     public int SchemaVersion { get; set; } = 1;
@@ -23,6 +30,7 @@ public sealed class HostConfig
     public int DistributionPort { get; set; } = 8190;
     public string ClientDistDirectory { get; set; } = "";
     public string OutputDirectory { get; set; } = "";
+    public AppThemePreference ThemePreference { get; set; } = AppThemePreference.System;
 }
 
 public sealed record ComfyUiInstallation(

@@ -47,6 +47,9 @@ public partial class App : System.Windows.Application
             return;
         }
         base.OnStartup(e);
+        ThemeManager.Initialize();
+        var startupConfig = new HostConfigStore().Load();
+        ThemeManager.Apply(startupConfig.ThemePreference);
         var window = new MainWindow();
         MainWindow = window;
         window.Show();
@@ -54,6 +57,7 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        ThemeManager.Shutdown();
         _mutex?.Dispose();
         base.OnExit(e);
     }

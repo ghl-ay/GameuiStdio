@@ -36,7 +36,6 @@ public sealed class RecentSessionItem
 {
     public string Title { get; init; } = "";
     public string Kind { get; init; } = "";
-    public string Model { get; init; } = "";
     public string Updated { get; init; } = "";
     public string Glyph { get; init; } = "";
 }
@@ -77,6 +76,7 @@ public partial class MainWindow : Window
     private int _visibleLogLength;
     private bool _initializingControls = true;
     private bool _suppressListenModeChange;
+    private bool _suppressThemePreferenceChange;
     private bool _serviceBusy;
     private bool _autoStarting;
     private string? _autoStartError;
@@ -94,6 +94,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ThemeManager.ThemeChanged += ThemeManager_ThemeChanged;
+        Closed += (_, _) => ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
         _comfy.LogReceived += AppendLog;
         _comfy.StatusChanged += status =>
         {
@@ -170,6 +172,7 @@ public partial class MainWindow : Window
             UpdateNetworkStatus();
             RefreshMcpPage();
             RefreshUpdateSkillPromptPreview();
+            UpdateThemeControls();
         }
 
         _ = AutoStartServicesAsync();
@@ -238,6 +241,7 @@ public partial class MainWindow : Window
     {
         ComfyRootBox.Text = _config.ComfyUiRoot;
         ComfyPortBox.Text = _config.ComfyUiPort.ToString();
+        SetThemePreferenceSelection(_config.ThemePreference);
         SetListenModeSelection(_config.ListenMode);
         ExtraArgsBox.Text = _config.ExtraArguments;
         ClientDistBox.Text = _config.ClientDistDirectory;
@@ -443,7 +447,7 @@ public partial class MainWindow : Window
             if (requested.ListenMode == ListenMode.Local && previous.ListenMode == ListenMode.Lan)
             {
                 NetworkApplyStatusText.Text = "正在请求管理员权限并移除旧防火墙规则…";
-                NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(166, 106, 36));
+                NetworkApplyStatusText.Foreground = ThemeManager.GetBrush("WarningBrush");
                 firewallMutationAttempted = true;
                 try
                 {
@@ -479,7 +483,7 @@ public partial class MainWindow : Window
                 AppendLog(testMessage);
 
                 NetworkApplyStatusText.Text = "正在请求管理员权限并配置防火墙…";
-                NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(166, 106, 36));
+                NetworkApplyStatusText.Foreground = ThemeManager.GetBrush("WarningBrush");
                 firewallMutationAttempted = true;
                 try
                 {
@@ -690,6 +694,7 @@ public partial class MainWindow : Window
         LanAddressBox.Text = config.LanAddress;
         LanSubnetBox.Text = config.LanSubnet;
         InterfaceAliasBox.Text = config.LanInterfaceAlias;
+        SetThemePreferenceSelection(config.ThemePreference);
         SetListenModeSelection(config.ListenMode);
     }
 
@@ -740,7 +745,7 @@ public partial class MainWindow : Window
         {
             if (await _firewall.IsConfiguredAsync(config)) return;
             NetworkApplyStatusText.Text = "正在请求管理员权限并更新防火墙规则…";
-            NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(166, 106, 36));
+            NetworkApplyStatusText.Foreground = ThemeManager.GetBrush("WarningBrush");
             await _firewall.ApplyAsync(config);
             _firewallConfigured = true;
             return;
@@ -797,6 +802,7 @@ public partial class MainWindow : Window
         ExtraArguments = source.ExtraArguments,
         DistributionPort = source.DistributionPort,
         ClientDistDirectory = source.ClientDistDirectory,
+        ThemePreference = source.ThemePreference,
         OutputDirectory = source.OutputDirectory ?? "",
     };
 
@@ -930,13 +936,12 @@ public partial class MainWindow : Window
             var projects = _studioStore.ListProjects();
             var active = projects.FirstOrDefault();
             TitleProjectText.Text = active?.Name ?? "未命名项目";
-            OutputDirectoryText.Text = _studioStore.RootDirectory;
             FooterOutputText.Text = $"输出 {_studioStore.RootDirectory}";
 
             var jobs = projects
                 .SelectMany(project => _studioStore.ListJobs(project.Id, 12))
                 .OrderByDescending(JobTime)
-                .Take(6)
+                .Take(4)
                 .Select(ToRecentSession)
                 .ToList();
 
@@ -945,7 +950,6 @@ public partial class MainWindow : Window
             RecentSessionsCountText.Text = jobs.Count == 0 ? "本地记录" : $"本地记录 · {jobs.Count} 条";
 
             var queue = _studioRunner?.ActiveJobCount ?? 0;
-            QueueStatusText.Text = queue == 0 ? "空闲" : $"{queue} 个任务";
             FooterQueueText.Text = queue == 0 ? "队列空闲" : $"队列 {queue}";
         }
         catch (Exception error)
@@ -967,7 +971,6 @@ public partial class MainWindow : Window
         {
             Title = title,
             Kind = kind,
-            Model = RecentModelLabel(job),
             Updated = RelativeJobTime(job),
             Glyph = RecentGlyph(job),
         };
@@ -1005,28 +1008,6 @@ public partial class MainWindow : Window
         };
     }
 
-    private static string RecentModelLabel(StudioJob job)
-    {
-        if (job.Generation is { } generation)
-        {
-            return generation.Model switch
-            {
-                "flux3" => "FLUX 3 Klein",
-                "qwen21" => "Qwen-Image 2.1",
-                "moss" => "MOSS-Image",
-                _ => "自动",
-            };
-        }
-        return job.Tool switch
-        {
-            "cutout" => "BiRefNet",
-            "decompose" => "Qwen / BiRefNet",
-            "restyle" or "local-edit" or "outpaint" => "Qwen-Image 2.1",
-            "upscale" => "本地放大",
-            "crop" => "本地工具",
-            _ => "—",
-        };
-    }
 
     private static string RecentGlyph(StudioJob job)
     {
@@ -1140,19 +1121,6 @@ public partial class MainWindow : Window
     private async void ApplyOutputDirectoryButton_Click(object sender, RoutedEventArgs e)
         => await ApplyOutputDirectoryFromUiAsync(OutputDirectoryBox.Text);
 
-    private async void ChangeOutputDirectoryButton_Click(object sender, RoutedEventArgs e)
-    {
-        using var dialog = new Forms.FolderBrowserDialog
-        {
-            Description = "选择新的 Game UI Studio 工作区输出目录",
-            UseDescriptionForTitle = true,
-            ShowNewFolderButton = true,
-            SelectedPath = _studioStore?.RootDirectory ?? WorkbenchStore.DefaultRootDirectory,
-        };
-        if (dialog.ShowDialog() != Forms.DialogResult.OK) return;
-        OutputDirectoryBox.Text = dialog.SelectedPath;
-        await ApplyOutputDirectoryFromUiAsync(dialog.SelectedPath);
-    }
 
     private void OpenOutputDirectoryButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1598,6 +1566,119 @@ public partial class MainWindow : Window
         });
     }
 
+    private void SettingsSectionToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string section }) return;
+
+        var target = section switch
+        {
+            "comfy" => ComfyDetailsPanel,
+            "network" => NetworkDetailsPanel,
+            "workspace" => WorkspaceDetailsPanel,
+            "appearance" => AppearanceDetailsPanel,
+            "advanced" => AdvancedDetailsPanel,
+            _ => null,
+        };
+        if (target is null) return;
+
+        var expandTarget = target.Visibility != Visibility.Visible;
+        ComfyDetailsPanel.Visibility = Visibility.Collapsed;
+        NetworkDetailsPanel.Visibility = Visibility.Collapsed;
+        WorkspaceDetailsPanel.Visibility = Visibility.Collapsed;
+        AppearanceDetailsPanel.Visibility = Visibility.Collapsed;
+        AdvancedDetailsPanel.Visibility = Visibility.Collapsed;
+        if (expandTarget) target.Visibility = Visibility.Visible;
+        UpdateSettingsSectionToggleLabels();
+    }
+
+    private void UpdateSettingsSectionToggleLabels()
+    {
+        ComfySettingsToggleButton.Content = ComfyDetailsPanel.Visibility == Visibility.Visible ? "收起 ▴" : "展开 ▾";
+        NetworkSettingsToggleButton.Content = NetworkDetailsPanel.Visibility == Visibility.Visible ? "收起 ▴" : "展开 ▾";
+        WorkspaceSettingsToggleButton.Content = WorkspaceDetailsPanel.Visibility == Visibility.Visible ? "收起 ▴" : "展开 ▾";
+        AppearanceSettingsToggleButton.Content = AppearanceDetailsPanel.Visibility == Visibility.Visible ? "收起 ▴" : "展开 ▾";
+        AdvancedSettingsToggleButton.Content = AdvancedDetailsPanel.Visibility == Visibility.Visible ? "收起 ▴" : "展开 ▾";
+    }
+
+    private void ThemeToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        var target = ThemeManager.IsDark ? AppThemePreference.Light : AppThemePreference.Dark;
+        ApplyThemePreference(target);
+    }
+
+    private void ThemePreferenceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializingControls || _suppressThemePreferenceChange || !IsLoaded) return;
+        if (ThemePreferenceCombo.SelectedItem is ComboBoxItem { Tag: string tag } &&
+            Enum.TryParse<AppThemePreference>(tag, out var preference))
+        {
+            ApplyThemePreference(preference);
+        }
+    }
+
+    private void ApplyThemePreference(AppThemePreference preference)
+    {
+        _config.ThemePreference = preference;
+        ThemeManager.Apply(preference);
+        try
+        {
+            _configStore.Save(_config);
+        }
+        catch (Exception error)
+        {
+            Error("保存主题设置失败", error);
+        }
+    }
+
+    private void SetThemePreferenceSelection(AppThemePreference preference)
+    {
+        _suppressThemePreferenceChange = true;
+        try
+        {
+            ThemePreferenceCombo.SelectedIndex = preference switch
+            {
+                AppThemePreference.Light => 1,
+                AppThemePreference.Dark => 2,
+                _ => 0,
+            };
+        }
+        finally
+        {
+            _suppressThemePreferenceChange = false;
+        }
+    }
+
+    private void UpdateThemeControls()
+    {
+        var preference = ThemeManager.Preference;
+        var preferenceLabel = preference switch
+        {
+            AppThemePreference.Light => "明亮",
+            AppThemePreference.Dark => "暗色",
+            _ => "跟随系统",
+        };
+        var effectiveLabel = ThemeManager.IsDark ? "暗色" : "明亮";
+        ThemePreferenceSummaryText.Text = $"{preferenceLabel} · 当前{effectiveLabel}";
+        EffectiveThemeText.Text = $"当前实际效果：{effectiveLabel}";
+        ThemeToggleIcon.Text = ThemeManager.IsDark ? "☀" : "☾";
+        ThemeToggleButton.ToolTip = ThemeManager.IsDark ? "切换到明亮主题" : "切换到暗色主题";
+        SetThemePreferenceSelection(preference);
+    }
+
+    private void ThemeManager_ThemeChanged(object? sender, EventArgs e)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => ThemeManager_ThemeChanged(sender, e));
+            return;
+        }
+
+        UpdateThemeControls();
+        RefreshRuntimeState();
+        UpdateNetworkStatus();
+        RefreshMcpPage();
+    }
+
     private void Nav_Checked(object sender, RoutedEventArgs e)
     {
         if (sender is RadioButton { Tag: string page }) NavigateTo(page);
@@ -1611,16 +1692,14 @@ public partial class MainWindow : Window
         McpPanel.Visibility = page == "mcp" ? Visibility.Visible : Visibility.Collapsed;
         LogsPanel.Visibility = page == "logs" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPanel.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
-        EnvironmentRail.Visibility = overview ? Visibility.Visible : Visibility.Collapsed;
-        EnvironmentColumn.Width = new GridLength(overview ? 320 : 0);
-        PageHost.Margin = overview ? new Thickness(34, 30, 0, 24) : new Thickness(34, 30, 34, 24);
+        PageHost.Margin = new Thickness(34, 30, 34, 24);
         PageHeaderPanel.Visibility = Visibility.Visible;
         (PageTitleText.Text, PageSubtitleText.Text) = page switch
         {
             "client" => ("集成与客户端", "生成安装提示词，让目标电脑的 AI 自动部署技能与 MCP。"),
             "mcp" => ("MCP 服务", "查看 MCP 端点与连接状态，一键生成 AI 连接提示词。"),
             "logs" => ("运行日志", "查看 ComfyUI 输出、服务操作和错误信息。"),
-            "settings" => ("设置", "配置 ComfyUI 服务、网络访问、工作区与本地数据。"),
+            "settings" => ("设置", "先看摘要，展开卡片后再修改详细配置。"),
             _ => ("创作台", "环境已就绪。生成整屏界面，或从参考图拆出可复用的按钮、图标与面板。"),
         };
         if (overview)
@@ -1649,7 +1728,7 @@ public partial class MainWindow : Window
     {
         var running = _studioServer is { IsRunning: true };
         McpStatusText.Text = running ? "运行中" : "未启动";
-        McpStatusText.Foreground = running ? new SolidColorBrush(Color.FromRgb(24, 132, 82)) : new SolidColorBrush(Color.FromRgb(166, 106, 36));
+        McpStatusText.Foreground = running ? ThemeManager.GetBrush("SuccessBrush") : ThemeManager.GetBrush("WarningBrush");
         McpLocalUrlText.Text = running ? $"{_studioServer!.Url.TrimEnd('/')}/mcp" : $"http://127.0.0.1:{StudioServer.PreferredPort}/mcp";
         McpLanUrlText.Text = running && !string.IsNullOrWhiteSpace(_studioServer!.LanUrl)
             ? $"{_studioServer.LanUrl.TrimEnd('/')}/mcp"
@@ -1840,8 +1919,6 @@ public partial class MainWindow : Window
             // 走统一入口，不要再单独改这几个控件：否则头部徽章、左下角卡片
             // 和概览大标题会各自显示不同的文案。
             UpdateServiceStatus(new ServiceStatus(true, true, health.Message));
-            OverviewEndpointText.Text = health.ComfyUrl;
-            OverviewEndpointText.ToolTip = health.ComfyUrl;
         }
         return _studioServer.Url;
     }
@@ -1856,19 +1933,19 @@ public partial class MainWindow : Window
             _lastBackendProbeAt = null;
         }
 
-        StatusText.Text = status.Message;
         var color = status.Healthy
-            ? Color.FromRgb(39, 136, 109)
+            ? ThemeManager.GetColor("SuccessBrush")
             : status.Running
-                ? Color.FromRgb(150, 105, 15)
+                ? ThemeManager.GetColor("WarningBrush")
                 : !string.IsNullOrWhiteSpace(_autoStartError)
-                    ? Color.FromRgb(176, 58, 46)
-                    : Color.FromRgb(139, 152, 174);
+                    ? ThemeManager.GetColor("DangerBrush")
+                    : ThemeManager.GetColor("NeutralStatusBrush");
         var brush = new SolidColorBrush(color);
         StatusDot.Fill = brush;
         FooterStatusDot.Fill = brush;
-        StatusText.Foreground = brush;
-        StatusBadge.Background = System.Windows.Media.Brushes.Transparent;
+        StatusDot.ToolTip = status.Message;
+        FooterStatusDot.ToolTip = status.Message;
+        OverviewHeadlineText.ToolTip = status.Message;
 
         UpdateEndpointLabels();
         RefreshRuntimeState();
@@ -1888,66 +1965,54 @@ public partial class MainWindow : Window
         var readyCount = (fluxReady ? 1 : 0) + (qwenReady ? 1 : 0) + (mossReady ? 1 : 0) + (birefnetReady ? 1 : 0);
 
         BackendScoreText.Text = $"{readyCount} / 4";
-        SetBackendRow(PanelFluxDot, PanelFluxText, fluxReady, probed, running, _backendChecking);
-        SetBackendRow(PanelQwenDot, PanelQwenText, qwenReady, probed, running, _backendChecking);
-        SetBackendRow(PanelMossDot, PanelMossText, mossReady, probed, running, _backendChecking);
-        SetBackendRow(PanelBirefnetDot, PanelBirefnetText, birefnetReady, probed, running, _backendChecking);
 
         if (healthy)
         {
             if (_backendChecking)
-                SetStatusHeading("正在检查", Color.FromRgb(150, 105, 15));
+                SetStatusHeading("正在检查", ThemeManager.GetColor("WarningBrush"));
             else if (_backendCheckFailed)
-                SetStatusHeading("检查失败", Color.FromRgb(176, 58, 46));
+                SetStatusHeading("检查失败", ThemeManager.GetColor("DangerBrush"));
             else if (probed)
                 SetStatusHeading(
                     readyCount == 4 ? "已就绪" : readyCount > 0 ? "部分可用" : "需要处理",
-                    readyCount == 4 ? Color.FromRgb(39, 136, 109) : readyCount > 0 ? Color.FromRgb(150, 105, 15) : Color.FromRgb(176, 58, 46));
+                    readyCount == 4 ? ThemeManager.GetColor("SuccessBrush") : readyCount > 0 ? ThemeManager.GetColor("WarningBrush") : ThemeManager.GetColor("DangerBrush"));
             else
-                SetStatusHeading("服务就绪", Color.FromRgb(39, 136, 109));
+                SetStatusHeading("服务就绪", ThemeManager.GetColor("SuccessBrush"));
         }
         else if (running)
         {
-            SetStatusHeading("正在启动", Color.FromRgb(150, 105, 15));
+            SetStatusHeading("正在启动", ThemeManager.GetColor("WarningBrush"));
         }
         else if (!string.IsNullOrWhiteSpace(_autoStartError))
         {
-            SetStatusHeading("需要处理", Color.FromRgb(176, 58, 46));
+            SetStatusHeading("需要处理", ThemeManager.GetColor("DangerBrush"));
         }
         else
         {
-            SetStatusHeading("未启动", Color.FromRgb(111, 111, 111));
+            SetStatusHeading("未启动", ThemeManager.GetColor("Muted2Brush"));
         }
 
         if (probed)
         {
             var gpuName = string.IsNullOrWhiteSpace(readiness!.GpuName) ? "GPU 信息不可用" : CleanGpuName(readiness.GpuName);
             var used = Math.Max(0, readiness.VramTotalGb - readiness.VramFreeGb);
-            var percent = readiness.VramTotalGb > 0 ? Math.Clamp(used / readiness.VramTotalGb * 100, 0, 100) : 0;
             GpuSummaryText.Text = gpuName;
             GpuSummaryText.ToolTip = gpuName;
-            GpuVramText.Text = readiness.VramTotalGb > 0 ? $"{used:0.#} / {readiness.VramTotalGb:0.#} GB" : "—";
-            VramUsageBar.Value = percent;
             FooterVramText.Text = readiness.VramTotalGb > 0 ? $"显存 {used:0.#} / {readiness.VramTotalGb:0.#} GB" : "显存 —";
         }
         else
         {
             GpuSummaryText.Text = running ? (_backendChecking ? "正在读取设备信息…" : "尚未检查") : "等待 ComfyUI 启动";
             GpuSummaryText.ToolTip = null;
-            GpuVramText.Text = "—";
-            VramUsageBar.Value = 0;
             FooterVramText.Text = "显存 —";
         }
 
         var queueCount = _studioRunner?.ActiveJobCount ?? 0;
-        QueueStatusText.Text = queueCount == 0 ? "空闲" : $"{queueCount} 个任务";
         FooterQueueText.Text = queueCount == 0 ? "队列空闲" : $"队列 {queueCount}";
         FooterStartupText.Text = _lastStartupSeconds is double startup ? $"启动 {startup:0.0} s" : "启动 —";
-        StartMetaText.Text = BuildStartMetaText(fluxReady, qwenReady, mossReady, birefnetReady);
         RuntimeStatusText.Text = BuildRuntimeText(running, healthy);
         LastCheckText.Text = FormatLastCheck();
-        CheckTimeText.Text = LastCheckText.Text;
-        ModelCheckSummaryText.Text = $"ComfyUI {(!running ? "未运行" : healthy ? "运行中" : "启动中")}  ·  模型 {readyCount} / 4";
+
         if (OverviewPanel.Visibility == Visibility.Visible)
         {
             PageSubtitleText.Text = healthy
@@ -1958,20 +2023,17 @@ public partial class MainWindow : Window
                     ? "正在自动准备本地创作环境。"
                     : "ComfyUI 未运行，请检查环境或启动服务。";
         }
-        OutputDirectoryText.Text = _studioStore?.RootDirectory ?? "—";
+
         FooterOutputText.Text = _studioStore is null ? "输出 —" : $"输出 {_studioStore.RootDirectory}";
         if (!string.IsNullOrWhiteSpace(_outputDirectoryWarning))
         {
-            OutputDirectoryText.Text = $"{_studioStore?.RootDirectory ?? "—"} · 已回退默认目录";
-            OutputDirectoryText.Foreground = new SolidColorBrush(Color.FromRgb(176, 58, 46));
-            FooterOutputText.Foreground = new SolidColorBrush(Color.FromRgb(176, 58, 46));
+            FooterOutputText.Foreground = ThemeManager.GetBrush("DangerBrush");
             if (OverviewPanel.Visibility == Visibility.Visible)
                 PageSubtitleText.Text = _outputDirectoryWarning;
         }
         else
         {
-            OutputDirectoryText.Foreground = new SolidColorBrush(Color.FromRgb(90, 90, 90));
-            FooterOutputText.Foreground = new SolidColorBrush(Color.FromRgb(111, 111, 111));
+            FooterOutputText.Foreground = ThemeManager.GetBrush("Muted2Brush");
         }
 
         if (_backendChecking)
@@ -1983,18 +2045,10 @@ public partial class MainWindow : Window
         else
             SetBackendMessage(_autoStartError ?? "ComfyUI 尚未运行。", !string.IsNullOrWhiteSpace(_autoStartError));
 
+        QwenStatusText.Visibility = _backendChecking || _backendCheckFailed || !healthy || readyCount < 4
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         UpdateActionAvailability();
-    }
-
-    private string BuildStartMetaText(bool fluxReady, bool qwenReady, bool mossReady, bool birefnetReady)
-    {
-        var models = new List<string>();
-        if (fluxReady) models.Add("FLUX 3 Klein");
-        if (qwenReady) models.Add("Qwen-Image 2.1");
-        if (mossReady) models.Add("MOSS-Image");
-        if (birefnetReady) models.Add("BiRefNet");
-        var startup = _lastStartupSeconds is double seconds ? $"启动 {seconds:0.0} s" : "启动 —";
-        return models.Count == 0 ? $"本地 ComfyUI 工作流 · {startup}" : $"{string.Join(" · ", models.Take(2))} · {startup}";
     }
 
     private string FormatLastCheck()
@@ -2017,6 +2071,7 @@ public partial class MainWindow : Window
     {
         QwenStatusText.Text = message;
         QwenStatusText.ToolTip = message;
+        QwenStatusText.Foreground = ThemeManager.GetBrush(error ? "DangerBrush" : "WarningBrush");
     }
 
     private string BuildRuntimeText(bool running, bool healthy)
@@ -2044,51 +2099,10 @@ public partial class MainWindow : Window
         StartButton.Content = string.IsNullOrWhiteSpace(_autoStartError) ? "启动服务" : "重试启动";
         StartButton.Visibility = !running && !_autoStarting && !_serviceBusy ? Visibility.Visible : Visibility.Collapsed;
         StartButton.IsEnabled = !running && canInteract;
-        EntryDecomposeButton.IsEnabled = healthy && canInteract;
-        EntryToolsButton.IsEnabled = healthy && canInteract;
     }
     private static string CleanGpuName(string name)
         => name.Replace("cuda:0 ", "").Replace(" : cudaMallocAsync", "").Trim();
 
-    private static void SetBackendRow(
-        System.Windows.Shapes.Ellipse dot,
-        TextBlock text,
-        bool ready,
-        bool probed,
-        bool running,
-        bool checking)
-    {
-        Color color;
-        string label;
-        if (ready)
-        {
-            color = Color.FromRgb(39, 136, 109);
-            label = "已就绪";
-        }
-        else if (checking)
-        {
-            color = Color.FromRgb(217, 166, 75);
-            label = "校验中";
-        }
-        else if (!running)
-        {
-            color = Color.FromRgb(112, 133, 136);
-            label = "—";
-        }
-        else if (!probed)
-        {
-            color = Color.FromRgb(112, 133, 136);
-            label = "未检查";
-        }
-        else
-        {
-            color = Color.FromRgb(176, 58, 46);
-            label = "未就绪";
-        }
-        dot.Fill = new SolidColorBrush(color);
-        text.Text = label;
-        text.Foreground = new SolidColorBrush(color);
-    }
 
     /// <summary>
     /// 跑一次真实后端探测并刷新首页。结果来自 ComfyUI 状态检查脚本。
@@ -2135,9 +2149,8 @@ public partial class MainWindow : Window
             ? _lanAddress
             : "127.0.0.1";
         var endpoint = $"http://{host}:{_config.ComfyUiPort}";
-        OverviewEndpointText.Text = endpoint;
-        OverviewEndpointText.ToolTip = endpoint;
         FooterEndpointText.Text = "ComfyUI " + endpoint.Replace("http://", "");
+        FooterEndpointText.ToolTip = endpoint;
     }
     private void UpdateNetworkActionState()
     {
@@ -2152,9 +2165,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(message))
         {
             NetworkApplyStatusText.Text = message;
-            NetworkApplyStatusText.Foreground = new SolidColorBrush(error
-                ? Color.FromRgb(200, 75, 86)
-                : warning ? Color.FromRgb(166, 106, 36) : Color.FromRgb(47, 125, 98));
+            NetworkApplyStatusText.Foreground = ThemeManager.GetBrush(error ? "DangerBrush" : warning ? "WarningBrush" : "SuccessBrush");
             return;
         }
 
@@ -2163,7 +2174,7 @@ public partial class MainWindow : Window
             var current = _config.ListenMode == ListenMode.Lan ? "局域网" : "仅本机";
             var pending = SelectedListenMode == ListenMode.Lan ? "局域网" : "仅本机";
             NetworkApplyStatusText.Text = $"有未应用更改：当前为{current}，待应用为{pending}。请点击“保存并应用”。";
-            NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(166, 106, 36));
+            NetworkApplyStatusText.Foreground = ThemeManager.GetBrush("WarningBrush");
             return;
         }
 
@@ -2176,19 +2187,17 @@ public partial class MainWindow : Window
                 _ => "防火墙状态未确认",
             };
             NetworkApplyStatusText.Text = $"局域网已启用 · {firewall} · {_studioServer.LanUrl.TrimEnd('/')}/mcp";
-            NetworkApplyStatusText.Foreground = new SolidColorBrush(_firewallConfigured == true
-                ? Color.FromRgb(47, 125, 98)
-                : Color.FromRgb(166, 106, 36));
+            NetworkApplyStatusText.Foreground = ThemeManager.GetBrush(_firewallConfigured == true ? "SuccessBrush" : "WarningBrush");
         }
         else if (_config.ListenMode == ListenMode.Lan)
         {
             NetworkApplyStatusText.Text = "局域网设置尚未生效，请点击“重新应用网络设置”。";
-            NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(166, 106, 36));
+            NetworkApplyStatusText.Foreground = ThemeManager.GetBrush("WarningBrush");
         }
         else
         {
             NetworkApplyStatusText.Text = "当前：仅本机模式 · 如需远程访问，请选择局域网并保存并应用";
-            NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133));
+            NetworkApplyStatusText.Foreground = ThemeManager.GetBrush("NeutralStatusBrush");
         }
     }
     private void OpenDataFolderButton_Click(object sender, RoutedEventArgs e) => OpenFolder(AppPaths.DataDirectory);
@@ -2293,6 +2302,7 @@ public partial class MainWindow : Window
             DistributionPort = distributionPort,
             ClientDistDirectory = ClientDistBox.Text.Trim(),
             OutputDirectory = _config.OutputDirectory ?? "",
+            ThemePreference = _config.ThemePreference,
         };
     }
 
