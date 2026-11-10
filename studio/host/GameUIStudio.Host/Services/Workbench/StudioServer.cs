@@ -51,6 +51,20 @@ public sealed class StudioServer : IAsyncDisposable
     public async Task StartAsync(string? lanAddress = null, CancellationToken cancellationToken = default)
     {
         if (_app is not null) return;
+        IPAddress? lan = null;
+        if (!string.IsNullOrWhiteSpace(lanAddress))
+        {
+            if (!IPAddress.TryParse(lanAddress, out lan) ||
+                lan.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork ||
+                IPAddress.IsLoopback(lan))
+            {
+                throw new ArgumentException("局域网监听地址无效。", nameof(lanAddress));
+            }
+            LanAddressPolicy.ValidateUnicast(lan, nameof(lanAddress));
+            if (!IsPortAvailable(lan, PreferredPort))
+                throw new IOException($"局域网地址 {lanAddress} 的端口 {PreferredPort} 已被占用。");
+        }
+
         var webRoot = Path.Combine(AppContext.BaseDirectory, "Web");
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
@@ -63,14 +77,7 @@ public sealed class StudioServer : IAsyncDisposable
             // 允许 50MB 图片以 base64 内联（JSON 膨胀约 4/3），默认 30MB 会先于工具层拒绝。
             options.Limits.MaxRequestBodySize = 96L * 1024 * 1024;
             options.Listen(IPAddress.Loopback, IsPortAvailable(IPAddress.Loopback, PreferredPort) ? PreferredPort : 0);
-            if (!string.IsNullOrWhiteSpace(lanAddress) && IPAddress.TryParse(lanAddress, out var lan))
-            {
-                try
-                {
-                    if (IsPortAvailable(lan, PreferredPort)) options.Listen(lan, PreferredPort);
-                }
-                catch { }
-            }
+            if (lan is not null) options.Listen(lan, PreferredPort);
         });
         builder.Services.ConfigureHttpJsonOptions(options =>
         {
@@ -230,27 +237,41 @@ public sealed class StudioServer : IAsyncDisposable
             await context.Response.SendFileAsync(index);
         });
 
-        await app.StartAsync(cancellationToken);
-        var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses;
-        Url = addresses?.FirstOrDefault(address => address.StartsWith("http://127.0.0.1", StringComparison.Ordinal))
-            ?.Replace("://[::]:", "://127.0.0.1:", StringComparison.Ordinal)
-            ?? addresses?.FirstOrDefault()?.Replace("://[::]:", "://127.0.0.1:", StringComparison.Ordinal)
-            ?? $"http://127.0.0.1:{PreferredPort}";
-        LanUrl = addresses?.FirstOrDefault(address => !address.StartsWith("http://127.0.0.1", StringComparison.Ordinal));
-        _mcp.BaseUrl = Url;
-        _app = app;
         try
         {
-            var runtimePath = Path.Combine(_store.RootDirectory, "runtime.json");
-            File.WriteAllText(runtimePath, JsonSerializer.Serialize(new
+            await app.StartAsync(cancellationToken);
+            var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses;
+            Url = addresses?.FirstOrDefault(address => address.StartsWith("http://127.0.0.1", StringComparison.Ordinal))
+                ?.Replace("://[::]:", "://127.0.0.1:", StringComparison.Ordinal)
+                ?? addresses?.FirstOrDefault()?.Replace("://[::]:", "://127.0.0.1:", StringComparison.Ordinal)
+                ?? $"http://127.0.0.1:{PreferredPort}";
+            LanUrl = addresses?.FirstOrDefault(address => !address.StartsWith("http://127.0.0.1", StringComparison.Ordinal));
+            if (lan is not null && LanUrl is null)
+                throw new IOException($"MCP 未能绑定局域网地址 {lanAddress}:{PreferredPort}。");
+
+            _mcp.BaseUrl = Url;
+            _app = app;
+            try
             {
-                url = Url,
-                lanUrl = LanUrl,
-                pid = Environment.ProcessId,
-                startedAt = DateTimeOffset.Now,
-            }, new JsonSerializerOptions { WriteIndented = true }));
+                var runtimePath = Path.Combine(_store.RootDirectory, "runtime.json");
+                File.WriteAllText(runtimePath, JsonSerializer.Serialize(new
+                {
+                    url = Url,
+                    lanUrl = LanUrl,
+                    pid = Environment.ProcessId,
+                    startedAt = DateTimeOffset.Now,
+                }, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch { }
         }
-        catch { }
+        catch
+        {
+            try { await app.StopAsync(TimeSpan.FromSeconds(3)); } catch { }
+            await app.DisposeAsync();
+            Url = "";
+            LanUrl = null;
+            throw;
+        }
     }
 
     /// <summary>重写 runtime.json（url/lanUrl），供客户机薄桥与安装流程读取最新值。</summary>
@@ -472,5 +493,8 @@ public sealed class StudioServer : IAsyncDisposable
         try { await _app.StopAsync(TimeSpan.FromSeconds(3)); } catch { }
         await _app.DisposeAsync();
         _app = null;
+        Url = "";
+        LanUrl = null;
+        _mcpSessions.Clear();
     }
 }

@@ -25,6 +25,8 @@ public sealed class ClientDistributionServer : IAsyncDisposable
     public async Task StartAsync(IPAddress bindAddress, int port, string clientDirectory, string publicHost, int comfyUiPort, string? stableToken = null, string? studioUrl = null, CancellationToken cancellationToken = default)
     {
         if (IsRunning) return;
+        if (!IPAddress.IsLoopback(bindAddress))
+            LanAddressPolicy.ValidateUnicast(bindAddress, nameof(bindAddress));
         _clientDirectory = Path.GetFullPath(clientDirectory);
         var catalogPath = Path.Combine(_clientDirectory, "catalog.json");
         if (!File.Exists(catalogPath))
@@ -123,6 +125,34 @@ public sealed class ClientDistributionServer : IAsyncDisposable
                     var host = query["host"] ?? "";
                     var prompt = BuildPrompt(platform, clientKind, host);
                     await WriteResponseAsync(stream, 200, "text/plain; charset=utf-8", prompt.Text, method == "HEAD", cancellationToken);
+                    return;
+                }
+                if (relative == "sync/manifest.json")
+                {
+                    var manifestPath = Path.Combine(_clientDirectory, "sync", "manifest.json");
+                    if (!File.Exists(manifestPath))
+                    {
+                        await WriteResponseAsync(stream, 404, "text/plain; charset=utf-8", "Sync manifest not found", method == "HEAD", cancellationToken);
+                        return;
+                    }
+                    await WriteResponseAsync(stream, 200, "application/json; charset=utf-8", await File.ReadAllTextAsync(manifestPath, cancellationToken), method == "HEAD", cancellationToken);
+                    return;
+                }
+                if (relative.StartsWith("sync/skills/", StringComparison.Ordinal))
+                {
+                    var fileName = relative["sync/skills/".Length..];
+                    if (Path.GetFileName(fileName) != fileName || !fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await WriteResponseAsync(stream, 400, "text/plain; charset=utf-8", "Bad path", method == "HEAD", cancellationToken);
+                        return;
+                    }
+                    var file = Path.Combine(_clientDirectory, "sync", "skills", fileName);
+                    if (!File.Exists(file))
+                    {
+                        await WriteResponseAsync(stream, 404, "text/plain; charset=utf-8", "File not found", method == "HEAD", cancellationToken);
+                        return;
+                    }
+                    await WriteFileResponseAsync(stream, file, method == "HEAD", cancellationToken);
                     return;
                 }
                 if (relative.StartsWith("files/", StringComparison.Ordinal))
@@ -233,6 +263,7 @@ h1{font-family:Georgia,serif;font-size:38px;margin:0 0 8px}p{color:#5c635c}.grid
 <div class="actions"><button id="generate">生成安装提示词</button><span class="hint" id="status"></span></div>
 <textarea id="prompt" spellcheck="false" readonly></textarea>
 <p class="hint">将提示词粘贴到目标电脑的 Codex 或 Cursor。安装器会校验下载文件并合并现有 MCP 配置。</p>
+<p class="hint">后续 Host 更新 skill 后，客户端可直接说“更新 Game UI Studio skill”；同步器只下载变化项，完成后需新开会话或重启客户端。</p>
 </main>
 <script>
 const entries={{{entries}}};

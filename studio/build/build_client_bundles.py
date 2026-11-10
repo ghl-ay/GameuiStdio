@@ -177,6 +177,7 @@ def prepare_skills(stage: Path) -> None:
         "game-ui-product-design",
         "game-ui-specification",
         "game-ui-sprite-sheet-splitter",
+        "game-ui-studio-maintenance",
         "game-ui-workflow",
     ]
     missing = [name for name in required if not (skills_target / name / "SKILL.md").is_file()]
@@ -239,6 +240,76 @@ def zip_bundle(stage: Path, target: Path, platform: str) -> None:
             info.external_attr = (stat.S_IFREG | (mode & 0o777)) << 16
             with path.open("rb") as stream:
                 archive.writestr(info, stream.read(), compress_type=zipfile.ZIP_DEFLATED)
+
+
+def write_sync_assets(output: Path) -> Path:
+    work = Path(tempfile.mkdtemp(prefix="game-ui-studio-sync-build-"))
+    output.mkdir(parents=True, exist_ok=True)
+    staging_root = Path(tempfile.mkdtemp(prefix=".game-ui-studio-sync-", dir=output))
+    staging_sync = staging_root / "sync"
+    previous_sync: Path | None = None
+    try:
+        stage = work / "stage"
+        stage.mkdir(parents=True, exist_ok=True)
+        prepare_skills(stage)
+        skills_root = stage / "skills"
+        skills_output = staging_sync / "skills"
+        skills_output.mkdir(parents=True, exist_ok=True)
+        skills: dict[str, dict[str, object]] = {}
+        for skill_dir in sorted(path for path in skills_root.iterdir() if path.is_dir()):
+            generated_runtime = skill_dir / "CLIENT_RUNTIME.md"
+            if generated_runtime.exists():
+                generated_runtime.unlink()
+            archive_name = f"{skill_dir.name}.zip"
+            archive_path = skills_output / archive_name
+            with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+                for path in sorted(skill_dir.rglob("*")):
+                    if not path.is_file():
+                        continue
+                    relative = path.relative_to(skills_root).as_posix()
+                    info = zipfile.ZipInfo.from_file(path, relative)
+                    info.date_time = (1980, 1, 1, 0, 0, 0)
+                    info.external_attr = (stat.S_IFREG | (path.stat().st_mode & 0o777)) << 16
+                    with path.open("rb") as stream:
+                        archive.writestr(info, stream.read(), compress_type=zipfile.ZIP_DEFLATED)
+            skills[skill_dir.name] = {
+                "version": DEPENDENCIES["product_version"],
+                "sha256": sha256_file(archive_path),
+                "size": archive_path.stat().st_size,
+                "archive": f"skills/{archive_name}",
+            }
+        manifest_path = staging_sync / "manifest.json"
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "product_version": DEPENDENCIES["product_version"],
+                    "generated_at": datetime.now(timezone.utc).isoformat(),
+                    "restart_required": True,
+                    "skills": skills,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        final_sync = output / "sync"
+        if final_sync.exists():
+            previous_sync = output / f".sync-previous-{os.getpid()}"
+            if previous_sync.exists():
+                shutil.rmtree(previous_sync)
+            final_sync.rename(previous_sync)
+        staging_sync.rename(final_sync)
+        if previous_sync is not None:
+            shutil.rmtree(previous_sync, ignore_errors=True)
+            previous_sync = None
+        return final_sync / "manifest.json"
+    finally:
+        if previous_sync is not None and previous_sync.exists() and not (output / "sync").exists():
+            previous_sync.rename(output / "sync")
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(staging_root, ignore_errors=True)
 
 
 def build_platform(
@@ -358,6 +429,8 @@ def main() -> int:
         print(json.dumps(entry, ensure_ascii=False))
     catalog = write_catalog(output, entries)
     print(f"Catalog: {catalog}")
+    sync_manifest = write_sync_assets(output)
+    print(f"Skill sync manifest: {sync_manifest}")
     return 0
 
 

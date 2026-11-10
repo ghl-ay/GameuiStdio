@@ -16,6 +16,7 @@ export function parseArgs(argv: string[]): InstallOptions {
   let nonInteractive = false;
   let browserProxy: string | undefined;
   let studioUrl: string | undefined;
+  let syncUrl: string | undefined;
   let skipDependencies = false;
   let skipSelfCheck = false;
   let uninstall = false;
@@ -33,6 +34,8 @@ export function parseArgs(argv: string[]): InstallOptions {
       browserProxy = argv[++index];
     } else if (arg === "--studio-url") {
       studioUrl = argv[++index];
+    } else if (arg === "--sync-url") {
+      syncUrl = argv[++index];
     } else if (arg === "--mcp-token") {
       // 已弃用：旧安装提示词还会带这个参数，接受但忽略，避免破坏已分发的链接。
       argv[++index];
@@ -51,7 +54,7 @@ export function parseArgs(argv: string[]): InstallOptions {
     } else if (arg === "--allow-python-download") {
       allowPythonDownload = true;
     } else if (arg === "-h" || arg === "--help") {
-      console.log("Usage: bun install.ts --client codex|cursor|both|auto --comfyui-url URL [--studio-url URL] [--home DIR] [--force] [--dry-run] [--non-interactive] [--browser-proxy URL] [--uninstall] [--allow-python-download]");
+      console.log("Usage: bun install.ts --client codex|cursor|both|auto --comfyui-url URL [--studio-url URL] [--sync-url URL] [--home DIR] [--force] [--dry-run] [--non-interactive] [--browser-proxy URL] [--uninstall] [--allow-python-download]");
       process.exit(0);
     } else {
       throw new Error(`unknown argument: ${arg}`);
@@ -74,6 +77,7 @@ export function parseArgs(argv: string[]): InstallOptions {
     allowPythonDownload,
     browserProxy,
     studioUrl,
+    syncUrl,
     skipDependencies,
     skipSelfCheck,
   };

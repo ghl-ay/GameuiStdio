@@ -42,7 +42,7 @@ public sealed class ClientPromptBuilder
             unpack = $"mkdir -p /tmp/game-ui-studio-client && unzip -q /tmp/{entry.Archive} -d /tmp/game-ui-studio-client";
             install = "cd /tmp/game-ui-studio-client\n" +
                       "chmod +x install.sh runtime/bun/bun runtime/uv/uv\n" +
-                      $"bash install.sh --client {client} --comfyui-url '{uri.GetLeftPart(UriPartial.Authority)}{uri.AbsolutePath.TrimEnd('/')}' --studio-url '{studioUrl}' --non-interactive";
+                      $"bash install.sh --client {client} --comfyui-url '{uri.GetLeftPart(UriPartial.Authority)}{uri.AbsolutePath.TrimEnd('/')}' --studio-url '{studioUrl}' --sync-url '{serverBaseUrl.TrimEnd('/')}' --non-interactive";
         }
         else
         {
@@ -50,7 +50,7 @@ public sealed class ClientPromptBuilder
                        $"Get-FileHash \"$env:TEMP\\{entry.Archive}\" -Algorithm SHA256";
             unpack = $"Expand-Archive -LiteralPath \"$env:TEMP\\{entry.Archive}\" -DestinationPath \"$env:TEMP\\game-ui-studio-client\" -Force";
             install = "Set-Location \"$env:TEMP\\game-ui-studio-client\"\n" +
-                      $".\\install.ps1 --client {client} --comfyui-url '{uri.GetLeftPart(UriPartial.Authority)}{uri.AbsolutePath.TrimEnd('/')}' --studio-url '{studioUrl}' --non-interactive";
+                      $".\\install.ps1 --client {client} --comfyui-url '{uri.GetLeftPart(UriPartial.Authority)}{uri.AbsolutePath.TrimEnd('/')}' --studio-url '{studioUrl}' --sync-url '{serverBaseUrl.TrimEnd('/')}' --non-interactive";
         }
 
         var text = $"""
@@ -73,6 +73,7 @@ public sealed class ClientPromptBuilder
 5. image-master 必须只监听 `127.0.0.1:3000`，不要改成 `0.0.0.0`。
 6. 安装完成后，把安装器输出的 JSON 原样汇总给我；如果失败，报告失败阶段和完整错误。
 7. 不要结束在“已安装”：必须确认 report.ok=true、Python 依赖检查通过、image-master 核心工具检查通过、game-ui-studio MCP 已写入配置、ComfyUI 自检通过。
+8. 确认已安装 `game-ui-studio-maintenance` skill；以后用户说“更新 Game UI Studio skill”时，该 skill 会调用托管同步器。
 
 下载与校验：
 ```text

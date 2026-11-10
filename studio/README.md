@@ -65,11 +65,13 @@ powershell -ExecutionPolicy Bypass -File studio\build\build_host.ps1
 
 1. Windows 上运行 `GameUIStudioHost.exe`。
 2. 选择已有 ComfyUI 根目录。
-3. 选择“仅本机”或“局域网”，启动服务。
-4. 局域网模式点击“配置局域网防火墙”。
+3. 选择“仅本机”或“局域网”；切换模式会自动保存、申请管理员权限配置防火墙并重绑服务，无需重启程序。
+4. 等待局域网端点自检通过后再进行客户端安装。
 5. 在客户端安装区选择目标平台和 Codex/Cursor。
 6. 点击“复制安装提示词”，粘贴到目标电脑的 AI 客户端。
 7. 安装完成后重启目标 AI 客户端。
+
+以后 Host 更新 skill 后，客户端只需说“更新 Game UI Studio skill”。客户端会通过 Host 的增量清单只下载发生变化的 skill，校验 SHA256、备份旧目录并原子替换。同步后需要新开会话或重启客户端才能重新加载 skill。
 
 ## 客户端安装位置
 

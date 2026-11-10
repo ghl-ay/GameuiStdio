@@ -33,6 +33,7 @@ const REQUIRED_SKILLS = [
   "game-ui-product-design",
   "game-ui-specification",
   "game-ui-sprite-sheet-splitter",
+  "game-ui-studio-maintenance",
   "game-ui-workflow",
 ];
 
@@ -67,6 +68,12 @@ export function normalizeComfyUrl(value: string): string {
 export function normalizeStudioUrl(value: string): string {
   const normalized = normalizeComfyUrl(value);
   return normalized || "http://127.0.0.1:8191";
+}
+
+function redactUrl(value: string): string {
+  if (!value) return "";
+  const parsed = new URL(value);
+  return parsed.pathname === "/" ? parsed.origin : `${parsed.origin}/…`;
 }
 
 export function resolveClientTargets(home: string, client: InstallOptions["client"]): ClientTarget[] {
@@ -104,6 +111,10 @@ export function toTomlString(value: string): string {
 
 function serverName(config: McpServerConfig): string {
   return config.name ?? "image-master";
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 function markerStart(name: string): string {
@@ -359,6 +370,8 @@ function writeRuntimeFiles(
   ensureDir(binDir);
   cpSync(join(archiveRoot, "mcp", "image-master-mcp.ts"), join(binDir, "image-master-mcp.ts"));
   cpSync(join(archiveRoot, "mcp", "game-ui-studio-mcp.ts"), join(binDir, "game-ui-studio-mcp.ts"));
+  cpSync(join(archiveRoot, "sync.ts"), join(binDir, "game-ui-studio-sync.ts"));
+  cpSync(join(archiveRoot, "src"), join(binDir, "src"), { recursive: true });
 
   if (windows) {
     writeFileSync(
@@ -369,6 +382,11 @@ function writeRuntimeFiles(
     writeFileSync(
       join(binDir, "image-master-start.cmd"),
       `@echo off\r\ncd /d "${imageMasterDir}"\r\n"${bun}" run start -- -H 127.0.0.1 -p 3000\r\n`,
+      "utf8",
+    );
+    writeFileSync(
+      join(binDir, "game-ui-studio-sync.cmd"),
+      `@echo off\r\n"${bun}" "${join(binDir, "game-ui-studio-sync.ts")}" %*\r\n`,
       "utf8",
     );
   } else {
@@ -382,8 +400,14 @@ function writeRuntimeFiles(
       `#!/bin/sh\ncd ${JSON.stringify(imageMasterDir)} || exit 1\nexec ${JSON.stringify(bun)} run start -- -H 127.0.0.1 -p 3000\n`,
       "utf8",
     );
+    writeFileSync(
+      join(binDir, "game-ui-studio-sync"),
+      `#!/bin/sh\nexec ${shellQuote(bun)} ${shellQuote(join(binDir, "game-ui-studio-sync.ts"))} "$@"\n`,
+      "utf8",
+    );
     chmodSync(join(binDir, "game-ui-python"), 0o755);
     chmodSync(join(binDir, "image-master-start"), 0o755);
+    chmodSync(join(binDir, "game-ui-studio-sync"), 0o755);
   }
 
   const runtimeDoc = [
@@ -394,6 +418,7 @@ function writeRuntimeFiles(
     `- Python wrapper: \`${join(binDir, windows ? "game-ui-python.cmd" : "game-ui-python")}\``,
     `- image-master: \`${imageMasterDir}\``,
     `- image-master App: \`${join(binDir, windows ? "image-master-start.cmd" : "image-master-start")}\``,
+    `- Skill sync command: \`${join(binDir, windows ? "game-ui-studio-sync.cmd" : "game-ui-studio-sync")}\``,
     `- Output directory: \`${join(studioHome, "workspace", "output")}\``,
     `- ComfyUI host: \`${comfyuiUrl}\``,
     "",
@@ -656,9 +681,10 @@ export function installClient(options: InstallOptions, manifest: ArchiveManifest
   ensureDir(outputDir);
   ensureDir(join(studioHome, "browser-profile"));
 
-  const previousVersion = existsSync(previousStatePath)
-    ? (JSON.parse(readFileSync(previousStatePath, "utf8")) as { product_version?: string }).product_version
+  const previousState = existsSync(previousStatePath)
+    ? (JSON.parse(readFileSync(previousStatePath, "utf8")) as { product_version?: string; sync_url?: string })
     : undefined;
+  const previousVersion = previousState?.product_version;
   const sameVersion = previousVersion === manifest.product_version;
   const replaceRuntime = !sameVersion || options.force;
   const runtime = runtimePaths(studioHome);
@@ -745,6 +771,9 @@ export function installClient(options: InstallOptions, manifest: ArchiveManifest
   }
   writeSharedHostConfig(home, comfyuiUrl, backupDir, backups);
   const studioUrl = normalizeStudioUrl(options.studioUrl ?? "http://127.0.0.1:8191");
+  const syncUrl = options.syncUrl ? normalizeStudioUrl(options.syncUrl) : (previousState?.sync_url ?? "");
+  if (!syncUrl)
+    warnings.push("sync_url is not configured; install from the Host install page or pass --sync-url to enable skill updates");
   const mcpConfigs = [
     buildMcpServerConfig(studioHome, browserChannel, options.browserProxy),
     buildGameUiStudioMcpConfig(studioHome, studioUrl),
@@ -787,6 +816,7 @@ export function installClient(options: InstallOptions, manifest: ArchiveManifest
     comfyui_url: comfyuiUrl,
     mcp_server: join(studioHome, "bin", "image-master-mcp.ts"),
     studio_mcp_server: join(studioHome, "bin", "game-ui-studio-mcp.ts"),
+    sync_url: syncUrl,
     python: python.venvPython,
     bun: runtime.bun,
     output_dir: outputDir,
@@ -812,6 +842,7 @@ export function installClient(options: InstallOptions, manifest: ArchiveManifest
     bun: runtime.bun,
     mcp_server: join(studioHome, "bin", "image-master-mcp.ts"),
     studio_mcp_server: join(studioHome, "bin", "game-ui-studio-mcp.ts"),
+    sync_url: redactUrl(syncUrl),
     backups,
     warnings,
     checks,

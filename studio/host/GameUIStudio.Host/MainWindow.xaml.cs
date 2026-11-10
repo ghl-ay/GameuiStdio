@@ -66,6 +66,14 @@ public partial class MainWindow : Window
     private bool _backendChecking;
     private int _pendingUiLogCount;
     private int _visibleLogLength;
+    private bool _initializingControls = true;
+    private bool _suppressListenModeChange;
+    private bool _serviceBusy;
+    private bool _autoStarting;
+    private string? _autoStartError;
+    private double? _lastStartupSeconds;
+    private bool _backendCheckFailed;
+    private bool? _firewallConfigured;
     private string? _lanAddress;
     private string? _lanSubnet;
     private string? _lanInterface;
@@ -99,39 +107,61 @@ public partial class MainWindow : Window
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        AppPaths.EnsureDataDirectories();
-        _config = _configStore.Load();
-        if (string.IsNullOrWhiteSpace(_config.ClientDistDirectory))
-            _config.ClientDistDirectory = AppPaths.ClientDistDirectory;
-        if (string.IsNullOrWhiteSpace(_config.ComfyUiRoot))
-            _config.ComfyUiRoot = ComfyUiService.DiscoverRoot() ?? "";
-        PopulateNetworkSelection();
-        PopulateControls();
-        CreateTrayIcon();
-        LoadCatalogChoices(_config.ClientDistDirectory);
-        AppendLog($"Data: {AppPaths.DataDirectory}");
-        AppendLog($"Config: {AppPaths.ConfigPath}");
-        DataDirectoryText.Text = AppPaths.DataDirectory;
-        ConfigPathText.Text = AppPaths.ConfigPath;
-        LogDirectoryText.Text = AppPaths.LogsDirectory;
-        UpdateEndpointLabels();
-        NavigateTo("overview");
-        _configStore.Save(_config);
-        SetButtonsForState(false);
-        _studioStore = new WorkbenchStore();
-        _studioRunner = new GenerationRunner(_studioStore, () => _config);
-        await _studioRunner.StartAsync();
-        AppendLog($"Workbench: {_studioStore.RootDirectory}");
+        _initializingControls = true;
+        SetButtonsForState(true);
         try
         {
-            _studioServer = new StudioServer(_studioStore, _studioRunner);
-            await _studioServer.StartAsync(_config.ListenMode == ListenMode.Lan ? _config.LanAddress : null);
-            AppendLog($"Workbench server: {_studioServer.Url}");
-            if (_studioServer.LanUrl is not null) AppendLog($"Workbench LAN: {_studioServer.LanUrl}");
+            AppPaths.EnsureDataDirectories();
+            _config = _configStore.Load();
+            if (string.IsNullOrWhiteSpace(_config.ClientDistDirectory))
+                _config.ClientDistDirectory = AppPaths.ClientDistDirectory;
+            if (string.IsNullOrWhiteSpace(_config.ComfyUiRoot))
+                _config.ComfyUiRoot = ComfyUiService.DiscoverRoot() ?? "";
+            PopulateNetworkSelection();
+            PopulateControls();
+            CreateTrayIcon();
+            LoadCatalogChoices(_config.ClientDistDirectory);
+            AppendLog($"Data: {AppPaths.DataDirectory}");
+            AppendLog($"Config: {AppPaths.ConfigPath}");
+            DataDirectoryText.Text = AppPaths.DataDirectory;
+            ConfigPathText.Text = AppPaths.ConfigPath;
+            LogDirectoryText.Text = AppPaths.LogsDirectory;
+            UpdateEndpointLabels();
+            NavigateTo("overview");
+            _configStore.Save(_config);
+            _studioStore = new WorkbenchStore();
+            _studioRunner = new GenerationRunner(_studioStore, () => _config);
+            await _studioRunner.StartAsync();
+            AppendLog($"Workbench: {_studioStore.RootDirectory}");
+            try
+            {
+                if (_config.ListenMode == ListenMode.Lan)
+                    ValidateNetworkSettings(_config);
+                _studioServer = new StudioServer(_studioStore, _studioRunner);
+                await _studioServer.StartAsync(_config.ListenMode == ListenMode.Lan ? _config.LanAddress : null);
+                AppendLog($"Workbench server: {_studioServer.Url}");
+                if (_studioServer.LanUrl is not null) AppendLog($"Workbench LAN: {_studioServer.LanUrl}");
+            }
+            catch (Exception error)
+            {
+                AppendLog($"Workbench server auto-start failed: {error.Message}");
+            }
         }
-        catch (Exception error)
+        finally
         {
-            AppendLog($"Workbench server auto-start failed: {error.Message}");
+            _initializingControls = false;
+            SetButtonsForState(false);
+            UpdateNetworkActionState();
+            UpdateNetworkStatus();
+            RefreshMcpPage();
+        }
+
+        _ = AutoStartServicesAsync();
+
+        if (_config.ListenMode == ListenMode.Lan && _studioServer?.LanUrl is not null)
+        {
+            await RefreshFirewallStatusAsync(quiet: true);
+            await RunLanSelfTestAsync(quiet: true);
         }
     }
 
@@ -139,7 +169,15 @@ public partial class MainWindow : Window
     {
         ComfyRootBox.Text = _config.ComfyUiRoot;
         ComfyPortBox.Text = _config.ComfyUiPort.ToString();
-        ListenModeCombo.SelectedIndex = _config.ListenMode == ListenMode.Lan ? 1 : 0;
+        _suppressListenModeChange = true;
+        try
+        {
+            ListenModeCombo.SelectedIndex = _config.ListenMode == ListenMode.Lan ? 1 : 0;
+        }
+        finally
+        {
+            _suppressListenModeChange = false;
+        }
         ExtraArgsBox.Text = _config.ExtraArguments;
         ClientDistBox.Text = _config.ClientDistDirectory;
         DistributionPortBox.Text = _config.DistributionPort.ToString();
@@ -160,28 +198,506 @@ public partial class MainWindow : Window
 
     private async void StartButton_Click(object sender, RoutedEventArgs e)
     {
-        await RunServiceOperationAsync(
-            "启动失败",
-            () => StartServicesAsync("ComfyUI 正在启动…"));
+        var startedAt = Stopwatch.StartNew();
+        await RunServiceOperationAsync("启动失败", async () =>
+        {
+            try
+            {
+                await StartServicesAsync("ComfyUI 正在启动…");
+                _lastStartupSeconds = startedAt.Elapsed.TotalSeconds;
+            }
+            catch (Exception error)
+            {
+                _autoStartError = error.Message;
+                UpdateServiceStatus(new ServiceStatus(false, false, "启动失败"));
+                throw;
+            }
+        });
+    }
+
+    /// <summary>
+    /// 应用启动后直接准备 ComfyUI，用户不再需要点左下角启动按钮。
+    /// 如果启动失败，只把失败原因留在首页，并露出可重试的启动按钮。
+    /// </summary>
+    private async Task AutoStartServicesAsync()
+    {
+        if (_comfy.IsRunning)
+        {
+            await ProbeBackendsAsync(quiet: true);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_config.ComfyUiRoot))
+        {
+            _autoStartError = "未找到 ComfyUI 安装目录。请前往 ComfyUI 页面选择目录。";
+            UpdateServiceStatus(new ServiceStatus(false, false, "等待配置 ComfyUI"));
+            return;
+        }
+
+        if (!await _serviceOperationGate.WaitAsync(0)) return;
+
+        _autoStarting = true;
+        _autoStartError = null;
+        _lastStartupSeconds = null;
+        var startedAt = Stopwatch.StartNew();
+        SetButtonsForState(true);
+        UpdateServiceStatus(new ServiceStatus(true, false, "正在自动启动 ComfyUI…"));
+        try
+        {
+            await StartServicesAsync("ComfyUI 正在自动启动…");
+            _lastStartupSeconds = startedAt.Elapsed.TotalSeconds;
+            AppendLog($"ComfyUI 自动启动完成，用时 {_lastStartupSeconds:0.0} 秒。");
+        }
+        catch (Exception error)
+        {
+            _autoStartError = error.Message;
+            AppendLog($"ComfyUI 自动启动失败: {error.Message}");
+            UpdateServiceStatus(new ServiceStatus(false, false, "自动启动失败"));
+        }
+        finally
+        {
+            _autoStarting = false;
+            SetButtonsForState(false);
+            RefreshRuntimeState();
+            _serviceOperationGate.Release();
+        }
     }
 
     private async Task StartServicesAsync(string statusMessage)
     {
+        _autoStartError = null;
+        _backendCheckFailed = false;
         RefreshLanEndpoint();
         ReadConfigFromUi();
+        ValidateNetworkSettings(_config);
+        await EnsureFirewallMatchesModeAsync(_config);
         _configStore.Save(_config);
+        await EnsureStudioServerMatchesConfigAsync();
         UpdateServiceStatus(new ServiceStatus(true, false, statusMessage));
         await _comfy.StartAsync(_config);
         AppendLog("ComfyUI health check passed.");
         await StartDistributionAsync();
+        await ProbeBackendsAsync(quiet: true);
+        UpdateNetworkActionState();
+        UpdateNetworkStatus();
     }
 
-    private async Task RunServiceOperationAsync(string errorTitle, Func<Task> operation)
+    private async void ListenModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_initializingControls || _suppressListenModeChange || !IsLoaded) return;
+        if (!await RunServiceOperationAsync("应用网络设置失败", ApplyNetworkSettingsAsync))
+            SetListenModeSelection(_config.ListenMode);
+    }
+
+    private async void ApplyNetworkButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!IsLanSelected)
+            SetListenModeSelection(ListenMode.Lan);
+        if (!await RunServiceOperationAsync("开启局域网失败", ApplyNetworkSettingsAsync))
+            SetListenModeSelection(_config.ListenMode);
+    }
+
+    private void SetListenModeSelection(ListenMode mode)
+    {
+        _suppressListenModeChange = true;
+        try
+        {
+            ListenModeCombo.SelectedIndex = mode == ListenMode.Lan ? 1 : 0;
+        }
+        finally
+        {
+            _suppressListenModeChange = false;
+        }
+    }
+
+    private bool IsLanSelected =>
+        string.Equals(SelectedTag(ListenModeCombo), "Lan", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 网络模式切换是一个事务：先验证并保存新配置，再按需重启 ComfyUI、重绑 MCP 与分发服务。
+    /// 任一步失败都会恢复原配置和原服务监听，避免界面显示“局域网”但实际仍只监听 127.0.0.1。
+    /// </summary>
+    private async Task ApplyNetworkSettingsAsync()
+    {
+        var previous = CloneConfig(_config);
+        var previousComfyRunning = _comfy.IsRunning;
+        var previousDistributionRunning = _distribution?.IsRunning == true;
+        var comfyMutationAttempted = false;
+        var firewallMutationAttempted = false;
+        var firewallMutationCanceled = false;
+        var firewallChanged = false;
+
+        var requested = CloneConfig(_config);
+        try
+        {
+            RefreshLanEndpoint();
+            ReadConfigFromUi();
+            requested = CloneConfig(_config);
+            ValidateNetworkSettings(requested);
+            UpdateNetworkStatus("正在应用网络设置…", warning: true);
+
+            if (previousComfyRunning && _comfy.IsExternalRunning && RequiresComfyRestart(previous, requested))
+            {
+                throw new InvalidOperationException(
+                    "检测到外部启动的 ComfyUI，它不受 Game UI Studio 控制。请先关闭外部实例，或手动以 --listen 0.0.0.0 启动后再切换网络模式。");
+            }
+
+            if (requested.ListenMode == ListenMode.Local && previous.ListenMode == ListenMode.Lan)
+            {
+                NetworkApplyStatusText.Text = "正在请求管理员权限并移除旧防火墙规则…";
+                NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(166, 106, 36));
+                firewallMutationAttempted = true;
+                try
+                {
+                    await _firewall.RemoveAsync(previous);
+                    firewallChanged = true;
+                }
+                catch (OperationCanceledException)
+                {
+                    firewallMutationCanceled = true;
+                    throw;
+                }
+            }
+
+            if (previousComfyRunning && RequiresComfyRestart(previous, requested))
+            {
+                comfyMutationAttempted = true;
+                UpdateServiceStatus(new ServiceStatus(true, false, "正在重启 ComfyUI 以应用网络设置…"));
+                if (!await _comfy.StopAsync(TimeSpan.FromSeconds(15)))
+                    throw new TimeoutException("ComfyUI 未能停止，无法切换监听模式。");
+                await _comfy.StartAsync(requested);
+            }
+
+            _config = requested;
+            _configStore.Save(_config);
+            await EnsureStudioServerMatchesConfigAsync();
+            if (previousComfyRunning || previousDistributionRunning)
+                await StartDistributionAsync();
+
+            if (_config.ListenMode == ListenMode.Lan)
+            {
+                var testMessage = await VerifyLanMcpAsync(_config);
+                McpCheckResultText.Text = testMessage;
+                AppendLog(testMessage);
+
+                NetworkApplyStatusText.Text = "正在请求管理员权限并配置防火墙…";
+                NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(166, 106, 36));
+                firewallMutationAttempted = true;
+                try
+                {
+                    await _firewall.ApplyAsync(requested);
+                    firewallChanged = true;
+                    _firewallConfigured = true;
+                }
+                catch (OperationCanceledException)
+                {
+                    firewallMutationCanceled = true;
+                    throw;
+                }
+            }
+            else
+            {
+                _firewallConfigured = null;
+            }
+
+            _configStore.Save(_config);
+            UpdateEndpointLabels();
+            UpdateNetworkActionState();
+            UpdateNetworkStatus();
+            RefreshMcpPage();
+            AppendLog($"Network mode applied: {_config.ListenMode} {_config.LanAddress}:{StudioServer.PreferredPort}");
+        }
+        catch (Exception error)
+        {
+            var rollbackErrors = await RestoreNetworkSettingsAsync(previous, requested, previousComfyRunning, previousDistributionRunning, comfyMutationAttempted);
+            if (firewallChanged || firewallMutationAttempted && !firewallMutationCanceled)
+            {
+                try
+                {
+                    if (previous.ListenMode == ListenMode.Lan)
+                        await _firewall.ApplyAsync(previous);
+                    else
+                        await _firewall.RemoveAsync(previous);
+                }
+                catch (Exception firewallError)
+                {
+                    rollbackErrors.Add($"防火墙恢复失败：{firewallError.GetBaseException().Message}");
+                }
+            }
+            await RefreshFirewallStatusAsync(quiet: true);
+            var detail = error.GetBaseException().Message;
+            var rollback = rollbackErrors.Count == 0
+                ? "原设置已恢复。"
+                : $"原设置恢复时仍有问题：{string.Join("；", rollbackErrors)}";
+            UpdateNetworkStatus($"网络设置未应用：{detail} · {rollback}", error: true);
+            throw new InvalidOperationException($"网络设置未应用：{detail}\n{rollback}", error);
+        }
+    }
+
+    private static void ValidateNetworkSettings(HostConfig config)
+    {
+        if (config.ComfyUiPort == config.DistributionPort ||
+            config.ComfyUiPort == StudioServer.PreferredPort ||
+            config.DistributionPort == StudioServer.PreferredPort)
+        {
+            throw new InvalidOperationException(
+                $"端口不能重复：ComfyUI={config.ComfyUiPort}，客户端分发={config.DistributionPort}，MCP={StudioServer.PreferredPort}。");
+        }
+
+        if (config.ListenMode != ListenMode.Lan) return;
+        if (!IPAddress.TryParse(config.LanAddress, out var address) || address.AddressFamily != AddressFamily.InterNetwork)
+            throw new InvalidOperationException("没有检测到有效的局域网 IPv4 地址。");
+        try
+        {
+            LanAddressPolicy.ValidateUnicast(address, nameof(config.LanAddress));
+        }
+        catch (ArgumentException error)
+        {
+            throw new InvalidOperationException(error.Message, error);
+        }
+        if (string.IsNullOrWhiteSpace(config.LanSubnet))
+            throw new InvalidOperationException("没有检测到局域网子网。");
+        if (string.IsNullOrWhiteSpace(config.LanInterfaceAlias))
+            throw new InvalidOperationException("没有检测到局域网网络接口。");
+
+        var network = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(item =>
+            string.Equals(item.Name, config.LanInterfaceAlias, StringComparison.OrdinalIgnoreCase));
+        if (network is null || network.OperationalStatus != OperationalStatus.Up)
+            throw new InvalidOperationException($"网络接口“{config.LanInterfaceAlias}”当前不可用。");
+        if (!network.GetIPProperties().UnicastAddresses.Any(item =>
+                item.Address.AddressFamily == AddressFamily.InterNetwork && item.Address.Equals(address)))
+        {
+            throw new InvalidOperationException($"地址 {address} 不属于网络接口“{config.LanInterfaceAlias}”。");
+        }
+    }
+
+    private static bool RequiresComfyRestart(HostConfig previous, HostConfig requested)
+    {
+        return previous.ListenMode != requested.ListenMode ||
+               previous.ComfyUiPort != requested.ComfyUiPort ||
+               !string.Equals(previous.ExtraArguments, requested.ExtraArguments, StringComparison.Ordinal) ||
+               !string.Equals(previous.ComfyUiRoot, requested.ComfyUiRoot, StringComparison.OrdinalIgnoreCase) ||
+               !string.Equals(previous.PythonExecutable, requested.PythonExecutable, StringComparison.OrdinalIgnoreCase) ||
+               !string.Equals(previous.MainScript, requested.MainScript, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task EnsureStudioServerMatchesConfigAsync()
+    {
+        if (_studioStore is null || _studioRunner is null)
+            throw new InvalidOperationException("创作台服务尚未初始化。");
+
+        var expectedLan = _config.ListenMode == ListenMode.Lan ? _config.LanAddress : null;
+        var current = _studioServer;
+        if (current is { IsRunning: true } && StudioLanMatches(current.LanUrl, expectedLan)) return;
+
+        if (current is not null)
+        {
+            _studioServer = null;
+            await current.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        var replacement = new StudioServer(_studioStore, _studioRunner);
+        await replacement.StartAsync(expectedLan);
+        _studioServer = replacement;
+        AppendLog($"MCP endpoint rebound: {replacement.Url}" +
+                  (replacement.LanUrl is null ? "" : $" | LAN {replacement.LanUrl}"));
+    }
+
+    private static bool StudioLanMatches(string? currentLanUrl, string? expectedAddress)
+    {
+        if (string.IsNullOrWhiteSpace(expectedAddress)) return string.IsNullOrWhiteSpace(currentLanUrl);
+        return Uri.TryCreate(currentLanUrl, UriKind.Absolute, out var uri) &&
+               string.Equals(uri.Host, expectedAddress, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<List<string>> RestoreNetworkSettingsAsync(
+        HostConfig previous,
+        HostConfig requested,
+        bool comfyWasRunning,
+        bool distributionWasRunning,
+        bool comfyMutationAttempted)
+    {
+        var errors = new List<string>();
+        _config = previous;
+        ApplyConfigToControls(previous);
+        try
+        {
+            _configStore.Save(previous);
+        }
+        catch (Exception error)
+        {
+            errors.Add($"配置保存失败：{error.Message}");
+        }
+
+        if (comfyWasRunning && (comfyMutationAttempted || !_comfy.IsRunning))
+        {
+            try
+            {
+                if (_comfy.IsRunning && !await _comfy.StopAsync(TimeSpan.FromSeconds(15)))
+                    throw new TimeoutException("ComfyUI 停止超时。");
+                await _comfy.StartAsync(previous);
+            }
+            catch (Exception error)
+            {
+                errors.Add($"ComfyUI 恢复失败：{error.GetBaseException().Message}");
+            }
+        }
+
+        try
+        {
+            await EnsureStudioServerMatchesConfigAsync();
+        }
+        catch (Exception error)
+        {
+            errors.Add($"MCP 端点恢复失败：{error.GetBaseException().Message}");
+        }
+
+        try
+        {
+            await StopDistributionAsync();
+            if (distributionWasRunning)
+                await StartDistributionAsync();
+        }
+        catch (Exception error)
+        {
+            errors.Add($"客户端分发页恢复失败：{error.GetBaseException().Message}");
+        }
+
+        UpdateEndpointLabels();
+        UpdateNetworkActionState();
+        UpdateNetworkStatus();
+        RefreshMcpPage();
+        return errors;
+    }
+
+    private void ApplyConfigToControls(HostConfig config)
+    {
+        ComfyRootBox.Text = config.ComfyUiRoot;
+        ComfyPortBox.Text = config.ComfyUiPort.ToString();
+        ExtraArgsBox.Text = config.ExtraArguments;
+        ClientDistBox.Text = config.ClientDistDirectory;
+        DistributionPortBox.Text = config.DistributionPort.ToString();
+        _lanAddress = config.LanAddress;
+        _lanSubnet = config.LanSubnet;
+        _lanInterface = config.LanInterfaceAlias;
+        LanAddressBox.Text = config.LanAddress;
+        LanSubnetBox.Text = config.LanSubnet;
+        InterfaceAliasBox.Text = config.LanInterfaceAlias;
+        SetListenModeSelection(config.ListenMode);
+    }
+
+    private async Task RunLanSelfTestAsync(bool quiet)
+    {
+        try
+        {
+            var message = await VerifyLanMcpAsync(_config);
+            McpCheckResultText.Text = message;
+            UpdateNetworkStatus();
+            if (!quiet) AppendLog(message);
+        }
+        catch (Exception error)
+        {
+            var message = $"局域网已绑定，但本机自检失败：{error.GetBaseException().Message}";
+            McpCheckResultText.Text = message;
+            UpdateNetworkStatus(message, error: true);
+            if (!quiet) Error("局域网自检失败", error);
+            else AppendLog(message);
+        }
+    }
+
+    private async Task RefreshFirewallStatusAsync(bool quiet)
+    {
+        if (_config.ListenMode != ListenMode.Lan)
+        {
+            _firewallConfigured = null;
+            UpdateNetworkStatus();
+            return;
+        }
+
+        try
+        {
+            _firewallConfigured = await _firewall.IsConfiguredAsync(_config);
+            UpdateNetworkStatus();
+        }
+        catch (Exception error)
+        {
+            _firewallConfigured = null;
+            UpdateNetworkStatus($"局域网已绑定，但无法读取防火墙状态：{error.GetBaseException().Message}", warning: true);
+            if (!quiet) AppendLog($"Firewall status check failed: {error.Message}");
+        }
+    }
+
+    private async Task EnsureFirewallMatchesModeAsync(HostConfig config)
+    {
+        if (config.ListenMode == ListenMode.Lan)
+        {
+            if (await _firewall.IsConfiguredAsync(config)) return;
+            NetworkApplyStatusText.Text = "正在请求管理员权限并更新防火墙规则…";
+            NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(166, 106, 36));
+            await _firewall.ApplyAsync(config);
+            _firewallConfigured = true;
+            return;
+        }
+
+        if (await _firewall.HasAnyRulesAsync())
+            await _firewall.RemoveAsync(config);
+        _firewallConfigured = null;
+    }
+
+    private static async Task<string> VerifyLanMcpAsync(HostConfig config)
+    {
+        if (string.IsNullOrWhiteSpace(config.LanAddress))
+            throw new InvalidOperationException("没有可测试的局域网地址。");
+
+        var endpoint = $"http://{config.LanAddress}:{StudioServer.PreferredPort}/mcp";
+        using var handler = new HttpClientHandler { UseProxy = false };
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+        var payload = JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0",
+            id = 1,
+            method = "initialize",
+            @params = new
+            {
+                protocolVersion = "2025-06-18",
+                capabilities = new { },
+                clientInfo = new { name = "game-ui-studio-self-test", version = "0" },
+            },
+        });
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        using var response = await client.PostAsync(endpoint, content);
+        var body = await response.Content.ReadAsStringAsync();
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException($"{(int)response.StatusCode} {response.ReasonPhrase}: {body.Trim()}");
+        using var document = JsonDocument.Parse(body);
+        var serverName = document.RootElement.GetProperty("result").GetProperty("serverInfo").GetProperty("name").GetString();
+        if (!string.Equals(serverName, "game-ui-studio", StringComparison.Ordinal))
+            throw new InvalidOperationException($"MCP 自检返回了意外服务：{serverName ?? "(空)"}");
+        return $"局域网自检通过 · {endpoint}";
+    }
+
+    private static HostConfig CloneConfig(HostConfig source) => new()
+    {
+        SchemaVersion = source.SchemaVersion,
+        ComfyUiRoot = source.ComfyUiRoot,
+        PythonExecutable = source.PythonExecutable,
+        MainScript = source.MainScript,
+        ComfyUiPort = source.ComfyUiPort,
+        ListenMode = source.ListenMode,
+        LanAddress = source.LanAddress,
+        LanSubnet = source.LanSubnet,
+        LanInterfaceAlias = source.LanInterfaceAlias,
+        ExtraArguments = source.ExtraArguments,
+        DistributionPort = source.DistributionPort,
+        ClientDistDirectory = source.ClientDistDirectory,
+    };
+
+    private async Task<bool> RunServiceOperationAsync(string errorTitle, Func<Task> operation)
     {
         if (!await _serviceOperationGate.WaitAsync(0))
         {
             AppendLog("已有服务操作正在执行，请稍候。");
-            return;
+            return false;
         }
 
         SetButtonsForState(true);
@@ -198,6 +714,7 @@ public partial class MainWindow : Window
             SetButtonsForState(false);
             _serviceOperationGate.Release();
         }
+        return true;
     }
 
     private async Task StartDistributionAsync()
@@ -207,20 +724,20 @@ public partial class MainWindow : Window
         {
             AppendLog($"客户端 catalog 未找到，安装页未启动：{_config.ClientDistDirectory}");
             DistributionUrlText.Text = "未找到 catalog.json";
-            OverviewClientUrlText.Text = "未找到 catalog.json";
             return;
         }
         var publicHost = _config.ListenMode == ListenMode.Lan ? _lanAddress : "127.0.0.1";
         if (string.IsNullOrWhiteSpace(publicHost))
             throw new InvalidOperationException("局域网模式下没有检测到 IPv4 地址。");
-        var bind = _config.ListenMode == ListenMode.Lan ? IPAddress.Any : IPAddress.Loopback;
+        var bind = _config.ListenMode == ListenMode.Lan
+            ? IPAddress.Parse(_config.LanAddress)
+            : IPAddress.Loopback;
         _distribution = new ClientDistributionServer();
         var studioUrl = _config.ListenMode == ListenMode.Lan && !string.IsNullOrWhiteSpace(_lanAddress)
             ? $"http://{_lanAddress}:{StudioServer.PreferredPort}"
             : $"http://127.0.0.1:{StudioServer.PreferredPort}";
         await _distribution.StartAsync(bind, _config.DistributionPort, _config.ClientDistDirectory, publicHost, _config.ComfyUiPort, LoadOrCreateDistributionToken(), studioUrl);
         DistributionUrlText.Text = _distribution.PageUrl;
-        OverviewClientUrlText.Text = _distribution.PageUrl;
         AppendLog($"Client install page: {_distribution.PageUrl}");
         LoadCatalogChoices(_config.ClientDistDirectory);
         RefreshPromptPreview();
@@ -258,7 +775,6 @@ public partial class MainWindow : Window
             throw new TimeoutException("ComfyUI 未能在限定时间内完全停止，请查看运行日志或任务管理器。");
         UpdateServiceStatus(new ServiceStatus(false, false, "未启动"));
         DistributionUrlText.Text = "启动服务后显示";
-        OverviewClientUrlText.Text = "启动服务后生成安装页";
         AppendLog("Services stopped.");
     }
 
@@ -290,6 +806,11 @@ public partial class MainWindow : Window
             await StartServicesAsync("ComfyUI 正在重新启动…");
             AppendLog("Service restart completed.");
         });
+    }
+
+    private async void OpenStudioButton_Click(object sender, RoutedEventArgs e)
+    {
+        await RunServiceOperationAsync("无法打开 AI 创作台", OpenStudioWindowAsync);
     }
 
     private void OpenButton_Click(object sender, RoutedEventArgs e)
@@ -383,16 +904,16 @@ public partial class MainWindow : Window
 
     private async void OpenInstallPageButton_Click(object sender, RoutedEventArgs e)
     {
-        try
+        await RunServiceOperationAsync("打开安装页失败", async () =>
         {
+            RefreshLanEndpoint();
+            ReadConfigFromUi();
+            ValidateNetworkSettings(_config);
+            await EnsureFirewallMatchesModeAsync(_config);
             if (_distribution is null) await StartDistributionAsync();
             if (_distribution is null) throw new InvalidOperationException("安装页没有启动。");
             OpenUrl(_distribution.PageUrl);
-        }
-        catch (Exception error)
-        {
-            Error("打开安装页失败", error);
-        }
+        });
     }
 
     private void InstallWorkflowsButton_Click(object sender, RoutedEventArgs e)
@@ -413,18 +934,18 @@ public partial class MainWindow : Window
 
     private async void FirewallButton_Click(object sender, RoutedEventArgs e)
     {
-        try
+        await RunServiceOperationAsync("防火墙配置失败", async () =>
         {
             ReadConfigFromUi();
+            ValidateNetworkSettings(_config);
             if (string.IsNullOrWhiteSpace(_config.LanSubnet))
                 throw new InvalidOperationException("没有检测到局域网子网。");
             await _firewall.ApplyAsync(_config);
+            _configStore.Save(_config);
+            _firewallConfigured = true;
             AppendLog($"Firewall rules applied for {_config.ComfyUiPort} and {_config.DistributionPort} from {_config.LanSubnet}.");
-        }
-        catch (Exception error)
-        {
-            Error("防火墙配置失败", error);
-        }
+            UpdateNetworkStatus("防火墙规则已更新。");
+        });
     }
 
     private void BrowseRootButton_Click(object sender, RoutedEventArgs e)
@@ -461,17 +982,15 @@ public partial class MainWindow : Window
 
     private async void RefreshCatalogButton_Click(object sender, RoutedEventArgs e)
     {
-        try
+        await RunServiceOperationAsync("刷新 catalog 失败", async () =>
         {
             ReadConfigFromUi();
+            ValidateNetworkSettings(_config);
+            await EnsureFirewallMatchesModeAsync(_config);
             LoadCatalogChoices(_config.ClientDistDirectory);
             if (_distribution is not null) await StartDistributionAsync();
             MessageBox.Show("catalog 已刷新。", "Game UI Studio", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-        catch (Exception error)
-        {
-            Error("刷新 catalog 失败", error);
-        }
+        });
     }
 
     private void Nav_Checked(object sender, RoutedEventArgs e)
@@ -483,7 +1002,7 @@ public partial class MainWindow : Window
     {
         if (page == "studio")
         {
-            _ = OpenStudioWindowAsync();
+            _ = RunServiceOperationAsync("无法打开 AI 创作台", OpenStudioWindowAsync);
             NavOverview.IsChecked = true;
             return;
         }
@@ -497,12 +1016,12 @@ public partial class MainWindow : Window
         PageHeaderPanel.Visibility = Visibility.Visible;
         (PageTitleText.Text, PageSubtitleText.Text) = page switch
         {
-            "comfy" => ("ComfyUI", "配置安装目录、监听方式、局域网访问和 Qwen 工作流。"),
+            "comfy" => ("ComfyUI", "配置安装目录、监听方式、局域网访问和本地服务。"),
             "client" => ("客户端安装", "生成安装提示词，让目标电脑的 AI 自动部署技能与 MCP。"),
             "mcp" => ("MCP 服务", "查看 MCP 端点与连接状态，一键生成 AI 连接提示词。"),
             "logs" => ("运行日志", "查看 ComfyUI 输出、服务操作和错误信息。"),
             "settings" => ("设置", "查看本地数据、配置文件和日志位置。"),
-            _ => ("概览", "查看 ComfyUI 服务、模型就绪状态和客户端入口。"),
+            _ => ("AI 创作", "Studio 会在后台自动准备环境，直接开始游戏 UI 创作。"),
         };
         if (page == "mcp") RefreshMcpPage();
     }
@@ -529,7 +1048,7 @@ public partial class MainWindow : Window
         McpLocalUrlText.Text = running ? $"{_studioServer!.Url.TrimEnd('/')}/mcp" : $"http://127.0.0.1:{StudioServer.PreferredPort}/mcp";
         McpLanUrlText.Text = running && !string.IsNullOrWhiteSpace(_studioServer!.LanUrl)
             ? $"{_studioServer.LanUrl.TrimEnd('/')}/mcp"
-            : "未启用局域网";
+            : "未开启（仅本机）";
         McpToolCountText.Text = running ? _studioServer!.McpToolCount.ToString() : "—";
         McpSessionCountText.Text = running ? _studioServer!.McpSessionCount.ToString() : "—";
 
@@ -601,7 +1120,10 @@ public partial class MainWindow : Window
         {
             if (_studioServer is not { IsRunning: true })
                 throw new InvalidOperationException("创作台服务未启动。");
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            if (McpPromptTargetRemote && string.IsNullOrWhiteSpace(_studioServer.LanUrl))
+                throw new InvalidOperationException("局域网端点未开启，请先切换到局域网并应用网络设置。");
+            using var handler = new HttpClientHandler { UseProxy = !McpPromptTargetRemote };
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
             var endpoint = McpEndpointUrl;
             var initialize = new
             {
@@ -638,6 +1160,7 @@ public partial class MainWindow : Window
             }
             McpCheckResultText.Text = $"连接正常 · 协议 {version} · 工具 {toolCount} 个 · 检测时间 {DateTime.Now:HH:mm:ss}";
             RefreshMcpPage();
+            if (McpPromptTargetRemote) UpdateNetworkStatus($"局域网自检通过 · {endpoint}");
         }
         catch (Exception error)
         {
@@ -700,13 +1223,11 @@ public partial class MainWindow : Window
 
     private async Task<string> EnsureStudioServerAsync()
     {
-        if (_studioServer?.IsRunning == true) return _studioServer.Url;
         _studioStore ??= new WorkbenchStore();
         _studioRunner ??= new GenerationRunner(_studioStore, () => _config);
         await _studioRunner.StartAsync();
-        _studioServer ??= new StudioServer(_studioStore, _studioRunner);
-        if (!_studioServer.IsRunning) await _studioServer.StartAsync(_config.ListenMode == ListenMode.Lan ? _config.LanAddress : null);
-        AppendLog($"Workbench server: {_studioServer.Url}");
+        await EnsureStudioServerMatchesConfigAsync();
+        AppendLog($"Workbench server: {_studioServer!.Url}");
 
         var health = await _studioRunner.GetHealthAsync();
         if (health.Ok)
@@ -714,7 +1235,8 @@ public partial class MainWindow : Window
             // 走统一入口，不要再单独改这几个控件：否则头部徽章、左下角卡片
             // 和概览大标题会各自显示不同的文案。
             UpdateServiceStatus(new ServiceStatus(true, true, health.Message));
-            SidebarEndpointText.Text = health.ComfyUrl;
+            OverviewEndpointText.Text = health.ComfyUrl;
+            OverviewEndpointText.ToolTip = health.ComfyUrl;
         }
         return _studioServer.Url;
     }
@@ -723,135 +1245,291 @@ public partial class MainWindow : Window
     {
         _lastServiceStatus = status;
 
-        // 服务停止时后端状态必然失效，清回「未检查」，避免残留上一次的 Ready。
-        if (!status.Running) _backendReadiness = null;
-
-        StatusText.Text = status.Message;
-        SidebarStatusText.Text = status.Message;
-        OverviewHeadlineText.Text = status.Healthy ? "ComfyUI 正在运行" : status.Running ? "ComfyUI 正在启动" : "准备启动";
-        var color = status.Healthy ? Color.FromRgb(49, 88, 214) : status.Running ? Color.FromRgb(166, 106, 36) : Color.FromRgb(139, 152, 174);
-        var brush = new SolidColorBrush(color);
-        StatusDot.Fill = brush;
-        SidebarStatusDot.Fill = brush;
-        StatusBadge.Background = status.Healthy ? new SolidColorBrush(Color.FromRgb(234, 238, 255)) : status.Running ? new SolidColorBrush(Color.FromRgb(250, 242, 226)) : new SolidColorBrush(Color.FromRgb(237, 241, 248));
-
-        // 服务停了，后端探测结论也就作废了：清掉头部那行，否则会残留
-        // 「FLUX 3 Klein 与 Qwen-Image 2.1 均已就绪」这种过期信息。
+        // 服务停止时后端状态必然失效，避免残留上一次的 Ready。
         if (!status.Running)
         {
             _backendReadiness = null;
-            QwenStatusText.Text = "后端状态未检查";
-            SetReadinessIdle(FluxReadinessText);
-            SetReadinessIdle(QwenReadinessText);
-            SetReadinessIdle(BirefnetReadinessText);
+            _backendCheckFailed = false;
         }
 
+        StatusText.Text = status.Message;
+        var color = status.Healthy
+            ? Color.FromRgb(39, 136, 109)
+            : status.Running
+                ? Color.FromRgb(166, 106, 36)
+                : !string.IsNullOrWhiteSpace(_autoStartError)
+                    ? Color.FromRgb(200, 75, 86)
+                    : Color.FromRgb(139, 152, 174);
+        var brush = new SolidColorBrush(color);
+        StatusDot.Fill = brush;
+        StatusText.Foreground = brush;
+        StatusBadge.Background = status.Healthy
+            ? new SolidColorBrush(Color.FromRgb(225, 243, 235))
+            : status.Running
+                ? new SolidColorBrush(Color.FromRgb(251, 240, 221))
+                : !string.IsNullOrWhiteSpace(_autoStartError)
+                    ? new SolidColorBrush(Color.FromRgb(248, 231, 232))
+                    : new SolidColorBrush(Color.FromRgb(237, 241, 245));
+
         UpdateEndpointLabels();
-        RefreshDevicePanel();
+        RefreshRuntimeState();
     }
 
     /// <summary>
-    /// 渲染「运行设备 / 模型后端」面板。
-    ///
-    /// 这里的关键是设备面板要跟着服务状态走：服务已经运行但还没探测过后端时，
-    /// 显示「检查中/未检查」而不是「等待 ComfyUI 启动」——后者只在服务确实没起来时才对。
-    /// 之前的实现把这两件事混在一处，于是出现过「ComfyUI 正在运行」和
-    /// 「等待 ComfyUI 启动」同时出现在屏幕上的矛盾画面。
+    /// 首页所有状态都从这里刷新：ComfyUI、三个模型后端、GPU、启动耗时和按钮可用性。
+    /// 数据只来自 ServiceStatus / BackendReadiness，不使用任何静态占位结论。
     /// </summary>
-    private void RefreshDevicePanel()
+    private void RefreshRuntimeState()
     {
         var service = _lastServiceStatus;
+        var readiness = _backendReadiness;
+        var running = service?.Running == true;
+        var healthy = service?.Healthy == true;
+        var probed = readiness is { Probed: true };
+        var fluxReady = probed && readiness!.FluxReady;
+        var qwenReady = probed && readiness!.QwenReady;
+        var birefnetReady = probed && readiness!.BirefnetReady;
+        var mossReady = probed && readiness!.MossReady;
 
-        if (_backendReadiness is { Probed: true } readiness)
+        var readyCount = (healthy ? 1 : 0) + (fluxReady ? 1 : 0) + (qwenReady ? 1 : 0) + (mossReady ? 1 : 0) + (birefnetReady ? 1 : 0);
+        BackendScoreText.Text = $"{readyCount} / 5";
+
+        SetComfySignal(ComfySignalDot, ComfySignalText, running, healthy);
+        SetBackendRow(PanelFluxDot, PanelFluxText, fluxReady, probed, running, _backendChecking);
+        SetBackendRow(PanelQwenDot, PanelQwenText, qwenReady, probed, running, _backendChecking);
+        SetBackendRow(PanelMossDot, PanelMossText, mossReady, probed, running, _backendChecking);
+        SetBackendRow(PanelBirefnetDot, PanelBirefnetText, birefnetReady, probed, running, _backendChecking);
+
+        if (probed)
         {
-            GpuSummaryText.Text = string.IsNullOrWhiteSpace(readiness.GpuName)
+            var gpuName = string.IsNullOrWhiteSpace(readiness!.GpuName)
                 ? "GPU 信息不可用"
                 : CleanGpuName(readiness.GpuName);
-            GpuVramText.Text = readiness.VramTotalGb > 0
+            var vram = readiness.VramTotalGb > 0
                 ? $"{readiness.VramTotalGb:0.##} GB 显存 · {readiness.VramFreeGb:0.##} GB 可用"
                 : "";
-
-            SetBackendRow(PanelFluxDot, PanelFluxText, readiness.FluxReady);
-            SetBackendRow(PanelQwenDot, PanelQwenText, readiness.QwenReady);
-            SetBackendRow(PanelBirefnetDot, PanelBirefnetText, readiness.BirefnetReady);
-            return;
+            GpuSummaryText.Text = string.IsNullOrWhiteSpace(vram) ? gpuName : $"{gpuName} · {vram}";
+            GpuSummaryText.ToolTip = GpuSummaryText.Text;
+            GpuVramText.Text = vram;
+        }
+        else
+        {
+            GpuSummaryText.Text = running
+                ? (_backendChecking ? "正在读取设备信息…" : "尚未检查")
+                : "等待 ComfyUI 启动";
+            GpuVramText.Text = running && !_backendChecking
+                ? "使用右上角“检查环境”读取设备与模型状态"
+                : "";
         }
 
-        // 没探测过：服务在跑就说明「还没检查」，没跑才是「等待启动」。
-        GpuSummaryText.Text = service is { Running: true }
-            ? (_backendChecking ? "正在读取设备信息…" : "尚未检查")
-            : "等待 ComfyUI 启动";
-        GpuVramText.Text = service is { Running: true } && !_backendChecking
-            ? "点「检查全部后端」读取显卡与模型状态"
-            : "";
+        if (healthy)
+        {
+            if (_backendChecking)
+            {
+                SetStatusHeading("正在检查", "CHECKING BACKENDS", Color.FromRgb(217, 166, 75));
+            }
+            else if (_backendCheckFailed)
+            {
+                SetStatusHeading("检查失败", "CHECK FAILED", Color.FromRgb(200, 75, 86));
+            }
+            else if (probed)
+            {
+                var allReady = fluxReady && qwenReady && mossReady && birefnetReady;
+                var anyReady = fluxReady || qwenReady || mossReady || birefnetReady;
+                SetStatusHeading(
+                    allReady ? "全部正常" : anyReady ? "部分可用" : "需要检查",
+                    allReady ? "WORKSPACE READY" : "MODEL CHECK",
+                    allReady ? Color.FromRgb(123, 217, 184) : anyReady ? Color.FromRgb(239, 181, 91) : Color.FromRgb(240, 155, 160));
+            }
+            else
+            {
+                SetStatusHeading("服务已连接", "SERVICE READY", Color.FromRgb(123, 217, 184));
+            }
+        }
+        else if (running)
+        {
+            SetStatusHeading("正在启动", "AUTO START", Color.FromRgb(239, 181, 91));
+        }
+        else if (!string.IsNullOrWhiteSpace(_autoStartError))
+        {
+            SetStatusHeading("启动未完成", "ACTION REQUIRED", Color.FromRgb(240, 155, 160));
+        }
+        else
+        {
+            SetStatusHeading("尚未启动", "SERVICE OFFLINE", Color.FromRgb(139, 152, 174));
+        }
 
-        var idleText = service is { Running: true } ? "未检查" : "—";
-        SetBackendRowIdle(PanelFluxDot, PanelFluxText, idleText);
-        SetBackendRowIdle(PanelQwenDot, PanelQwenText, idleText);
-        SetBackendRowIdle(PanelBirefnetDot, PanelBirefnetText, idleText);
+        if (_backendChecking)
+        {
+            SetBackendMessage("正在检查 FLUX 3 Klein、Qwen-Image 2.1、BiRefNet…", false);
+        }
+        else if (readiness is { Message.Length: > 0 })
+        {
+            SetBackendMessage(readiness.Message, _backendCheckFailed);
+        }
+        else if (running)
+        {
+            SetBackendMessage("服务已连接，正在等待模型状态检查。", false);
+        }
+        else
+        {
+            SetBackendMessage(_autoStartError ?? "ComfyUI 尚未运行。", !string.IsNullOrWhiteSpace(_autoStartError));
+        }
+
+        HeroRuntimeText.Text = BuildRuntimeText(running, healthy);
+        UpdateActionAvailability();
+    }
+
+    private void SetStatusHeading(string heading, string kicker, Color color)
+    {
+        OverviewHeadlineText.Text = heading;
+        OverviewHeadlineText.Foreground = new SolidColorBrush(color);
+        HeroKickerText.Text = kicker;
+    }
+
+    private void SetBackendMessage(string message, bool error)
+    {
+        QwenStatusText.Text = message;
+        QwenStatusText.ToolTip = message;
+        QwenStatusText.Foreground = new SolidColorBrush(error
+            ? Color.FromRgb(218, 128, 134)
+            : Color.FromRgb(143, 162, 165));
+    }
+
+    private string BuildRuntimeText(bool running, bool healthy)
+    {
+        if (_autoStarting) return "正在自动启动 ComfyUI，请稍候…";
+        if (healthy)
+        {
+            return _lastStartupSeconds is double seconds
+                ? $"自动启动完成 · 用时 {seconds:0.0} 秒 · 下次打开直接复用"
+                : "已连接 ComfyUI · 后台服务保持运行";
+        }
+        if (running) return "ComfyUI 正在启动，完成后会自动允许进入创作台。";
+        if (!string.IsNullOrWhiteSpace(_autoStartError)) return $"自动启动失败：{_autoStartError}";
+        return "服务未运行。点击“启动服务”重试。";
+    }
+
+    private void UpdateActionAvailability()
+    {
+        var running = _lastServiceStatus?.Running == true;
+        var healthy = _lastServiceStatus?.Healthy == true;
+        var canInteract = !_serviceBusy && !_autoStarting;
+
+        HeroOpenStudioButton.Content = healthy ? "进入 AI 创作台" : running ? "正在准备…" : "进入 AI 创作台";
+        HeroOpenStudioButton.IsEnabled = healthy && canInteract;
+        OpenButton.IsEnabled = running && canInteract;
+        QwenButton.IsEnabled = running && canInteract && !_backendChecking;
+        NavStudio.IsEnabled = healthy && canInteract;
+
+        StartButton.Content = string.IsNullOrWhiteSpace(_autoStartError) ? "启动服务" : "重试启动";
+        StartButton.Visibility = !running && !_autoStarting && !_serviceBusy ? Visibility.Visible : Visibility.Collapsed;
+        StartButton.IsEnabled = !running && canInteract;
+
+        EntryCreateButton.IsEnabled = healthy && canInteract;
+        EntryDecomposeButton.IsEnabled = healthy && canInteract;
+        EntryToolsButton.IsEnabled = healthy && canInteract;
     }
 
     private static string CleanGpuName(string name)
         => name.Replace("cuda:0 ", "").Replace(" : cudaMallocAsync", "").Trim();
 
-    private static void SetBackendRow(System.Windows.Shapes.Ellipse dot, TextBlock text, bool ready)
+    private static void SetComfySignal(System.Windows.Shapes.Ellipse dot, TextBlock text, bool running, bool healthy)
     {
-        dot.Fill = new SolidColorBrush(ready ? Color.FromRgb(47, 125, 98) : Color.FromRgb(200, 75, 86));
-        text.Text = ready ? "就绪" : "缺失";
-        text.Foreground = new SolidColorBrush(ready ? Color.FromRgb(47, 125, 98) : Color.FromRgb(200, 75, 86));
+        if (healthy)
+        {
+            dot.Fill = new SolidColorBrush(Color.FromRgb(39, 136, 109));
+            text.Text = "CONNECTED";
+            text.Foreground = new SolidColorBrush(Color.FromRgb(112, 210, 177));
+        }
+        else if (running)
+        {
+            dot.Fill = new SolidColorBrush(Color.FromRgb(217, 166, 75));
+            text.Text = "STARTING";
+            text.Foreground = new SolidColorBrush(Color.FromRgb(239, 181, 91));
+        }
+        else
+        {
+            dot.Fill = new SolidColorBrush(Color.FromRgb(112, 133, 136));
+            text.Text = "OFFLINE";
+            text.Foreground = new SolidColorBrush(Color.FromRgb(112, 133, 136));
+        }
     }
 
-    private static void SetBackendRowIdle(System.Windows.Shapes.Ellipse dot, TextBlock text, string label)
+    private static void SetBackendRow(
+        System.Windows.Shapes.Ellipse dot,
+        TextBlock text,
+        bool ready,
+        bool probed,
+        bool running,
+        bool checking)
     {
-        dot.Fill = new SolidColorBrush(Color.FromRgb(182, 191, 206));
+        Color color;
+        string label;
+        if (ready)
+        {
+            color = Color.FromRgb(39, 136, 109);
+            label = "READY";
+        }
+        else if (checking)
+        {
+            color = Color.FromRgb(217, 166, 75);
+            label = "检查中";
+        }
+        else if (!running)
+        {
+            color = Color.FromRgb(112, 133, 136);
+            label = "OFFLINE";
+        }
+        else if (!probed)
+        {
+            color = Color.FromRgb(112, 133, 136);
+            label = "未检查";
+        }
+        else
+        {
+            color = Color.FromRgb(200, 75, 86);
+            label = "未就绪";
+        }
+        dot.Fill = new SolidColorBrush(color);
         text.Text = label;
-        text.Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133));
+        text.Foreground = new SolidColorBrush(color);
     }
 
     /// <summary>
-    /// 跑一次后端探测并刷新界面。服务刚就绪时自动调用，用户不必手动点按钮。
+    /// 跑一次真实后端探测并刷新首页。结果来自 ComfyUI 状态检查脚本。
     /// </summary>
     private async Task ProbeBackendsAsync(bool quiet)
     {
         if (_backendChecking) return;
         if (!_comfy.IsRunning)
         {
-            if (!quiet) QwenStatusText.Text = "ComfyUI 未运行，无法检查后端。";
+            if (!quiet) SetBackendMessage("ComfyUI 未运行，无法检查后端。", true);
             return;
         }
 
         _backendChecking = true;
+        _backendCheckFailed = false;
+        RefreshRuntimeState();
         try
         {
-            QwenStatusText.Text = "正在检查 FLUX 3 / Qwen 2.1 / BiRefNet…";
-            RefreshDevicePanel();
-
             var result = await _comfy.CheckBackendsAsync(_config.ComfyUiPort);
             _backendReadiness = result;
-
-            QwenStatusText.Text = result.Message;
-            SetReadiness(FluxReadinessText, result.FluxReady);
-            SetReadiness(QwenReadinessText, result.QwenReady);
-            SetReadiness(BirefnetReadinessText, result.BirefnetReady);
-            RefreshDevicePanel();
-
+            _backendCheckFailed = !result.Probed;
             if (!quiet) AppendLog(result.Message);
         }
         catch (Exception error)
         {
-            _backendReadiness = null;
-            QwenStatusText.Text = "后端检查失败";
-            SetReadiness(FluxReadinessText, false);
-            SetReadiness(QwenReadinessText, false);
-            SetReadiness(BirefnetReadinessText, false);
-            RefreshDevicePanel();
+            _backendReadiness = BackendReadiness.Unavailable($"后端检查失败：{error.Message}");
+            _backendCheckFailed = true;
             if (!quiet) Error("后端检查失败", error);
             else AppendLog($"后端自动检查失败: {error.Message}");
         }
         finally
         {
             _backendChecking = false;
-            SetButtonsForState(false);
+            RefreshRuntimeState();
+            SetButtonsForState(_serviceBusy);
         }
     }
 
@@ -862,25 +1540,52 @@ public partial class MainWindow : Window
             : "127.0.0.1";
         var endpoint = $"http://{host}:{_config.ComfyUiPort}";
         OverviewEndpointText.Text = endpoint;
-
-        // 左下角那行只负责显示地址，状态由 SidebarStatusText 表达。
-        // 之前这里在未运行时写死「ComfyUI 未运行」，会把上面更精确的状态文案
-        // （比如「ComfyUI 停止超时，仍在运行」）覆盖掉，两行自相矛盾。
-        SidebarEndpointText.Text = _comfy.IsRunning ? endpoint : "ComfyUI 未运行";
+        OverviewEndpointText.ToolTip = endpoint;
     }
-
-    private static void SetReadiness(TextBlock target, bool ready)
+    private void UpdateNetworkActionState()
     {
-        target.Text = ready ? "Ready" : "不可用";
-        target.Foreground = new SolidColorBrush(ready ? Color.FromRgb(49, 88, 214) : Color.FromRgb(200, 75, 86));
+        var selectedLan = IsLanSelected;
+        ApplyNetworkButton.Content = selectedLan
+            ? (_config.ListenMode == ListenMode.Lan ? "重新应用局域网设置" : "应用局域网设置")
+            : "一键开启局域网访问";
+        FirewallButton.IsEnabled = selectedLan && _serviceOperationGate.CurrentCount > 0;
     }
 
-    private static void SetReadinessIdle(TextBlock target)
+    private void UpdateNetworkStatus(string? message = null, bool warning = false, bool error = false)
     {
-        target.Text = "未检查";
-        target.Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133));
-    }
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            NetworkApplyStatusText.Text = message;
+            NetworkApplyStatusText.Foreground = new SolidColorBrush(error
+                ? Color.FromRgb(200, 75, 86)
+                : warning ? Color.FromRgb(166, 106, 36) : Color.FromRgb(47, 125, 98));
+            return;
+        }
 
+        if (_config.ListenMode == ListenMode.Lan && !string.IsNullOrWhiteSpace(_studioServer?.LanUrl))
+        {
+            var firewall = _firewallConfigured switch
+            {
+                true => "防火墙已配置",
+                false => "防火墙规则缺失",
+                _ => "防火墙状态未确认",
+            };
+            NetworkApplyStatusText.Text = $"局域网已启用 · {firewall} · {_studioServer.LanUrl.TrimEnd('/')}/mcp";
+            NetworkApplyStatusText.Foreground = new SolidColorBrush(_firewallConfigured == true
+                ? Color.FromRgb(47, 125, 98)
+                : Color.FromRgb(166, 106, 36));
+        }
+        else if (_config.ListenMode == ListenMode.Lan)
+        {
+            NetworkApplyStatusText.Text = "已选择局域网，但端点尚未绑定。请点击“重新应用局域网设置”。";
+            NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(166, 106, 36));
+        }
+        else
+        {
+            NetworkApplyStatusText.Text = "当前：仅本机模式 · 切换到局域网会自动应用";
+            NetworkApplyStatusText.Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133));
+        }
+    }
     private void OpenDataFolderButton_Click(object sender, RoutedEventArgs e) => OpenFolder(AppPaths.DataDirectory);
 
     private void OpenLogFolderButton_Click(object sender, RoutedEventArgs e) => OpenFolder(AppPaths.LogsDirectory);
@@ -1042,7 +1747,8 @@ public partial class MainWindow : Window
         {
             if (unicast.Address.AddressFamily != AddressFamily.InterNetwork ||
                 IPAddress.IsLoopback(unicast.Address) ||
-                unicast.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
+                unicast.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal) ||
+                !LanAddressPolicy.IsPrivateOrCgnat(unicast.Address))
             {
                 continue;
             }
@@ -1159,8 +1865,16 @@ public partial class MainWindow : Window
 
         menu.Items.Add(new Separator());
 
-        var exit = new MenuItem { Header = "退出" };
-        exit.Click += (_, _) => RequestExit();
+        var exit = new MenuItem { Header = "退出", IsEnabled = !_serviceBusy };
+        exit.Click += (_, _) =>
+        {
+            if (_serviceBusy)
+            {
+                _trayIcon?.ShowBalloon("服务操作进行中", "请等待网络设置或服务启动完成后再退出。");
+                return;
+            }
+            RequestExit();
+        };
         menu.Items.Add(exit);
 
         // 菜单必须显式置前台，否则点别处关不掉（WPF 的已知行为）。
@@ -1253,10 +1967,28 @@ public partial class MainWindow : Window
 
     private void SetButtonsForState(bool busy)
     {
-        StartButton.IsEnabled = !busy && !_comfy.IsRunning;
+        _serviceBusy = busy;
         StopButton.IsEnabled = !busy && _comfy.IsRunning;
         RestartButton.IsEnabled = !busy;
-        QwenButton.IsEnabled = !busy && _comfy.IsRunning;
+        ComfyOpenButton.IsEnabled = !busy;
+        BrowseRootButton.IsEnabled = !busy;
+        DetectRootButton.IsEnabled = !busy;
+        InstallWorkflowsButton.IsEnabled = !busy;
+        BrowseClientDistButton.IsEnabled = !busy;
+        OpenInstallPageButton.IsEnabled = !busy;
+        RefreshCatalogButton.IsEnabled = !busy;
+        ComfyRootBox.IsEnabled = !busy;
+        ComfyPortBox.IsEnabled = !busy;
+        ExtraArgsBox.IsEnabled = !busy;
+        LanSubnetBox.IsEnabled = !busy;
+        DistributionPortBox.IsEnabled = !busy;
+        ClientDistBox.IsEnabled = !busy;
+
+        ExitButton.IsEnabled = !busy;
+        ListenModeCombo.IsEnabled = !busy;
+        ApplyNetworkButton.IsEnabled = !busy;
+        FirewallButton.IsEnabled = !busy && IsLanSelected;
+        UpdateActionAvailability();
     }
 
     private void AppendLog(string message)
@@ -1368,6 +2100,3 @@ public partial class MainWindow : Window
         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     }
 }
-
-
-

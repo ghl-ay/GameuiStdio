@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game UI Studio · 布局方案对比</title>
+<style>
+:root{--bg:#e9e6dd;--paper:#fbfaf6;--ink:#172126;--muted:#79827f;--line:#d4cec2;--green:#24846c;--amber:#d9973f;--blue:#315be7}
+*{box-sizing:border-box}html,body{margin:0;height:100%}body{overflow:hidden;background:radial-gradient(circle at 7% 0%,rgba(217,151,63,.08),transparent 26%),radial-gradient(circle at 100% 100%,rgba(49,91,231,.06),transparent 30%),var(--bg);color:var(--ink);font-family:"Bahnschrift","Microsoft YaHei UI","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+.page{height:100%;padding:26px 30px 24px;display:flex;flex-direction:column}.header{display:flex;justify-content:space-between;align-items:flex-end;padding:0 2px 20px;border-bottom:1px solid #d5cfc3}.header h1{margin:0;font-family:Georgia,"Microsoft YaHei UI",serif;font-size:34px;font-weight:500;letter-spacing:-.04em}.header p{margin:8px 0 0;color:var(--muted);font-size:10px}.note{display:flex;align-items:center;gap:8px;color:#8a918d;font-size:8px}.note i{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px rgba(36,132,108,.08)}
+.grid{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:17px;padding-top:17px;min-height:0}.option{display:flex;flex-direction:column;min-height:0;border:1px solid var(--line);border-radius:18px;background:rgba(251,250,246,.8);padding:12px 12px 10px;box-shadow:0 14px 35px rgba(35,43,43,.055)}.option-head{display:flex;align-items:center;justify-content:space-between;gap:15px;min-height:39px;padding:0 4px 9px}.option-title{display:flex;align-items:baseline;gap:9px}.tag{width:23px;height:23px;border-radius:7px;display:grid;place-items:center;background:var(--ink);color:#fff;font-family:"Cascadia Mono",Consolas,monospace;font-size:8px;font-weight:700}.option:nth-child(2) .tag{background:#2f6d5d}.option:nth-child(3) .tag{background:#304d9b}.option:nth-child(4) .tag{background:#ba7927}.option h2{margin:0;font-family:Georgia,"Microsoft YaHei UI",serif;font-size:17px;font-weight:500}.option-head p{margin:0;color:#8a918e;font-size:8px}.option-body{position:relative;flex:1;min-height:0;overflow:hidden;border-radius:12px;border:1px solid #dcd7cd;background:#f5f2ec}.option iframe{position:absolute;top:0;left:0;width:1520px;height:900px;border:0;transform-origin:top left;pointer-events:none}.desc{padding:10px 5px 1px;display:flex;justify-content:space-between;gap:16px;color:#69736f;font-size:8px}.desc b{color:#35423e;font-weight:650}.footer{display:flex;justify-content:space-between;padding:18px 2px 0;color:#8f9692;font-size:8px}.footer strong{color:#5b6662;font-weight:650}
+</style>
+</head>
+<body>
+<div class="page">
+<header class="header"><div><h1>Game UI Studio · 布局方案</h1><p>统一原则：自动启动 · 不重复状态 · 主界面只保留一个明确行动入口</p></div><div class="note"><i></i>4 个方案 · 均为启动完成后页面</div></header>
+<div class="grid">
+<section class="option"><div class="option-head"><div class="option-title"><span class="tag">A</span><h2>启动台</h2></div><p>品牌感强 · 状态最集中</p></div><div class="option-body"><iframe src="launcher-redesign.html?state=ready&amp;chrome=0"></iframe></div><div class="desc"><span><b>适合：</b>想把启动器做成有记忆点的主界面</span><span>强烈 · 沉浸</span></div></section>
+<section class="option"><div class="option-head"><div class="option-title"><span class="tag">B</span><h2>极简工作台</h2></div><p>留白最大 · 干扰最少</p></div><div class="option-body"><iframe src="launcher-option-b.html"></iframe></div><div class="desc"><span><b>适合：</b>每天高频打开、只想快速进入创作</span><span>轻量 · 克制</span></div></section>
+<section class="option"><div class="option-head"><div class="option-title"><span class="tag">C</span><h2>启动流程</h2></div><p>步骤清楚 · 首次使用最好懂</p></div><div class="option-body"><iframe src="launcher-option-c.html"></iframe></div><div class="desc"><span><b>适合：</b>首次配置、模型检查仍是重要环节</span><span>清晰 · 引导</span></div></section>
+<section class="option"><div class="option-head"><div class="option-title"><span class="tag">D</span><h2>工作区优先</h2></div><p>启动器退后 · 直接开始做事</p></div><div class="option-body"><iframe src="launcher-option-d.html"></iframe></div><div class="desc"><span><b>适合：</b>希望彻底去掉“先启动再创作”的感觉</span><span>高效 · 产品化</span></div></section>
+</div>
+<footer class="footer"><span>原型文件：<strong>docs/prototypes/</strong></span><span>推荐 D 作为主方向 · A 作为视觉方向</span></footer>
+</div>
+<script>
+function fit(){document.querySelectorAll('.option-body').forEach(box=>{const frame=box.querySelector('iframe');const s=box.clientWidth/1520;frame.style.transform=`scale(${s})`;frame.style.width='1520px';frame.style.height=`${box.clientHeight/s}px`;});}
+addEventListener('resize',fit);addEventListener('load',fit);fit();
+</script>
+</body>
+</html>

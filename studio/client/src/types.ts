@@ -21,6 +21,7 @@ export interface InstallOptions {
   client: "codex" | "cursor" | "both" | "auto";
   comfyuiUrl: string;
   studioUrl?: string;
+  syncUrl?: string;
   home: string;
   force: boolean;
   dryRun: boolean;
@@ -57,6 +58,7 @@ export interface InstallReport {
   bun: string;
   mcp_server: string;
   studio_mcp_server: string;
+  sync_url?: string;
   backups: string[];
   warnings: string[];
   checks: Record<string, boolean>;

@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Game UI Studio · 控制台原型</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f4f1ea;
+      --paper-2: #ece8df;
+      --panel: #fbfaf6;
+      --ink: #172126;
+      --ink-2: #24333a;
+      --muted: #707b80;
+      --muted-2: #929b9e;
+      --line: #ddd8ce;
+      --blue: #315be7;
+      --amber: #efaa45;
+      --amber-soft: #fbefd9;
+      --green: #239272;
+      --green-soft: #e3f5ee;
+      --red: #c64e55;
+      --red-soft: #f8e7e8;
+      --sidebar: #132027;
+      --shadow: 0 26px 70px rgba(23, 33, 38, .12);
+      --radius-xl: 28px;
+    }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; }
+    body {
+      overflow: hidden;
+      background: radial-gradient(circle at 8% 0%, rgba(239,170,69,.08), transparent 26%), radial-gradient(circle at 100% 100%, rgba(49,91,231,.06), transparent 34%), var(--paper-2);
+      color: var(--ink);
+      font-family: "Bahnschrift", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    button { border: 0; font: inherit; color: inherit; cursor: pointer; }
+    svg { display: block; }
+    ::selection { background: rgba(49,91,231,.18); }
+    .app { display: grid; grid-template-columns: 224px minmax(0, 1fr); width: 100%; height: 100%; min-width: 1080px; }
+    .sidebar {
+      position: relative; display: flex; flex-direction: column; min-height: 0; padding: 24px 16px 18px; overflow: hidden;
+      background: linear-gradient(180deg, rgba(255,255,255,.035), transparent 26%), var(--sidebar); color: #f4f7f6;
+    }
+    .sidebar::before {
+      content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .42;
+      background-image: linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+      background-size: 28px 28px; mask-image: linear-gradient(to bottom, black, transparent 58%);
+    }
+    .sidebar::after {
+      content: ""; position: absolute; width: 240px; height: 240px; right: -130px; bottom: 70px; border-radius: 50%;
+      background: rgba(49,91,231,.18); filter: blur(50px); pointer-events: none;
+    }
+    .brand { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; padding: 2px 9px 28px; }
+    .brand-mark {
+      position: relative; width: 42px; height: 42px; flex: none; display: grid; place-items: center; overflow: hidden; border-radius: 13px;
+      background: linear-gradient(145deg, #ffc76a, #d78a25); box-shadow: 0 10px 28px rgba(239,170,69,.18), inset 0 1px 0 rgba(255,255,255,.65);
+      color: #172126; font-family: Georgia, serif; font-size: 26px; font-weight: 900;
+    }
+    .brand-mark::after { content: ""; position: absolute; width: 28px; height: 1px; bottom: 11px; right: -5px; transform: rotate(-36deg); background: rgba(23,33,38,.25); }
+    .brand-copy strong { display: block; font-size: 10px; line-height: 1; letter-spacing: .18em; color: #d8e2df; font-weight: 700; }
+    .brand-copy span { display: block; margin-top: 7px; color: #fff; font-family: Georgia, "Microsoft YaHei UI", serif; font-size: 25px; line-height: .88; letter-spacing: -.03em; }
+    .nav { position: relative; z-index: 1; display: flex; flex: 1; flex-direction: column; min-height: 0; }
+    .nav-group { display: flex; flex-direction: column; gap: 5px; }
+    .nav-group + .nav-group { margin-top: 28px; }
+    .nav-caption { padding: 0 11px 8px; color: #738a92; font-size: 9px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
+    .nav-item {
+      display: flex; align-items: center; gap: 11px; width: 100%; min-height: 44px; padding: 0 11px; border: 1px solid transparent; border-radius: 12px;
+      background: transparent; color: #9fb0b4; text-align: left; transition: background .16s ease, border-color .16s ease, color .16s ease, transform .16s ease;
+    }
+    .nav-item:hover { color: #f5f8f7; background: rgba(255,255,255,.045); }
+    .nav-item:active { transform: translateY(1px); }
+    .nav-item.active { color: #fff; background: linear-gradient(100deg, rgba(255,255,255,.11), rgba(255,255,255,.045)); border-color: rgba(255,255,255,.08); box-shadow: inset 3px 0 0 var(--amber); }
+    .nav-item .nav-label { flex: 1; font-size: 12px; font-weight: 650; letter-spacing: .02em; }
+    .nav-item svg { width: 18px; height: 18px; flex: none; opacity: .9; }
+    .nav-kbd { min-width: 21px; padding: 3px 5px; border-radius: 6px; background: rgba(255,255,255,.06); color: #758990; font-family: "Cascadia Mono", Consolas, monospace; font-size: 8px; text-align: center; }
+    .nav-mini { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px rgba(35,146,114,.09); }
+    .nav-mini.loading { background: var(--amber); box-shadow: 0 0 0 4px rgba(239,170,69,.10); }
+    .nav-mini.error { background: var(--red); box-shadow: 0 0 0 4px rgba(198,78,85,.10); }
+    .sidebar-foot { position: relative; z-index: 1; margin-top: 24px; padding-top: 13px; border-top: 1px solid rgba(255,255,255,.075); }
+    .foot-row { display: flex; gap: 7px; }
+    .foot-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 0 10px; border-radius: 9px; color: #8fa2a7; background: transparent; font-size: 10px; }
+    .foot-btn:hover { color: #fff; background: rgba(255,255,255,.05); }
+    .foot-btn svg { width: 15px; height: 15px; }
+    .foot-btn.quit { margin-left: auto; color: #d8989d; }
+    .build-tag { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; padding: 0 7px; color: #587079; font-family: "Cascadia Mono", Consolas, monospace; font-size: 8px; letter-spacing: .08em; }
+    .main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 27px 34px 22px; overflow: hidden; }
+    .main::before { content: ""; position: absolute; width: 380px; height: 380px; top: -230px; right: 100px; border-radius: 50%; background: rgba(49,91,231,.06); filter: blur(28px); pointer-events: none; }
+    .topbar { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 58px; padding-bottom: 20px; }
+    .topbar-left { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+    .topbar-left h2 { margin: 0; font-family: Georgia, "Microsoft YaHei UI", serif; font-size: 25px; font-weight: 500; letter-spacing: -.025em; }
+    .topbar-left p { margin: 0; color: var(--muted); font-size: 10px; letter-spacing: .025em; }
+    .topbar-right { display: flex; align-items: center; gap: 10px; }
+    .local-chip { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.45); color: var(--muted); font-size: 9px; font-weight: 650; letter-spacing: .06em; }
+    .local-chip svg { width: 13px; height: 13px; }
+    .state-chip { display: inline-flex; align-items: center; gap: 8px; min-width: 118px; height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: 999px; font-size: 9px; font-weight: 750; letter-spacing: .05em; transition: .2s ease; }
+    .state-chip i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 12%, transparent); }
+    body[data-state="starting"] .state-chip { color: #9b651a; background: var(--amber-soft); border-color: #efd5ad; }
+    body[data-state="ready"] .state-chip { color: var(--green); background: var(--green-soft); border-color: #c7e8dc; }
+    body[data-state="error"] .state-chip { color: var(--red); background: var(--red-soft); border-color: #edced1; }
+    .content { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1.74fr) minmax(310px, .78fr); gap: 18px; flex: 1; min-height: 0; }
+    .hero {
+      position: relative; display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 42px 44px 28px; border-radius: var(--radius-xl);
+      background: radial-gradient(circle at 82% 21%, rgba(49,91,231,.20), transparent 28%), radial-gradient(circle at 90% 100%, rgba(239,170,69,.11), transparent 31%), linear-gradient(145deg, #1a2b33, #111b21 72%);
+      color: #f4f7f6; box-shadow: var(--shadow); isolation: isolate;
+    }
+    .hero::before { content: "LAUNCH"; position: absolute; z-index: -1; right: -19px; bottom: -41px; color: rgba(255,255,255,.024); font-family: "Bahnschrift", sans-serif; font-size: 150px; font-weight: 800; line-height: 1; letter-spacing: -.07em; pointer-events: none; }
+    .hero::after {
+      content: ""; position: absolute; z-index: -1; inset: 0; opacity: .35; pointer-events: none;
+      background-image: linear-gradient(rgba(255,255,255,.055) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.055) 1px, transparent 1px);
+      background-size: 42px 42px; mask-image: linear-gradient(90deg, transparent 6%, rgba(0,0,0,.7) 54%, black 100%);
+    }
+    .hero-copy { position: relative; z-index: 2; width: min(62%, 610px); }
+    .eyebrow { display: flex; align-items: center; gap: 10px; margin-bottom: 17px; color: #9eb1b6; font-size: 9px; font-weight: 750; letter-spacing: .18em; }
+    .eyebrow-line { width: 28px; height: 1px; background: var(--amber); }
+    .eyebrow .pulse { width: 6px; height: 6px; margin-left: 2px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 0 rgba(239,170,69,.5); animation: pulse 2s infinite; }
+    body[data-state="ready"] .eyebrow .pulse { background: #72d7b6; animation: none; }
+    body[data-state="error"] .eyebrow .pulse { background: #e17b80; animation: none; }
+    @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,170,69,.42); } 50% { box-shadow: 0 0 0 7px rgba(239,170,69,0); } }
+    .hero h1 { max-width: 560px; margin: 0; color: #fbfcfb; font-family: Georgia, "Microsoft YaHei UI", serif; font-size: clamp(46px, 4.1vw, 64px); font-weight: 500; line-height: 1.12; letter-spacing: -.055em; }
+    .hero h1 .title-line { display: block; }
+    .hero h1 em { color: var(--amber); font-style: normal; }
+    body[data-state="ready"] .hero h1 em { color: #85dfc0; }
+    body[data-state="error"] .hero h1 em { color: #f09ba0; }
+    .hero-desc { max-width: 510px; min-height: 45px; margin: 20px 0 0; color: #a7b5b8; font-size: 12px; line-height: 1.85; letter-spacing: .015em; }
+    .hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 31px; }
+    .primary-action {
+      display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-width: 172px; height: 48px; padding: 0 18px; border-radius: 12px;
+      background: var(--amber); color: #1b2424; font-size: 11px; font-weight: 750; letter-spacing: .025em;
+      box-shadow: 0 10px 28px rgba(239,170,69,.17), inset 0 1px 0 rgba(255,255,255,.38); transition: transform .16s ease, filter .16s ease, opacity .16s ease;
+    }
+    .primary-action:hover { transform: translateY(-1px); filter: brightness(1.04); }
+    .primary-action:active { transform: translateY(0); }
+    .primary-action:disabled { cursor: wait; transform: none; opacity: .62; }
+    body[data-state="ready"] .primary-action { background: #82dfbf; }
+    body[data-state="error"] .primary-action { background: #ef9aa0; }
+    .primary-action svg { width: 16px; height: 16px; }
+    .secondary-action { display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 15px; border: 1px solid rgba(255,255,255,.12); border-radius: 12px; background: rgba(255,255,255,.035); color: #bdc9cb; font-size: 10px; font-weight: 650; transition: .16s ease; }
+    .secondary-action:hover { color: #fff; border-color: rgba(255,255,255,.22); background: rgba(255,255,255,.07); }
+    .secondary-action svg { width: 14px; height: 14px; opacity: .8; }
+    .launch-note { display: flex; align-items: center; gap: 8px; min-height: 19px; margin-top: 14px; color: #70868c; font-size: 9px; letter-spacing: .02em; }
+    .launch-note svg { width: 13px; height: 13px; flex: none; color: var(--amber); }
+    body[data-state="ready"] .launch-note svg { color: #75d3b3; }
+    body[data-state="error"] .launch-note { color: #cf9599; }
+    body[data-state="error"] .launch-note svg { color: #e8999e; }
+    .sequence { position: absolute; z-index: 2; left: 44px; right: 44px; bottom: 30px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; padding-top: 22px; }
+    .sequence::before { content: ""; position: absolute; top: 5px; left: 0; right: 0; height: 1px; background: rgba(255,255,255,.10); }
+    .sequence-progress { position: absolute; top: 4px; left: 0; width: var(--sequence-progress, 68%); height: 3px; border-radius: 4px; background: linear-gradient(90deg, var(--amber), #f4c776); transition: width .5s ease, background .2s ease; }
+    body[data-state="ready"] .sequence-progress { background: linear-gradient(90deg, #54c9a4, #9be8ce); }
+    body[data-state="error"] .sequence-progress { background: linear-gradient(90deg, #d66b71, #ef9aa0); }
+    .sequence-step { position: relative; min-width: 0; color: #6f848a; }
+    .sequence-step::before { content: ""; position: absolute; top: -21px; left: 0; width: 8px; height: 8px; border: 2px solid #21343c; border-radius: 50%; background: #526970; box-shadow: 0 0 0 4px #15242b; transition: .2s ease; }
+    .sequence-step.done::before { background: var(--amber); border-color: var(--amber); }
+    body[data-state="ready"] .sequence-step.done::before { background: #69d3b0; border-color: #69d3b0; }
+    body[data-state="error"] .sequence-step.done::before { background: #db777d; border-color: #db777d; }
+    .sequence-step.active::before { background: var(--amber); border-color: var(--amber); box-shadow: 0 0 0 4px rgba(239,170,69,.13); animation: stepPulse 1.7s infinite; }
+    @keyframes stepPulse { 0%,100% { box-shadow: 0 0 0 4px rgba(239,170,69,.12); } 50% { box-shadow: 0 0 0 8px rgba(239,170,69,.02); } }
+    .sequence-step b { display: block; margin-bottom: 4px; color: #b8c4c5; font-size: 9px; font-weight: 700; letter-spacing: .04em; }
+    .sequence-step.done b, .sequence-step.active b { color: #f1f5f3; }
+    .sequence-step span { font-family: "Cascadia Mono", Consolas, monospace; font-size: 8px; letter-spacing: .08em; opacity: .8; }
+    .hero-orbit { position: absolute; z-index: 1; top: 49%; right: 2.5%; width: 300px; height: 300px; transform: translateY(-50%); pointer-events: none; }
+    .orbit-outer, .orbit-mid, .orbit-inner { position: absolute; border-radius: 50%; border: 1px solid rgba(255,255,255,.09); }
+    .orbit-outer { inset: 0; }
+    .orbit-mid { inset: 35px; border-style: dashed; opacity: .58; animation: rotate 24s linear infinite; }
+    .orbit-inner { inset: 78px; border-color: rgba(239,170,69,.28); background: radial-gradient(circle at 37% 30%, rgba(255,255,255,.12), transparent 22%), rgba(239,170,69,.035); box-shadow: 0 0 70px rgba(239,170,69,.08), inset 0 0 40px rgba(239,170,69,.035); }
+    body[data-state="ready"] .orbit-inner { border-color: rgba(105,211,176,.36); background: radial-gradient(circle at 37% 30%, rgba(255,255,255,.13), transparent 22%), rgba(105,211,176,.05); box-shadow: 0 0 70px rgba(105,211,176,.11), inset 0 0 40px rgba(105,211,176,.04); }
+    body[data-state="error"] .orbit-inner { border-color: rgba(219,119,125,.36); background: radial-gradient(circle at 37% 30%, rgba(255,255,255,.10), transparent 22%), rgba(219,119,125,.04); box-shadow: 0 0 70px rgba(219,119,125,.09), inset 0 0 40px rgba(219,119,125,.035); }
+    @keyframes rotate { to { transform: rotate(360deg); } }
+    .orbit-core { position: absolute; inset: 111px; display: grid; place-items: center; border-radius: 50%; background: #18282f; border: 1px solid rgba(255,255,255,.10); box-shadow: 0 18px 38px rgba(0,0,0,.23); }
+    .orbit-core strong { display: block; color: #fff; font-family: "Bahnschrift", sans-serif; font-size: 26px; font-weight: 550; letter-spacing: -.06em; text-align: center; line-height: 1; }
+    .orbit-core span { display: block; margin-top: 7px; color: #7d9297; font-size: 7px; font-weight: 700; letter-spacing: .15em; text-align: center; }
+    .orbit-dot { position: absolute; width: 9px; height: 9px; border-radius: 50%; background: #4f666d; border: 2px solid #17252c; }
+    .orbit-dot.done { background: var(--amber); box-shadow: 0 0 0 5px rgba(239,170,69,.08); }
+    body[data-state="ready"] .orbit-dot.done { background: #65d0ad; box-shadow: 0 0 0 5px rgba(101,208,173,.08); }
+    body[data-state="error"] .orbit-dot.done { background: #dc777d; box-shadow: 0 0 0 5px rgba(220,119,125,.08); }
+    .orbit-dot.active { background: var(--amber); box-shadow: 0 0 0 5px rgba(239,170,69,.11), 0 0 16px rgba(239,170,69,.45); }
+    .orbit-dot:nth-of-type(1) { top: 13px; left: 146px; }
+    .orbit-dot:nth-of-type(2) { top: 145px; right: 13px; }
+    .orbit-dot:nth-of-type(3) { bottom: 13px; left: 146px; }
+    .orbit-dot:nth-of-type(4) { top: 145px; left: 13px; }
+    .orbit-label { position: absolute; padding: 4px 7px; border: 1px solid rgba(255,255,255,.09); border-radius: 5px; background: rgba(14,24,29,.75); color: #6f858b; font-family: "Cascadia Mono", Consolas, monospace; font-size: 6px; letter-spacing: .08em; white-space: nowrap; }
+    .orbit-label.l1 { top: 30px; right: 4px; }
+    .orbit-label.l2 { top: 183px; right: -30px; }
+    .orbit-label.l3 { bottom: 21px; left: 3px; }
+    .orbit-label.l4 { top: 183px; left: -28px; }
+    .orbit-label strong { color: #bcc9ca; font-weight: 500; }
+    .environment { display: flex; flex-direction: column; min-height: 0; padding: 25px 23px 20px; border: 1px solid var(--line); border-radius: var(--radius-xl); background: rgba(251,250,246,.82); box-shadow: 0 18px 50px rgba(38,45,45,.07); }
+    .environment-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .environment-head h3 { margin: 0; font-family: Georgia, "Microsoft YaHei UI", serif; font-size: 20px; font-weight: 500; letter-spacing: -.02em; }
+    .environment-head p { margin: 6px 0 0; color: var(--muted-2); font-size: 8px; letter-spacing: .01em; }
+    .env-count { display: inline-flex; align-items: center; justify-content: center; min-width: 43px; height: 25px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-family: "Cascadia Mono", Consolas, monospace; font-size: 8px; background: rgba(255,255,255,.5); }
+    .env-list { display: flex; flex: 0 0 auto; flex-direction: column; gap: 3px; margin: 26px 0 16px; }
+    .env-row { display: grid; grid-template-columns: 31px minmax(0, 1fr) auto; align-items: center; gap: 11px; min-height: 58px; padding: 7px 7px 7px 4px; border-bottom: 1px solid rgba(201,194,181,.52); }
+    .env-row:last-child { border-bottom: 0; }
+    .env-icon { width: 31px; height: 31px; display: grid; place-items: center; border-radius: 9px; background: #f0ece4; color: #7b827f; }
+    .env-icon svg { width: 15px; height: 15px; }
+    .env-row.ready .env-icon { color: var(--green); background: var(--green-soft); }
+    .env-row.active .env-icon { color: #a26918; background: var(--amber-soft); }
+    .env-row.error .env-icon { color: var(--red); background: var(--red-soft); }
+    .env-copy { min-width: 0; }
+    .env-copy strong { display: block; overflow: hidden; color: var(--ink-2); font-size: 10px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+    .env-copy span { display: block; margin-top: 5px; overflow: hidden; color: var(--muted-2); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+    .env-status { display: inline-flex; align-items: center; gap: 5px; min-width: 46px; justify-content: flex-end; color: var(--muted-2); font-size: 8px; font-weight: 700; white-space: nowrap; }
+    .env-status i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+    .env-row.ready .env-status { color: var(--green); }
+    .env-row.active .env-status { color: #a26918; }
+    .env-row.error .env-status { color: var(--red); }
+    .env-row.active .env-status i { animation: statusBlink 1.2s infinite; }
+    @keyframes statusBlink { 50% { opacity: .25; } }
+    .auto-start { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: auto; padding: 15px 15px 14px; border: 1px solid #e7dfd2; border-radius: 13px; background: #f4efe6; }
+    .auto-start-copy strong { display: block; color: #3c4646; font-size: 9px; font-weight: 700; }
+    .auto-start-copy span { display: block; margin-top: 4px; color: var(--muted-2); font-size: 8px; }
+    .switch { position: relative; width: 36px; height: 20px; flex: none; border-radius: 20px; background: var(--green); box-shadow: inset 0 1px 2px rgba(0,0,0,.13); }
+    .switch::after { content: ""; position: absolute; top: 3px; right: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.2); }
+    .endpoint { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 13px; padding: 0 4px; color: var(--muted-2); font-size: 8px; }
+    .endpoint-label { display: inline-flex; align-items: center; gap: 5px; }
+    .endpoint-label svg { width: 11px; height: 11px; }
+    .endpoint code { overflow: hidden; color: #5f6d70; font-family: "Cascadia Mono", Consolas, monospace; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+    .page-foot { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; min-height: 39px; padding: 9px 4px 0; color: #939a99; font-size: 8px; letter-spacing: .025em; }
+    .page-foot span { display: inline-flex; align-items: center; gap: 6px; }
+    .page-foot i { width: 5px; height: 5px; border-radius: 50%; background: #a8b0ad; }
+    .page-foot .local { color: #6e7e7d; }
+    .page-foot .local i { background: var(--green); box-shadow: 0 0 0 3px rgba(35,146,114,.08); }
+    .prototype-bar { position: fixed; z-index: 50; left: 50%; bottom: 18px; display: flex; align-items: center; gap: 5px; padding: 5px; border: 1px solid rgba(255,255,255,.13); border-radius: 10px; background: rgba(17,27,33,.92); color: #d7dfdd; box-shadow: 0 16px 35px rgba(0,0,0,.25); transform: translateX(-50%); backdrop-filter: blur(12px); font-size: 9px; }
+    .prototype-bar .proto-label { padding: 0 8px 0 5px; color: #798c91; letter-spacing: .08em; }
+    .prototype-bar button { min-height: 28px; padding: 0 10px; border-radius: 7px; background: transparent; color: #94a5a9; }
+    .prototype-bar button:hover { background: rgba(255,255,255,.06); color: #fff; }
+    .prototype-bar button.active { background: #e9e4d9; color: #172126; }
+    .toast { position: fixed; z-index: 60; left: 50%; bottom: 70px; padding: 10px 15px; border-radius: 10px; background: #172126; color: #edf3f0; box-shadow: 0 14px 34px rgba(0,0,0,.22); font-size: 10px; opacity: 0; transform: translate(-50%, 8px); pointer-events: none; transition: .2s ease; }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    body.chrome-off .prototype-bar { display: none !important; }
+    @media (max-width: 1180px) {
+      .app { grid-template-columns: 204px minmax(0, 1fr); }
+      .main { padding: 22px 24px 18px; }
+      .content { grid-template-columns: minmax(0, 1.55fr) minmax(290px, .8fr); }
+      .hero { padding-left: 32px; padding-right: 32px; }
+      .hero-copy { width: 70%; }
+      .hero-orbit { right: -28px; transform: translateY(-50%) scale(.84); }
+      .sequence { left: 32px; right: 32px; }
+      .hero h1 { font-size: 45px; }
+    }
+  </style>
+</head>
+<body data-state="starting">
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">G</div>
+        <div class="brand-copy"><strong>GAME UI</strong><span>Studio</span></div>
+      </div>
+      <nav class="nav" aria-label="主导航">
+        <div class="nav-group">
+          <div class="nav-caption">工作区</div>
+          <button class="nav-item active">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3.5 10.6 12 3l8.5 7.6"/><path d="M5.5 9.5v10h13v-10"/><path d="M9.5 19.5v-5.8h5v5.8"/></svg>
+            <span class="nav-label">控制台</span><span class="nav-kbd">01</span>
+          </button>
+          <button class="nav-item" data-demo="AI 创作台">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m12 3 1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4L12 3Z"/><path d="m18.6 14 .9 2.5 2.5.9-2.5.9-.9 2.5-.9-2.5-2.5-.9 2.5-.9.9-2.5Z"/><path d="m5.2 14.5.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8Z"/></svg>
+            <span class="nav-label">AI 创作台</span><span class="nav-mini" data-nav-mini></span>
+          </button>
+          <button class="nav-item" data-demo="ComfyUI">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M8 8h8M8 12h5M8 16h8"/></svg>
+            <span class="nav-label">ComfyUI</span>
+          </button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-caption">连接与维护</div>
+          <button class="nav-item" data-demo="集成与客户端">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 7V4.8A1.8 1.8 0 0 1 9.8 3h4.4A1.8 1.8 0 0 1 16 4.8V7"/><rect x="5" y="7" width="14" height="11.5" rx="2.4"/><path d="M9 11.2h6M9 14.7h4"/></svg>
+            <span class="nav-label">集成与客户端</span>
+          </button>
+          <button class="nav-item" data-demo="运行日志">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4.5h14v15H5z"/><path d="m8 8 2 2-2 2M12 12h4M8 16h8"/></svg>
+            <span class="nav-label">运行日志</span>
+          </button>
+        </div>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="foot-row">
+          <button class="foot-btn" data-demo="设置">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19 13.3 1.2.9-1.6 2.8-1.4-.6a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-3.2l-.2-1.5a7.8 7.8 0 0 1-1.5-.9l-1.4.6-1.6-2.8 1.2-.9a7 7 0 0 1 0-1.7l-1.2-.9 1.6-2.8 1.4.6a7.8 7.8 0 0 1 1.5-.9l.2-1.5h3.2l.2 1.5a7.8 7.8 0 0 1 1.5.9l1.4-.6 1.6 2.8-1.2.9a7 7 0 0 1 0 1.7Z"/></svg>
+            设置
+          </button>
+          <button class="foot-btn quit" data-demo="退出程序">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M10 4H5v16h5"/><path d="M14 8l4 4-4 4M18 12H9"/></svg>
+            退出
+          </button>
+        </div>
+        <div class="build-tag"><span>LOCAL BUILD</span><span>v0.2.0</span></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left"><h2>控制台</h2><p>主机与创作环境</p></div>
+        <div class="topbar-right">
+          <div class="local-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3.5" width="16" height="13" rx="2"/><path d="M8 20.5h8M12 16.5v4"/></svg>
+            本机模式
+          </div>
+          <div class="state-chip"><i></i><span id="topState">自动启动中</span></div>
+        </div>
+      </header>
+
+      <div class="content">
+        <section class="hero" aria-live="polite">
+          <div class="hero-copy">
+            <div class="eyebrow"><span class="eyebrow-line"></span><span id="eyebrowText">AUTO START</span><span class="pulse"></span></div>
+            <h1 id="heroTitle"><span class="title-line">正在准备</span><span class="title-line"><em>创作环境</em></span></h1>
+            <p class="hero-desc" id="heroDesc">启动器正在自动连接 ComfyUI 并检查模型后端，无需手动操作。完成后即可直接进入创作台。</p>
+            <div class="hero-actions">
+              <button class="primary-action" id="primaryAction" disabled>
+                <span id="primaryLabel">准备中 · 68%</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M5 12h13M14 7l5 5-5 5"/></svg>
+              </button>
+              <button class="secondary-action" id="secondaryAction">
+                <span id="secondaryLabel">查看启动日志</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 5 4 12l4 7M16 5l4 7-4 7"/></svg>
+              </button>
+            </div>
+            <div class="launch-note" id="launchNote">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/></svg>
+              <span id="launchNoteText">完成后会自动切换为“已就绪”，不需要再次点击启动。</span>
+            </div>
+          </div>
+          <div class="hero-orbit" aria-hidden="true">
+            <div class="orbit-outer"></div><div class="orbit-mid"></div><div class="orbit-inner"></div>
+            <div class="orbit-core"><div><strong id="orbitValue">68%</strong><span id="orbitLabel">STARTING</span></div></div>
+            <span class="orbit-dot done"></span><span class="orbit-dot done"></span><span class="orbit-dot active"></span><span class="orbit-dot"></span>
+            <span class="orbit-label l1">01 <strong>COMFY</strong></span><span class="orbit-label l2">02 <strong>MODELS</strong></span>
+            <span class="orbit-label l3">03 <strong>STUDIO</strong></span><span class="orbit-label l4">04 <strong>READY</strong></span>
+          </div>
+          <div class="sequence" id="sequence">
+            <div class="sequence-progress"></div>
+            <div class="sequence-step done"><b>核心服务</b><span>COMFYUI</span></div>
+            <div class="sequence-step done"><b>模型后端</b><span>MODELS</span></div>
+            <div class="sequence-step active"><b>创作台</b><span>WORKBENCH</span></div>
+            <div class="sequence-step"><b>准备完成</b><span>READY</span></div>
+          </div>
+        </section>
+        <aside class="environment">
+          <div class="environment-head">
+            <div><h3>环境状态</h3><p>自动检测 · 每 5 秒刷新</p></div>
+            <span class="env-count" id="envCount">3 / 4</span>
+          </div>
+          <div class="env-list">
+            <div class="env-row ready" id="rowComfy">
+              <div class="env-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M8 9h8M8 13h5"/></svg></div>
+              <div class="env-copy"><strong>ComfyUI</strong><span>127.0.0.1:8188</span></div>
+              <span class="env-status"><i></i><b id="comfyState">已连接</b></span>
+            </div>
+            <div class="env-row ready" id="rowFlux">
+              <div class="env-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 3 1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6L12 3Z"/></svg></div>
+              <div class="env-copy"><strong>FLUX 3 Klein</strong><span>整屏、组件与布局</span></div>
+              <span class="env-status"><i></i><b id="fluxState">就绪</b></span>
+            </div>
+            <div class="env-row active" id="rowQwen">
+              <div class="env-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6.5h16v11H4z"/><path d="m4 7 8 6 8-6"/></svg></div>
+              <div class="env-copy"><strong>Qwen-Image 2.1</strong><span>文生图与多参考编辑</span></div>
+              <span class="env-status"><i></i><b id="qwenState">加载中</b></span>
+            </div>
+            <div class="env-row" id="rowBiref">
+              <div class="env-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3.5 19 7v5c0 4.2-2.8 7.2-7 8.5-4.2-1.3-7-4.3-7-8.5V7l7-3.5Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+              <div class="env-copy"><strong>BiRefNet</strong><span>透明背景抠图</span></div>
+              <span class="env-status"><i></i><b id="birefState">等待中</b></span>
+            </div>
+          </div>
+          <div class="auto-start">
+            <div class="auto-start-copy"><strong>下次打开时自动准备</strong><span>复用当前服务，未运行时自动启动</span></div>
+            <div class="switch" aria-label="自动启动已开启"></div>
+          </div>
+          <div class="endpoint">
+            <span class="endpoint-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 7V5a3 3 0 0 1 6 0v2M6 7h12v12H6z"/></svg>本地端点</span>
+            <code>http://127.0.0.1:8188</code>
+          </div>
+        </aside>
+      </div>
+      <footer class="page-foot">
+        <span class="local"><i></i>本地优先 · 作品不会上传</span>
+        <span>Game UI Studio <i></i> ComfyUI Host</span>
+      </footer>
+    </main>
+  </div>
+
+  <div class="prototype-bar" aria-label="原型状态切换">
+    <span class="proto-label">原型状态</span>
+    <button data-preview-state="starting" class="active">启动中</button>
+    <button data-preview-state="ready">已就绪</button>
+    <button data-preview-state="error">启动失败</button>
+  </div>
+  <div class="toast" id="toast"></div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const initial = params.get('state') || 'starting';
+    const chromeOff = params.get('chrome') === '0';
+    if (chromeOff) document.body.classList.add('chrome-off');
+
+    const stateCopy = {
+      starting: {
+        top: '自动启动中', eyebrow: 'AUTO START · 2 / 4',
+        title: '<span class="title-line">正在准备</span><span class="title-line"><em>创作环境</em></span>',
+        desc: '启动器正在自动连接 ComfyUI 并检查模型后端，无需手动操作。完成后即可直接进入创作台。',
+        primary: '准备中 · 68%', secondary: '查看启动日志',
+        note: '完成后会自动切换为“已就绪”，不需要再次点击启动。',
+        orbit: '68%', orbitLabel: 'STARTING', count: '3 / 4', progress: '68%', navMini: 'loading'
+      },
+      ready: {
+        top: '已就绪', eyebrow: 'READY TO CREATE',
+        title: '<span class="title-line">环境已就绪</span><span class="title-line"><em>开始创作</em></span>',
+        desc: 'ComfyUI 与 3 个模型后端均可用。现在可以直接进入创作台，或打开 ComfyUI 查看工作流。',
+        primary: '进入创作台', secondary: '打开 ComfyUI',
+        note: '服务会在后台保持运行，下次打开 Studio 时自动复用。',
+        orbit: '100%', orbitLabel: 'READY', count: '4 / 4', progress: '100%', navMini: 'ready'
+      },
+      error: {
+        top: '启动失败', eyebrow: 'ACTION REQUIRED',
+        title: '<span class="title-line">启动未完成</span><span class="title-line"><em>需要处理</em></span>',
+        desc: '未检测到 ComfyUI 安装目录。选择目录后重试即可，其他服务状态不需要手动切换。',
+        primary: '重新启动', secondary: '打开设置',
+        note: '错误详情：未找到 ComfyUI 根目录。',
+        orbit: '!!', orbitLabel: 'FAILED', count: '1 / 4', progress: '36%', navMini: 'error'
+      }
+    };
+
+    const rowState = {
+      starting: { comfy: ['ready', '已连接'], flux: ['ready', '就绪'], qwen: ['active', '加载中'], biref: ['idle', '等待中'] },
+      ready: { comfy: ['ready', '已连接'], flux: ['ready', '就绪'], qwen: ['ready', '就绪'], biref: ['ready', '就绪'] },
+      error: { comfy: ['error', '未启动'], flux: ['idle', '等待中'], qwen: ['idle', '等待中'], biref: ['idle', '等待中'] }
+    };
+    const sequenceState = { starting: [0, 1], ready: [0, 1, 2, 3], error: [] };
+
+    function applyState(name) {
+      const copy = stateCopy[name] || stateCopy.starting;
+      document.body.dataset.state = name;
+      document.getElementById('topState').textContent = copy.top;
+      document.getElementById('eyebrowText').textContent = copy.eyebrow;
+      document.getElementById('heroTitle').innerHTML = copy.title;
+      document.getElementById('heroDesc').textContent = copy.desc;
+      document.getElementById('primaryLabel').textContent = copy.primary;
+      document.getElementById('secondaryLabel').textContent = copy.secondary;
+      document.getElementById('launchNoteText').textContent = copy.note;
+      document.getElementById('orbitValue').textContent = copy.orbit;
+      document.getElementById('orbitLabel').textContent = copy.orbitLabel;
+      document.getElementById('envCount').textContent = copy.count;
+      document.getElementById('sequence').style.setProperty('--sequence-progress', copy.progress);
+      document.getElementById('primaryAction').disabled = name === 'starting';
+
+      const rows = rowState[name];
+      const ids = { comfy: ['rowComfy', 'comfyState'], flux: ['rowFlux', 'fluxState'], qwen: ['rowQwen', 'qwenState'], biref: ['rowBiref', 'birefState'] };
+      Object.entries(ids).forEach(([key, [rowId, stateId]]) => {
+        const [status, label] = rows[key];
+        const row = document.getElementById(rowId);
+        row.className = 'env-row' + (status === 'ready' ? ' ready' : status === 'active' ? ' active' : status === 'error' ? ' error' : '');
+        document.getElementById(stateId).textContent = label;
+      });
+
+      document.querySelectorAll('.sequence-step').forEach((el, index) => {
+        const known = sequenceState[name] || [];
+        el.classList.toggle('done', known.includes(index));
+        el.classList.toggle('active', name === 'starting' && index === 2);
+      });
+
+      const navMini = document.querySelector('[data-nav-mini]');
+      navMini.className = 'nav-mini ' + (copy.navMini === 'loading' ? 'loading' : copy.navMini === 'error' ? 'error' : '');
+      document.querySelectorAll('[data-preview-state]').forEach((button) => button.classList.toggle('active', button.dataset.previewState === name));
+    }
+
+    let toastTimer;
+    function showToast(message) {
+      const toast = document.getElementById('toast');
+      toast.textContent = message;
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+
+    document.querySelectorAll('[data-preview-state]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const next = button.dataset.previewState;
+        history.replaceState(null, '', `?state=${next}${chromeOff ? '&chrome=0' : ''}`);
+        applyState(next);
+      });
+    });
+
+    document.getElementById('primaryAction').addEventListener('click', () => {
+      const current = document.body.dataset.state;
+      if (current === 'ready') showToast('原型交互：打开 AI 创作台');
+      else if (current === 'error') {
+        history.replaceState(null, '', `?state=starting${chromeOff ? '&chrome=0' : ''}`);
+        applyState('starting');
+      }
+    });
+    document.getElementById('secondaryAction').addEventListener('click', () => {
+      const current = document.body.dataset.state;
+      if (current === 'ready') showToast('原型交互：打开 ComfyUI');
+      else if (current === 'error') showToast('原型交互：打开设置');
+      else showToast('原型交互：打开运行日志');
+    });
+    document.querySelectorAll('[data-demo]').forEach((button) => button.addEventListener('click', () => showToast('原型交互：' + button.dataset.demo)));
+    applyState(initial);
+  </script>
+</body>
+</html>
+

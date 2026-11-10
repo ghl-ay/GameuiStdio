@@ -111,6 +111,7 @@ public sealed class ClientPromptTests
         var prompt = new ClientPromptBuilder().Build(entry, "codex", "http://192.168.1.10:8188", "http://192.168.1.10:8190/abc", "http://192.168.1.10:8191");
         Assert.DoesNotContain("--mcp-token", prompt.Text);
         Assert.Contains("--studio-url 'http://192.168.1.10:8191'", prompt.Text);
+        Assert.Contains("--sync-url 'http://192.168.1.10:8190/abc'", prompt.Text);
         Assert.Contains("bash install.sh --client codex", prompt.Text);
         Assert.Contains("http://192.168.1.10:8190/abc/files/client.zip", prompt.Text);
         Assert.Contains(new string('a', 64), prompt.Text);
@@ -142,6 +143,11 @@ public sealed class DistributionServerTests
             },
         };
         File.WriteAllText(System.IO.Path.Combine(temp.Path, "catalog.json"), JsonSerializer.Serialize(catalog));
+        Directory.CreateDirectory(System.IO.Path.Combine(temp.Path, "sync", "skills"));
+        File.WriteAllText(
+            System.IO.Path.Combine(temp.Path, "sync", "manifest.json"),
+            JsonSerializer.Serialize(new { schema_version = 1, product_version = "0.1.0", skills = new { } }));
+        File.WriteAllBytes(System.IO.Path.Combine(temp.Path, "sync", "skills", "game-ui-comfyui.zip"), new byte[] { 4, 5, 6 });
         var server = new ClientDistributionServer();
         var port = FreePort();
         await server.StartAsync(IPAddress.Loopback, port, temp.Path, "127.0.0.1", 8188, new string('a', 24));
@@ -152,10 +158,14 @@ public sealed class DistributionServerTests
             var page = await client.GetStringAsync("");
             var prompt = await client.GetStringAsync("prompt?platform=windows-x64&client=codex&host=http%3A%2F%2F127.0.0.1%3A8188");
             var body = await client.GetByteArrayAsync("files/client.zip");
+            var syncManifest = await client.GetStringAsync("sync/manifest.json");
+            var syncArchive = await client.GetByteArrayAsync("sync/skills/game-ui-comfyui.zip");
             var traversal = await client.GetAsync("files/%2e%2e%2fcatalog.json");
             Assert.Contains("Game UI Studio", page);
             Assert.Contains("--client codex", prompt);
             Assert.Equal(new byte[] { 1, 2, 3 }, body);
+            Assert.Contains("schema_version", syncManifest);
+            Assert.Equal(new byte[] { 4, 5, 6 }, syncArchive);
             Assert.Contains(traversal.StatusCode, new[] { HttpStatusCode.BadRequest, HttpStatusCode.NotFound });
         }
         finally

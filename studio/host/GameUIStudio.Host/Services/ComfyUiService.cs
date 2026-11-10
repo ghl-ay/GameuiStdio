@@ -29,6 +29,8 @@ public sealed class ComfyUiService : IDisposable
 
     public bool IsRunning => _externalRunning || _process is { HasExited: false };
 
+    public bool IsExternalRunning => _externalRunning;
+
     public ComfyUiInstallation? Installation => _installation;
 
     public static ComfyUiInstallation Locate(HostConfig config)
