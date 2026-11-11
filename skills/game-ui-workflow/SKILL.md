@@ -23,17 +23,28 @@ description: Orchestrates an end-to-end game UI workflow from game design (GDD),
 用户明确要求单阶段时，不强迫执行完整流程；但要读取已有契约。
 生图前若 `gdd.md` / `prd.md` / `interaction.md` 缺失或仍为 draft，必须先执行生成第一步：`game-ui-product-design`。
 
+完整项目默认使用 **Fastlane 制作模式**：基准页锁定后批量处理其余页面，并在基准页批准后提前启动通用组件；详细角色、门禁、并行边界和脚本见 [FASTLANE.md](FASTLANE.md)。Fastlane 只减少重复等待和确定性工作，不降低模型步数、分辨率或最终验收标准。
+
 ## 分步操作指引
+
+完整项目推荐把同步审批压缩为 4 个门禁：
+
+1. **G1 范围与策划**：GDD、PRD、交互、页面范围一次批准。
+2. **G2 视觉基准**：样式契约、基准页、负面提示词、文字 overlay 策略一次批准。
+3. **G3 批量视觉**：其余页面 Contact Sheet、组件母版矩阵、9-slice 预览与自动 QA 一次批准。
+4. **G4 最终交付**：目标尺寸、雪碧图、Atlas、引擎 JSON、ZIP、严格校验一次批准。
+
+GPU 验证任务保持单队列串行；页面提示词、组件规则、QA、文档和交付脚本可以并行。不要在 12GB 单卡上并发提交 ComfyUI 任务。
 
 当用户按完整生成链路工作时，**第一步必须是策划与 PRD**，使用以下检查点：
 
 1. **策划与 PRD（生成第一步）**：调用 `game-ui-product-design`，完成并批准 `gdd.md`、`prd.md`、`interaction.md`；未批准前不得进入后续生图步骤。
 2. 原型生成视觉：用一个基准页面验证构图和信息层级，保存为未批准版本。
 3. UI 风格切换：保持页面结构不变生成风格候选；用户选定后再批准样式契约和基准页。
-4. UI 延展：先输出屏幕地图并等待范围确认，再按批次逐页生成。
-5. UI 组件拆解：只拆已批准页面，每个组件和状态单独交付。
-6. 雪碧图拆分打包：把组件合图切成单元素透明 PNG，生成 manifest 和 ZIP。
-7. Atlas 与引擎交付：语义命名、确认 9-slice、打包 Atlas 并生成引擎 JSON。
+4. UI 延展：先输出屏幕地图并等待范围确认；完整项目采用“1 个基准页 + 其余页面批量批次”，用 Contact Sheet 批量审核。
+5. UI 组件拆解：只拆已批准页面；可先生成组件母版或同族探索板，但最终每个状态必须是独立 PNG。
+6. 雪碧图拆分打包：已有独立组件时，联系人表仅用于审核，ZIP 直接引用原 PNG，不做重复裁切；只有真正的合图生成源才需要自动切片。
+7. Atlas 与引擎交付：语义命名、确认 9-slice、打包 Atlas 并生成引擎 JSON；确定性步骤合并到一次最终审批。
 
 每一步开始时简要说明：
 
@@ -129,13 +140,14 @@ description: Orchestrates an end-to-end game UI workflow from game design (GDD),
 
 ### 6. Page generation
 
-调用 `game-ui-page-generator`，一次处理一个页面：
+调用 `game-ui-page-generator`。单页必须独立产出；完整项目按 Fastlane 批次执行：
 
 1. 确认生成第一步（策划三文档）已批准（或已记录跳过）。
 2. 读取样式、页面契约与 `interaction.md` 中该页主流程/状态。
 3. 保存页面说明与最终提示词到 `prompts/pages/<screen-id>.md`。
-4. 图片工具可用时实际生成图片，保存到 `assets/pages/<screen-id>.<ext>`。
-5. 更新 `asset-manifest.yaml`；等待用户或明确验收规则批准。
+4. 先锁定 1 个基准页；其余页面可批量生成无文字底板，但每次只生成一个页面文件。
+5. 优先使用 MOSS 无文字底板 + `compose_pages.py` 确定性排版，不在模型内生成正式中文。
+6. 更新 `asset-manifest.yaml`；批量页面使用 Contact Sheet + 1280×720 预览一次审核。
 
 不要因为工具不可用而虚构图片。此时资源状态使用 `pending-generation`，并保留可直接执行的提示词。
 
@@ -144,9 +156,11 @@ description: Orchestrates an end-to-end game UI workflow from game design (GDD),
 仅对 `approved: true` 的页面调用 `game-ui-component-breakdown`：
 
 - 先更新 `component-contract.yaml`
-- 每个组件单独提示、单独文件、单独 manifest 条目
+- 先生成组件母版；简单状态通过确定性操作派生，不重复调用模型
+- 允许同族探索板用于设计审查，但最终每个状态必须是独立文件、独立 manifest 条目
 - 除背景外默认透明；默认不生成文字
 - 组件状态、尺寸、命名和源页面可追踪
+- 使用 `nine_slice_preview.py` 生成多尺寸拉伸预览，使用 `asset_lint.py` 做技术预检
 
 从**已有参考截图**拆解（而非从契约生成）时，改走 Game UI Studio「拆解生成」或 MCP `studio_run_image_tool`（`tool: "decompose"`）。此时框选比提示词更关键：框边是硬边界，横切文字会把文字烘焙进图标。圆节点需按 左+38/上+9/右+46/下+20 px 外扩（宽高比约 1.3），方形技能框只需外扩约 10px。完整规则与已知坑见 `game-ui-component-breakdown` 的「从参考截图拆解」。
 
@@ -176,13 +190,23 @@ description: Orchestrates an end-to-end game UI workflow from game design (GDD),
 
 ### 10. Validate
 
-执行：
+组件和 9-slice 门禁通过后，优先运行一条确定性发布流水线：
+
+```powershell
+python <game-ui-comfyui>/runtime/scripts/release_all.py specs/<project-id> --force
+```
+
+该流水线按顺序执行目标尺寸导出、雪碧图、Atlas、引擎 JSON、handoff ZIP、资源 lint 和严格校验。也可以单独执行：
 
 ```bash
-python3 scripts/validate_project.py specs/<project-id>
+python3 scripts/validate_project.py specs/<project-id> --strict
 ```
 
 修复全部错误。警告必须在 `quickstart.md` 解释或解决。
+
+## 阶段交接
+
+大型项目不要让所有 Agent 重复读取完整历史。每个阶段维护 `runs/current-handoff.yaml`，只记录已批准 ID、关键 seed/分辨率、未解决问题和下一步动作；子 Agent 只读交接文件和本任务相关契约片段。批处理生成使用 `comfyui_ui.py batch --run-ledger` 记录模型、seed、耗时、prompt hash 和输出路径。
 
 ## 视觉生成规则
 
@@ -191,7 +215,7 @@ python3 scripts/validate_project.py specs/<project-id>
 1. 页面图使用契约的画面比例。
 2. 工具不支持精确尺寸时选择最接近比例，并在 manifest 记录实际尺寸。
 3. 对中文文字生成不可靠时，优先生成无文字底板并注明后期排版区域；不得声称乱码可直接交付。
-4. 组件生图逐个执行，不把多个组件粘在同一张图中。
+4. 异构组件不混在同一张生成图中；同族简单组件可用探索板，但最终状态必须独立交付。
 5. 工具返回的文件移动或复制到项目资源目录，再更新真实路径。
 
 ## ComfyUI 后端

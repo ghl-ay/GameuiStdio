@@ -50,6 +50,9 @@ class StudioBundleTests(unittest.TestCase):
             self.assertIn("runtime/uv/uv.exe", names)
             self.assertIn("skills/game-ui-comfyui/SKILL.md", names)
             self.assertIn("skills/game-ui-workflow/SKILL.md", names)
+            self.assertIn("skills/game-ui-workflow/FASTLANE.md", names)
+            self.assertIn("skills/game-ui-comfyui/runtime/scripts/compose_pages.py", names)
+            self.assertIn("skills/game-ui-comfyui/examples/page-labels.example.yaml", names)
             self.assertEqual(manifest["platform"], "windows-x64")
 
     def test_macos_runtime_archives_are_extracted_to_mach_o_binaries(self) -> None:

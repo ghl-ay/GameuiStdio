@@ -7,6 +7,8 @@ description: Designs and generates one complete game UI page at a time using an 
 
 一次只完成一个页面，继承项目契约，不把连续页面做成互不相关的风格稿。
 
+完整项目采用 Fastlane 时，先单独锁定基准页，再把其余页面作为批次处理；单页输出仍保持独立。正式中文优先通过 `runtime/scripts/compose_pages.py` 叠加到无文字底板上，并同时生成 1280×720 预览。角色、门禁与批量规则见 [Fastlane](../game-ui-workflow/FASTLANE.md)。
+
 ## 前置条件
 
 读取：

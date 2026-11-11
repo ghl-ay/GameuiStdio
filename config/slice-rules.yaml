@@ -24,4 +24,5 @@ padding:
   npc: 10
 notes:
   - Rules provide deterministic defaults; 9-slice margins still require review.
-  - Automatic visual inference of stretch regions is a roadmap capability.
+  - Use runtime/scripts/nine_slice_preview.py to render min/reference/max stretch previews.
+  - Automatic visual inference of stretch regions is not treated as approval.

@@ -10,7 +10,7 @@ import shutil
 from pathlib import Path
 
 
-VERSION = 2
+VERSION = 3
 
 
 def copy_tree(source: Path, target: Path) -> None:

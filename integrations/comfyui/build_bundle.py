@@ -70,6 +70,14 @@ def main() -> int:
         repo / "integrations" / "comfyui" / "examples" / "generation-plan.yaml",
         output / "examples" / "generation-plan.yaml",
     )
+    copy_file(
+        repo / "integrations" / "comfyui" / "examples" / "page-labels.example.yaml",
+        output / "examples" / "page-labels.example.yaml",
+    )
+    copy_file(
+        repo / "integrations" / "comfyui" / "examples" / "generation-plan-fastlane.yaml",
+        output / "examples" / "generation-plan-fastlane.yaml",
+    )
 
     for skill_dir in sorted((repo / "skills").iterdir()):
         if skill_dir.is_dir() and skill_dir.name != "game-ui-comfyui":

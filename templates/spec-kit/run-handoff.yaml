@@ -1,0 +1,23 @@
+schema_version: 1
+project_id: "{{PROJECT_ID}}"
+status: draft
+phase: product-design
+approved:
+  gdd: false
+  prd: false
+  interaction: false
+  style_contract: false
+  screen_contract: false
+  components: false
+handoff:
+  summary: ""
+  next_action: ""
+  blockers: []
+  files_to_read: []
+generation:
+  model: ""
+  seed: null
+  steps: null
+  resolution: []
+  reference_images: []
+notes: []

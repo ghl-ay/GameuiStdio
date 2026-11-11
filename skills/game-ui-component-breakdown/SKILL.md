@@ -7,6 +7,8 @@ description: Breaks an approved game UI page or visual style into reusable, indi
 
 输出独立素材或待自动切割的组件雪碧图及其契约，不重新生成完整页面。
 
+Fastlane 推荐先做组件母版，再派生 hover/pressed/selected/disabled/loading 和 reward 状态；只有轮廓或符号语义变化时才调用 Qwen edit。同族探索板可用于审查，但最终状态必须独立导出。9-slice 使用 `runtime/scripts/nine_slice_preview.py`，技术预检使用 `runtime/scripts/asset_lint.py`。
+
 ## 前置门禁
 
 必须读取：

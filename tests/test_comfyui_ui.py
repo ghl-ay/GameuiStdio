@@ -25,6 +25,7 @@ from integrations.comfyui.comfyui_ui import (
     resolve_host,
     _append_suffix,
     _run_status,
+    _run_batch,
     _json_request,
 )
 
@@ -237,6 +238,43 @@ class ComfyUIIntegrationTests(unittest.TestCase):
                 "flux2-vae.safetensors",
             ],
         )
+
+    def test_batch_writes_run_ledger(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "generation-plan.yaml"
+            ledger = root / "run-ledger.jsonl"
+            manifest.write_text(
+                "version: 1\nassets:\n  - name: test-button\n    mode: component\n    prompt: test\n    output: out.png\n",
+                encoding="utf-8",
+            )
+            args = Namespace(
+                manifest=str(manifest),
+                host="http://127.0.0.1:8188",
+                force=False,
+                dry_run=False,
+                timeout=30.0,
+                poll_interval=0.1,
+                continue_on_error=False,
+                run_ledger=str(ledger),
+            )
+            fake = {
+                "ok": True,
+                "mode": "component",
+                "prompt_id": "prompt-1",
+                "seed": 42,
+                "steps": 16,
+                "requested_dimensions": [512, 512],
+                "images": [{"path": "out.png"}],
+            }
+            with patch("integrations.comfyui.comfyui_ui._run_generation", return_value=fake):
+                result = _run_batch(args)
+            self.assertTrue(result["ok"])
+            record = json.loads(ledger.read_text(encoding="utf-8").strip())
+            self.assertEqual(record["event"], "batch_asset_completed")
+            self.assertEqual(record["name"], "test-button")
+            self.assertEqual(record["seed"], 42)
+            self.assertEqual(record["outputs"], ["out.png"])
 
     def test_resolve_host_priority(self):
         with tempfile.TemporaryDirectory() as temp:

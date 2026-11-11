@@ -58,6 +58,19 @@ python3 "$SKILL_ROOT/scripts/comfyui_ui.py" status --backend auto --strict
 - ComfyUI 地址从 `~/.config/game-ui-comfyui/host.json` 读取。
 - 本 skill 的 ComfyUI HTTP 请求会绕过系统 HTTP 代理，适合 Clash 等代理环境下的局域网连接。
 
+## 0.3 Fastlane 制作模式
+
+完整多页面项目默认采用 Fastlane：1 个基准页 + 其余页面批量处理，通用组件在基准页批准后即可启动。GPU 仍保持单队列串行，只有提示词、QA、文档和交付脚本并行。
+
+- 4 个门禁：范围与策划 → 视觉基准 → 批量视觉 → 最终交付。
+- 不允许并发提交 ComfyUI 任务。
+- 文字使用无文字底板 + `runtime/scripts/compose_pages.py` 确定性排版。
+- 9-slice 使用 `runtime/scripts/nine_slice_preview.py` 生成多尺寸预览。
+- 组件技术预检使用 `runtime/scripts/asset_lint.py`。
+- 确定性交付使用 `runtime/scripts/release_all.py`。
+- 批处理使用 `--run-ledger specs/<project-id>/runs/run-ledger.jsonl` 记录耗时、seed、prompt hash 和输出。
+完整流程与角色拓扑见 `references/skills/game-ui-workflow/FASTLANE.md`。
+
 ## 0. 生成前检查
 
 ```powershell
@@ -400,10 +413,15 @@ assets:
 ```powershell
 python "$SKILL_ROOT/scripts/comfyui_ui.py" batch `
   specs/my-game/generation-plan.yaml `
-  --continue-on-error
+  --continue-on-error `
+  --run-ledger specs/my-game/runs/run-ledger.jsonl
 ```
 
-批量必须串行执行；不要并发提交多个 ComfyUI 任务，12GB 显存容易 OOM。
+批量必须串行执行；不要并发提交多个 ComfyUI 任务，12GB 显存容易 OOM。`--run-ledger` 会为每项追加资产名、模式、耗时、seed、steps、prompt hash、输出路径和失败原因，便于恢复与缓存。
+
+## 8.1 确定性快速工具
+
+`runtime/scripts/` 提供四个 Fastlane 工具：`compose_pages.py`（无文字底板 + 文本排版 + 预览）、`nine_slice_preview.py`（多尺寸 9-slice 预览）、`asset_lint.py`（透明/洋红/触边/边距预检）、`release_all.py`（导出→雪碧图→Atlas→引擎 JSON→ZIP→严格校验）。示例命令见 `references/skills/game-ui-workflow/FASTLANE.md`。
 
 ## 9. 雪碧图与交付
 

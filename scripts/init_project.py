@@ -69,6 +69,8 @@ def initialize(
         "packages",
         "exports",
         "mappings",
+        "runs",
+        "logs",
         "prompts/pages",
         "prompts/components",
         "contracts",
@@ -86,6 +88,12 @@ def initialize(
         if copy_template(source, target, project_id, force):
             written.append(target)
 
+    handoff_template = spec_templates / "run-handoff.yaml"
+    if handoff_template.is_file():
+        handoff_target = project_dir / "runs" / "current-handoff.yaml"
+        if copy_template(handoff_template, handoff_target, project_id, force):
+            written.append(handoff_target)
+
     for keep in (
         project_dir / "assets" / "pages" / ".gitkeep",
         project_dir / "assets" / "components" / ".gitkeep",
@@ -94,6 +102,8 @@ def initialize(
         project_dir / "packages" / ".gitkeep",
         project_dir / "exports" / ".gitkeep",
         project_dir / "mappings" / ".gitkeep",
+        project_dir / "runs" / ".gitkeep",
+        project_dir / "logs" / ".gitkeep",
         project_dir / "prompts" / "pages" / ".gitkeep",
         project_dir / "prompts" / "components" / ".gitkeep",
     ):

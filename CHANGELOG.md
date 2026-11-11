@@ -6,12 +6,15 @@
 
 ### Changed
 
+- 页面改为 MOSS 无文字底板 + 运行时中文排版；组件改为母版 + 状态确定性派生；已完成独立 PNG 的包不再重复裁切。
 - 启动器设置页整合 ComfyUI 服务、网络与访问、工作区与存储、本地数据和应用信息；移除独立 ComfyUI 导航。
 - 启动器新增明亮/暗色主题与跟随系统偏好，支持标题栏快捷切换、设置页持久化管理，并实时响应 Windows 主题变化。
 - “监听模式”改为项目级“网络访问范围”，切换选项只标记待应用状态，点击“保存并应用”后才提权、配置防火墙并重绑 ComfyUI、MCP 和客户端分发服务。
 
 ### Added
 
+- Game UI Fastlane 工作流：4 个批量门禁、基准页后并行推进页面与通用组件、单 GPU 串行队列和阶段交接文件。
+- 新增确定性制作工具：`compose_pages.py`、`nine_slice_preview.py`、`asset_lint.py`、`release_all.py`；ComfyUI batch 新增 `--run-ledger` 运行账本。
 - Skill 增量同步：Host 生成独立 skill 清单和压缩包，客户端通过 `game-ui-studio-sync` 只下载变化项，SHA256 校验后备份并原子替换；安装包新增 `game-ui-studio-maintenance` skill，用户可直接说“更新 Game UI Studio skill”触发同步。
 - 网络模式事务式应用：保存后配置防火墙、按需重启 ComfyUI，并重绑 MCP 与客户端分发服务；失败时回滚原配置和服务监听，局域网 MCP 会执行本机自检并显示结果。
 - 新增 `game-ui-studio` MCP Server，Agent 可调用项目、资产、生成、任务和图像工具 API。

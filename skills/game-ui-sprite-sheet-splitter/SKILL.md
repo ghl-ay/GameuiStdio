@@ -21,6 +21,10 @@ description: Splits a generated game UI sprite sheet or component board into ind
 
 最终单元素 PNG 必须去掉全部文字，包括标题、按钮文案、数字标签、占位文字、水印和说明编号。文字不是组件图形的一部分。
 
+## 已独立组件的快速路径
+
+如果 31 个组件已经是独立、已批准的透明 PNG，不要再包装成雪碧图后重新裁回同名文件。此时只生成 Contact Sheet 供审核，把原 PNG、semantic mapping 和 manifest 直接打进 ZIP；雪碧图仅作为整体预览或 Atlas 输入。
+
 ## 适用输入
 
 - 透明背景雪碧图：优先按 Alpha 通道识别。

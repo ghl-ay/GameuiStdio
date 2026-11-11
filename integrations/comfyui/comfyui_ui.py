@@ -1604,6 +1604,29 @@ def _load_manifest(path: Path) -> Dict[str, Any]:
     return payload
 
 
+def _append_run_ledger(path_value: Optional[str], record: Dict[str, Any]) -> None:
+    if not path_value:
+        return
+    path = Path(path_value).expanduser().resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def _prompt_fingerprint(config: Dict[str, Any], base_dir: Path) -> Optional[str]:
+    prompt = config.get("prompt")
+    if isinstance(prompt, str) and prompt:
+        return hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    prompt_file = config.get("prompt_file")
+    if isinstance(prompt_file, str) and prompt_file:
+        path = Path(prompt_file)
+        if not path.is_absolute():
+            path = base_dir / path
+        if path.is_file():
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+    return None
+
+
 def _run_batch(args: argparse.Namespace) -> Dict[str, Any]:
     manifest_path = Path(args.manifest).resolve()
     manifest = _load_manifest(manifest_path)
@@ -1628,6 +1651,7 @@ def _run_batch(args: argparse.Namespace) -> Dict[str, Any]:
             config["name"] = "asset-%02d" % (index + 1)
         if "output" not in config:
             config["output"] = "assets/%s.png" % config["name"]
+        started_at = time.monotonic()
         try:
             result = _run_generation(
                 config,
@@ -1641,9 +1665,42 @@ def _run_batch(args: argparse.Namespace) -> Dict[str, Any]:
             )
             result["name"] = config["name"]
             results.append(result)
+            ledger_record = {
+                "event": "batch_asset_completed",
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "name": config.get("name"),
+                "mode": mode,
+                "ok": True,
+                "duration_ms": round((time.monotonic() - started_at) * 1000, 1),
+                "prompt_id": result.get("prompt_id"),
+                "seed": result.get("seed"),
+                "steps": result.get("steps"),
+                "requested_dimensions": result.get("requested_dimensions"),
+                "output": config.get("output"),
+                "prompt_file": config.get("prompt_file"),
+                "prompt_hash": _prompt_fingerprint(config, base_dir),
+                "outputs": [item.get("path") for item in result.get("images", []) if isinstance(item, dict)],
+            }
+            _append_run_ledger(getattr(args, "run_ledger", None), ledger_record)
         except Exception as exc:
             all_ok = False
-            results.append({"ok": False, "name": config.get("name"), "mode": mode, "error": str(exc)})
+            failure = {"ok": False, "name": config.get("name"), "mode": mode, "error": str(exc)}
+            results.append(failure)
+            _append_run_ledger(
+                getattr(args, "run_ledger", None),
+                {
+                    "event": "batch_asset_failed",
+                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                    "name": config.get("name"),
+                    "mode": mode,
+                    "ok": False,
+                    "duration_ms": round((time.monotonic() - started_at) * 1000, 1),
+                    "output": config.get("output"),
+                    "prompt_file": config.get("prompt_file"),
+                    "prompt_hash": _prompt_fingerprint(config, base_dir),
+                    "error": str(exc),
+                },
+            )
             if not args.continue_on_error:
                 break
     return {"ok": all_ok, "manifest": str(manifest_path), "results": results}
@@ -1954,6 +2011,10 @@ def _build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--continue-on-error", action="store_true")
     batch.add_argument("--timeout", type=float, default=900.0)
     batch.add_argument("--poll-interval", type=float, default=1.0)
+    batch.add_argument(
+        "--run-ledger",
+        help="Append one JSONL record per batch item; useful for timing and reproducibility.",
+    )
     return parser
 
 
