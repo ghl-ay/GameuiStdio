@@ -407,6 +407,36 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="SettingsSwitch" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal">
+                            <Border x:Name="SwitchTrack" Width="44" Height="24" CornerRadius="12" Background="{DynamicResource LineBrush}" VerticalAlignment="Center">
+                                <Grid>
+                                    <Ellipse x:Name="SwitchThumb" Width="18" Height="18" Fill="{DynamicResource PaperBrush}" HorizontalAlignment="Left" Margin="3,0"/>
+                                </Grid>
+                            </Border>
+                            <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="SwitchTrack" Property="Background" Value="{DynamicResource SuccessBrush}"/>
+                                <Setter TargetName="SwitchThumb" Property="HorizontalAlignment" Value="Right"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="SwitchTrack" Property="Opacity" Value="0.85"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
     <Border x:Name="WindowFrame" Background="{DynamicResource FrameBrush}" BorderBrush="{DynamicResource FrameBorderBrush}" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
         <Grid>
@@ -877,6 +907,33 @@
                                                 <ComboBoxItem Content="暗色" Tag="Dark"/>
                                             </ComboBox>
                                             <TextBlock x:Name="EffectiveThemeText" Text="当前实际效果：明亮" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0,8,0,0"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <Border x:Name="StartupSettingsCard" Style="{StaticResource Card}" Padding="0" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid Margin="20,16">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="启动与后台" Style="{StaticResource SettingsHeaderTitle}"/>
+                                        <TextBlock x:Name="StartupPreferenceSummaryText" Text="未加入启动项" Style="{StaticResource SettingsHeaderMeta}"/>
+                                    </StackPanel>
+                                    <Button x:Name="StartupSettingsToggleButton" Grid.Column="1" Content="展开 ▾" Tag="startup" Click="SettingsSectionToggle_Click" Style="{StaticResource SettingsDisclosureButton}" VerticalAlignment="Center"/>
+                                </Grid>
+                                <Border x:Name="StartupDetailsPanel" Visibility="Collapsed" Background="{DynamicResource FrameBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0" Padding="20">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="210"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,24,0">
+                                            <TextBlock Text="开机自启" Style="{StaticResource SettingsRowTitle}"/>
+                                            <TextBlock Text="登录 Windows 后静默进入托盘，并自动启动 ComfyUI、创作台和 MCP 服务。无需管理员权限。" Style="{StaticResource SettingsRowDescription}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1">
+                                            <CheckBox x:Name="StartupAtLoginToggle" Style="{StaticResource SettingsSwitch}" Content="登录 Windows 后自动启动" Click="StartupAtLoginToggle_Click"/>
+                                            <TextBlock x:Name="StartupRegistrationStatusText" Text="未加入启动项" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                                            <TextBlock Text="可在 Windows 任务管理器 &gt; 启动应用 中随时禁用或移除。" Foreground="{DynamicResource FaintTextBrush}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>

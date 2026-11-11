@@ -46,6 +46,7 @@ public partial class MainWindow : Window
     private readonly FirewallService _firewall = new();
     private readonly WorkflowInstaller _workflowInstaller = new();
     private readonly ClientPromptBuilder _promptBuilder = new();
+    private readonly StartupRegistrationService _startupRegistration = new();
     private readonly SemaphoreSlim _serviceOperationGate = new(1, 1);
     private readonly ConcurrentQueue<string> _pendingUiLogs = new();
     private readonly Channel<string> _logFileChannel = Channel.CreateBounded<string>(
@@ -77,7 +78,10 @@ public partial class MainWindow : Window
     private bool _initializingControls = true;
     private bool _suppressListenModeChange;
     private bool _suppressThemePreferenceChange;
+    private bool _suppressStartupToggleChange;
     private bool _serviceBusy;
+    private bool _startHidden;
+    private readonly bool _launchedInBackground;
     private bool _autoStarting;
     private string? _autoStartError;
     private double? _lastStartupSeconds;
@@ -91,9 +95,22 @@ public partial class MainWindow : Window
     private string? _lanInterface;
     private const int MaxVisibleLogCharacters = 200_000;
 
-    public MainWindow()
+    public MainWindow() : this(startHidden: false)
     {
+    }
+
+    public MainWindow(bool startHidden)
+    {
+        _launchedInBackground = startHidden;
+        _startHidden = startHidden;
         InitializeComponent();
+        if (startHidden)
+        {
+            // Window_Loaded 会在托盘注册成功后真正隐藏；先用透明和隐藏任务栏避免启动瞬间闪窗。
+            Opacity = 0;
+            ShowInTaskbar = false;
+            ShowActivated = false;
+        }
         ThemeManager.ThemeChanged += ThemeManager_ThemeChanged;
         Closed += (_, _) => ThemeManager.ThemeChanged -= ThemeManager_ThemeChanged;
         _comfy.LogReceived += AppendLog;
@@ -133,6 +150,7 @@ public partial class MainWindow : Window
                 _config.ComfyUiRoot = ComfyUiService.DiscoverRoot() ?? "";
             PopulateNetworkSelection();
             PopulateControls();
+            RefreshStartupRegistration(repair: true);
             CreateTrayIcon();
             LoadCatalogChoices(_config.ClientDistDirectory);
             AppendLog($"Data: {AppPaths.DataDirectory}");
@@ -173,6 +191,7 @@ public partial class MainWindow : Window
             RefreshMcpPage();
             RefreshUpdateSkillPromptPreview();
             UpdateThemeControls();
+            ApplyInitialVisibility();
         }
 
         _ = AutoStartServicesAsync();
@@ -182,6 +201,94 @@ public partial class MainWindow : Window
             await RefreshFirewallStatusAsync(quiet: true);
             await RunLanSelfTestAsync(quiet: true);
         }
+    }
+
+    private void ApplyInitialVisibility()
+    {
+        if (!_startHidden) return;
+        _startHidden = false;
+
+        if (_trayIcon is { IsRegistered: true })
+        {
+            Hide();
+            ShowInTaskbar = false;
+            Opacity = 1;
+            AppendLog("Background launch hidden to tray.");
+            return;
+        }
+
+        // 托盘不可用时必须回退为可见窗口，否则后台启动会变成“看不见也找不到”的进程。
+        ShowInTaskbar = true;
+        Opacity = 1;
+        WindowState = WindowState.Normal;
+        Activate();
+        AppendLog("Tray unavailable; background launch fell back to a visible window.");
+    }
+
+    private void RefreshStartupRegistration(bool repair)
+    {
+        try
+        {
+            if (repair && _startupRegistration.RepairIfNeeded())
+                AppendLog("Startup registration path repaired for the current executable.");
+
+            var enabled = _startupRegistration.IsRegistered();
+            _suppressStartupToggleChange = true;
+            StartupAtLoginToggle.IsChecked = enabled;
+            StartupPreferenceSummaryText.Text = enabled ? "已加入启动项 · 静默托盘" : "未加入启动项";
+            StartupRegistrationStatusText.Text = enabled
+                ? $"已加入启动项：{StartupRegistrationService.CurrentExecutablePath()}"
+                : "未加入启动项";
+            StartupRegistrationStatusText.Foreground = enabled
+                ? ThemeManager.GetBrush("SuccessBrush")
+                : ThemeManager.GetBrush("MutedBrush");
+        }
+        catch (Exception error)
+        {
+            _suppressStartupToggleChange = true;
+            StartupAtLoginToggle.IsChecked = false;
+            StartupPreferenceSummaryText.Text = "启动项状态不可用";
+            StartupRegistrationStatusText.Text = $"无法读取启动项：{error.Message}";
+            StartupRegistrationStatusText.Foreground = ThemeManager.GetBrush("DangerBrush");
+            AppendLog($"Startup registration read failed: {error.Message}");
+        }
+        finally
+        {
+            _suppressStartupToggleChange = false;
+        }
+    }
+
+    private void StartupAtLoginToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_initializingControls || _suppressStartupToggleChange || !IsLoaded) return;
+        SetStartupRegistration(StartupAtLoginToggle.IsChecked == true, useBalloon: false);
+    }
+
+    private bool SetStartupRegistration(bool enabled, bool useBalloon)
+    {
+        try
+        {
+            _startupRegistration.SetEnabled(enabled);
+            RefreshStartupRegistration(repair: false);
+            AppendLog(enabled ? "Startup registration enabled." : "Startup registration disabled.");
+            return true;
+        }
+        catch (Exception error)
+        {
+            RefreshStartupRegistration(repair: false);
+            AppendLog($"Startup registration update failed: {error.Message}");
+            if (useBalloon)
+                _trayIcon?.ShowBalloon("开机自启设置失败", error.Message);
+            else
+                Error("更新开机自启失败", error);
+            return false;
+        }
+    }
+
+    private void NotifyBackgroundStartupFailure(string message)
+    {
+        if (!_launchedInBackground) return;
+        _trayIcon?.ShowBalloon("Game UI Studio 启动异常", $"{message}\n\n双击托盘图标打开窗口查看详情。");
     }
 
     private void Window_Activated(object? sender, EventArgs e)
@@ -297,6 +404,7 @@ public partial class MainWindow : Window
         {
             _autoStartError = "未找到 ComfyUI 安装目录。请前往“设置 > ComfyUI 服务”选择目录。";
             UpdateServiceStatus(new ServiceStatus(false, false, "等待配置 ComfyUI"));
+            NotifyBackgroundStartupFailure(_autoStartError);
             return;
         }
 
@@ -319,6 +427,7 @@ public partial class MainWindow : Window
             _autoStartError = error.Message;
             AppendLog($"ComfyUI 自动启动失败: {error.Message}");
             UpdateServiceStatus(new ServiceStatus(false, false, "自动启动失败"));
+            NotifyBackgroundStartupFailure($"ComfyUI 自动启动失败：{error.Message}");
         }
         finally
         {
@@ -1569,27 +1678,44 @@ public partial class MainWindow : Window
     private void SettingsSectionToggle_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string section }) return;
-
-        var target = section switch
-        {
-            "comfy" => ComfyDetailsPanel,
-            "network" => NetworkDetailsPanel,
-            "workspace" => WorkspaceDetailsPanel,
-            "appearance" => AppearanceDetailsPanel,
-            "advanced" => AdvancedDetailsPanel,
-            _ => null,
-        };
+        var target = SettingsPanelFor(section);
         if (target is null) return;
 
-        var expandTarget = target.Visibility != Visibility.Visible;
+        if (target.Visibility == Visibility.Visible)
+        {
+            target.Visibility = Visibility.Collapsed;
+            UpdateSettingsSectionToggleLabels();
+            return;
+        }
+
+        ShowSettingsSection(section);
+    }
+
+    private void ShowSettingsSection(string section)
+    {
+        var target = SettingsPanelFor(section);
+        if (target is null) return;
+
         ComfyDetailsPanel.Visibility = Visibility.Collapsed;
         NetworkDetailsPanel.Visibility = Visibility.Collapsed;
         WorkspaceDetailsPanel.Visibility = Visibility.Collapsed;
         AppearanceDetailsPanel.Visibility = Visibility.Collapsed;
+        StartupDetailsPanel.Visibility = Visibility.Collapsed;
         AdvancedDetailsPanel.Visibility = Visibility.Collapsed;
-        if (expandTarget) target.Visibility = Visibility.Visible;
+        target.Visibility = Visibility.Visible;
         UpdateSettingsSectionToggleLabels();
     }
+
+    private Border? SettingsPanelFor(string section) => section switch
+    {
+        "comfy" => ComfyDetailsPanel,
+        "network" => NetworkDetailsPanel,
+        "workspace" => WorkspaceDetailsPanel,
+        "appearance" => AppearanceDetailsPanel,
+        "startup" => StartupDetailsPanel,
+        "advanced" => AdvancedDetailsPanel,
+        _ => null,
+    };
 
     private void UpdateSettingsSectionToggleLabels()
     {
@@ -1597,6 +1723,7 @@ public partial class MainWindow : Window
         NetworkSettingsToggleButton.Content = NetworkDetailsPanel.Visibility == Visibility.Visible ? "收起 ▴" : "展开 ▾";
         WorkspaceSettingsToggleButton.Content = WorkspaceDetailsPanel.Visibility == Visibility.Visible ? "收起 ▴" : "展开 ▾";
         AppearanceSettingsToggleButton.Content = AppearanceDetailsPanel.Visibility == Visibility.Visible ? "收起 ▴" : "展开 ▾";
+        StartupSettingsToggleButton.Content = StartupDetailsPanel.Visibility == Visibility.Visible ? "收起 ▴" : "展开 ▾";
         AdvancedSettingsToggleButton.Content = AdvancedDetailsPanel.Visibility == Visibility.Visible ? "收起 ▴" : "展开 ▾";
     }
 
@@ -1947,8 +2074,22 @@ public partial class MainWindow : Window
         FooterStatusDot.ToolTip = status.Message;
         OverviewHeadlineText.ToolTip = status.Message;
 
+        _trayIcon?.SetTooltip(BuildTrayTooltip(status));
+
         UpdateEndpointLabels();
         RefreshRuntimeState();
+    }
+
+    private string BuildTrayTooltip(ServiceStatus status)
+    {
+        var state = status.Healthy
+            ? "ComfyUI 已就绪"
+            : status.Running
+                ? "ComfyUI 正在启动"
+                : !string.IsNullOrWhiteSpace(_autoStartError)
+                    ? "ComfyUI 启动失败"
+                    : "ComfyUI 未启动";
+        return $"Game UI Studio · {state}";
     }
 
     private void RefreshRuntimeState()
@@ -2405,9 +2546,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        _trayIcon = new Services.TrayIconService(handle, "Game UI Studio（后台运行中）");
+        _trayIcon = new Services.TrayIconService(handle, "Game UI Studio · ComfyUI 未启动");
         if (_trayIcon.TryAdd())
         {
+            _trayIcon.SetTooltip(BuildTrayTooltip(_lastServiceStatus ?? new ServiceStatus(false, false, "未启动")));
             AppendLog("托盘图标已注册。");
         }
         else
@@ -2467,7 +2609,7 @@ public partial class MainWindow : Window
         return IntPtr.Zero;
     }
 
-    /// <summary>托盘右键菜单：打开 / 退出。程序本身没有主菜单栏，这是唯一的退出入口。</summary>
+    /// <summary>托盘右键菜单：打开、常用设置、服务操作和退出。</summary>
     private void ShowTrayMenu()
     {
         var menu = new ContextMenu();
@@ -2476,7 +2618,69 @@ public partial class MainWindow : Window
         open.Click += (_, _) => RestoreWindow();
         menu.Items.Add(open);
 
+        var studio = new MenuItem { Header = "打开创作台" };
+        studio.Click += async (_, _) => await RunServiceOperationAsync("无法打开 AI 创作台", OpenStudioWindowAsync);
+        menu.Items.Add(studio);
+
         menu.Items.Add(new Separator());
+
+        var startup = new MenuItem
+        {
+            Header = "开机自启",
+            IsCheckable = true,
+            IsChecked = IsStartupRegisteredSafe(),
+        };
+        startup.Click += (_, _) =>
+        {
+            var requested = startup.IsChecked;
+            if (!SetStartupRegistration(requested, useBalloon: true))
+                startup.IsChecked = !requested;
+        };
+        menu.Items.Add(startup);
+
+        var theme = new MenuItem { Header = "主题" };
+        theme.Items.Add(CreateTrayThemeItem("跟随系统", AppThemePreference.System));
+        theme.Items.Add(CreateTrayThemeItem("明亮", AppThemePreference.Light));
+        theme.Items.Add(CreateTrayThemeItem("暗色", AppThemePreference.Dark));
+        menu.Items.Add(theme);
+
+        var comfy = new MenuItem { Header = "ComfyUI" };
+        var serviceToggle = new MenuItem
+        {
+            Header = _comfy.IsRunning ? "停止服务" : "启动服务",
+            IsEnabled = !_serviceBusy,
+        };
+        serviceToggle.Click += async (_, _) =>
+        {
+            if (_comfy.IsRunning)
+                await RunServiceOperationAsync("停止失败", StopServicesAsync);
+            else
+                await RunServiceOperationAsync("启动失败", () => StartServicesAsync("ComfyUI 正在启动…"));
+        };
+        comfy.Items.Add(serviceToggle);
+
+        var openComfy = new MenuItem { Header = "打开 ComfyUI 页面", IsEnabled = !_serviceBusy };
+        openComfy.Click += (_, _) => OpenComfyUiFromTray();
+        comfy.Items.Add(openComfy);
+        menu.Items.Add(comfy);
+
+        var settings = new MenuItem { Header = "打开设置" };
+        settings.Click += (_, _) => OpenStartupSettings();
+        menu.Items.Add(settings);
+
+        var data = new MenuItem { Header = "打开数据目录" };
+        data.Click += (_, _) => OpenFolderFromTray(AppPaths.DataDirectory, "数据目录");
+        menu.Items.Add(data);
+
+        var logs = new MenuItem { Header = "打开日志目录" };
+        logs.Click += (_, _) => OpenFolderFromTray(AppPaths.LogsDirectory, "日志目录");
+        menu.Items.Add(logs);
+
+        menu.Items.Add(new Separator());
+
+        var about = new MenuItem { Header = "关于 Game UI Studio" };
+        about.Click += (_, _) => ShowAboutDialog();
+        menu.Items.Add(about);
 
         var exit = new MenuItem { Header = "退出", IsEnabled = !_serviceBusy };
         exit.Click += (_, _) =>
@@ -2498,9 +2702,82 @@ public partial class MainWindow : Window
         if (handle != IntPtr.Zero) SetForegroundWindow(handle);
     }
 
+    private MenuItem CreateTrayThemeItem(string header, AppThemePreference preference)
+    {
+        var item = new MenuItem
+        {
+            Header = header,
+            IsCheckable = true,
+            IsChecked = _config.ThemePreference == preference,
+        };
+        item.Click += (_, _) => ApplyThemePreference(preference);
+        return item;
+    }
+
+    private bool IsStartupRegisteredSafe()
+    {
+        try
+        {
+            return _startupRegistration.IsRegistered();
+        }
+        catch (Exception error)
+        {
+            AppendLog($"Startup registration read failed: {error.Message}");
+            return false;
+        }
+    }
+
+    private void OpenStartupSettings()
+    {
+        RestoreWindow();
+        if (NavSettings.IsChecked != true) NavSettings.IsChecked = true;
+        NavigateTo("settings");
+        ShowSettingsSection("startup");
+        Dispatcher.BeginInvoke(
+            new Action(() => StartupSettingsCard.BringIntoView()),
+            DispatcherPriority.Loaded);
+    }
+
+    private void OpenComfyUiFromTray()
+    {
+        try
+        {
+            OpenButton_Click(this, new RoutedEventArgs());
+        }
+        catch (Exception error)
+        {
+            AppendLog($"Open ComfyUI from tray failed: {error.Message}");
+            _trayIcon?.ShowBalloon("无法打开 ComfyUI", error.Message);
+        }
+    }
+
+    private void OpenFolderFromTray(string path, string label)
+    {
+        try
+        {
+            OpenFolder(path);
+        }
+        catch (Exception error)
+        {
+            AppendLog($"Open {label} from tray failed: {error.Message}");
+            _trayIcon?.ShowBalloon($"无法打开{label}", error.Message);
+        }
+    }
+
+    private void ShowAboutDialog()
+    {
+        MessageBox.Show(
+            $"Game UI Studio 0.1.0\n\nWindows ComfyUI 主机与客户端安装中心\n\n数据目录：{AppPaths.DataDirectory}",
+            "关于 Game UI Studio",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
+    }
+
     /// <summary>托盘左键 / 菜单「打开」后，把窗口从托盘唤回前台。</summary>
     private void RestoreWindow()
     {
+        if (_exitRequested) return;
+        ShowInTaskbar = true;
         Show();
         WindowState = WindowState.Normal;
         Activate();
@@ -2555,13 +2832,40 @@ public partial class MainWindow : Window
             try { tray.Dispose(); } catch { }
         }
 
+        // 先从用户视野移除窗口和托盘，再在后台清理服务。
+        // 原实现直接在 UI 线程 Wait 三个异步清理任务，最坏会冻结 10 秒以上。
+        try { Hide(); } catch { }
+        try { _studioWindow?.Hide(); } catch { }
+        AppendLog("Application exit requested.");
+        _ = CleanupAndExitAsync();
+    }
+
+    private async Task CleanupAndExitAsync()
+    {
+        var server = _studioServer;
+        var runner = _studioRunner;
+        _studioServer = null;
+        _studioRunner = null;
+
         try
         {
-            try { _studioWindow?.Close(); } catch { }
-            try { _studioServer?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3)); } catch { }
-            try { _studioRunner?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3)); } catch { }
-            _comfy.Stop();
-            AppendLog("Application exit requested.");
+            await Task.Run(async () =>
+            {
+                if (server is not null)
+                {
+                    try { await server.DisposeAsync().ConfigureAwait(false); }
+                    catch (Exception error) { AppendLog($"Exit cleanup failed (studio server): {error.Message}"); }
+                }
+
+                if (runner is not null)
+                {
+                    try { await runner.DisposeAsync().ConfigureAwait(false); }
+                    catch (Exception error) { AppendLog($"Exit cleanup failed (runner): {error.Message}"); }
+                }
+
+                try { await _comfy.StopAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+                catch (Exception error) { AppendLog($"Exit cleanup failed (ComfyUI): {error.Message}"); }
+            });
         }
         catch (Exception error)
         {
@@ -2569,13 +2873,17 @@ public partial class MainWindow : Window
         }
         finally
         {
-            StopLogging();
-        }
+            _studioStore = null;
+            try { await StopLoggingAsync(); } catch { }
 
-        // App.xaml 是 ShutdownMode="OnExplicitShutdown"，必须显式关停。
-        Dispatcher.BeginInvoke(
-            new Action(() => Application.Current.Shutdown()),
-            DispatcherPriority.Background);
+            // App.xaml 是 ShutdownMode="OnExplicitShutdown"，必须显式关停。
+            if (!Dispatcher.HasShutdownStarted)
+            {
+                _ = Dispatcher.BeginInvoke(
+                    new Action(() => Application.Current.Shutdown()),
+                    DispatcherPriority.Background);
+            }
+        }
     }
 
     private void SetButtonsForState(bool busy)
@@ -2682,14 +2990,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private void StopLogging()
+    private async Task StopLoggingAsync()
     {
         _logFlushTimer.Stop();
         FlushPendingLogs();
         _logFileChannel.Writer.TryComplete();
         try
         {
-            _logWriterTask.Wait(TimeSpan.FromSeconds(1));
+            await Task.WhenAny(_logWriterTask, Task.Delay(TimeSpan.FromSeconds(1)));
         }
         catch
         {

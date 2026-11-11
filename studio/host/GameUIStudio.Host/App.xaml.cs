@@ -32,11 +32,12 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        var startHidden = Services.StartupRegistrationService.IsBackgroundLaunch(e.Args);
         _mutex = new Mutex(true, "GameUIStudioHost.SingleInstance", out var createdNew);
         if (!createdNew)
         {
-            // 已有实例：把它叫回前台，而不是只弹一句「已在运行」让人没辙。
-            if (!TryActivateExistingWindow())
+            // 自启实例如果发现已有程序在运行，应静默退出，不能把用户正在使用的窗口强行唤回前台。
+            if (!startHidden && !TryActivateExistingWindow())
             {
                 MessageBox.Show(
                     "已有一个 Game UI Studio 在运行，但它没有可见窗口。\n\n" +
@@ -50,7 +51,7 @@ public partial class App : System.Windows.Application
         ThemeManager.Initialize();
         var startupConfig = new HostConfigStore().Load();
         ThemeManager.Apply(startupConfig.ThemePreference);
-        var window = new MainWindow();
+        var window = new MainWindow(startHidden);
         MainWindow = window;
         window.Show();
     }

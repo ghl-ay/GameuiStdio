@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Text.Json;
 using GameUIStudio.Host;
 using GameUIStudio.Host.Services;
+using Microsoft.Win32;
 using Xunit;
 
 namespace GameUIStudio.Host.Tests;
@@ -69,6 +70,93 @@ public sealed class ComfyUiServiceTests
             Directory.CreateDirectory(System.IO.Path.Combine(Path, "ComfyUI"));
         }
         public void Dispose() => Directory.Delete(Path, recursive: true);
+    }
+}
+
+public sealed class StartupRegistrationServiceTests
+{
+    [Theory]
+    [InlineData("--background", true)]
+    [InlineData("--BACKGROUND", true)]
+    [InlineData("background", false)]
+    [InlineData("--background=false", false)]
+    public void IsBackgroundLaunchRecognizesOnlyExactFlag(string argument, bool expected)
+    {
+        Assert.Equal(expected, StartupRegistrationService.IsBackgroundLaunch(new[] { "GameUIStudioHost.exe", argument }));
+    }
+
+    [Fact]
+    public void BuildCommandQuotesExecutableAndAddsBackgroundFlag()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "Game UI Studio", "GameUIStudioHost.exe");
+
+        var command = StartupRegistrationService.BuildCommand(path);
+
+        Assert.Equal($"\"{Path.GetFullPath(path)}\" --background", command);
+        Assert.True(StartupRegistrationService.CommandTargetsExecutable(command, path));
+        Assert.True(StartupRegistrationService.HasBackgroundArgument(command));
+    }
+
+    [Fact]
+    public void ExtractExecutablePathHandlesQuotedPathWithSpaces()
+    {
+        const string command = "\"C:\\Program Files\\Game UI Studio\\GameUIStudioHost.exe\" --background";
+
+        Assert.Equal(@"C:\Program Files\Game UI Studio\GameUIStudioHost.exe", StartupRegistrationService.ExtractExecutablePath(command));
+    }
+
+    [Fact]
+    public void CommandTargetsExecutableRejectsStalePath()
+    {
+        const string command = "\"C:\\Old\\GameUIStudioHost.exe\" --background";
+
+        Assert.False(StartupRegistrationService.CommandTargetsExecutable(
+            command,
+            @"C:\New\GameUIStudioHost.exe"));
+    }
+
+    [Fact]
+    public void SetEnabledWritesAndRemovesRegistryValue()
+    {
+        var testKey = $@"Software\GameUIStudio.Tests.{Guid.NewGuid():N}";
+        var executable = Path.Combine(Path.GetTempPath(), "Game UI Studio", "GameUIStudioHost.exe");
+        try
+        {
+            var service = new StartupRegistrationService(testKey);
+
+            service.SetEnabled(true, executable);
+            Assert.True(service.IsRegistered());
+            Assert.True(service.IsCurrentExecutableRegistered(executable));
+            Assert.Equal(StartupRegistrationService.BuildCommand(executable), service.GetCommand());
+
+            service.SetEnabled(false, executable);
+            Assert.False(service.IsRegistered());
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(testKey, throwOnMissingSubKey: false);
+        }
+    }
+
+    [Fact]
+    public void RepairIfNeededUpdatesMovedExecutablePath()
+    {
+        var testKey = $@"Software\GameUIStudio.Tests.{Guid.NewGuid():N}";
+        var oldExecutable = Path.Combine(Path.GetTempPath(), "Old", "GameUIStudioHost.exe");
+        var newExecutable = Path.Combine(Path.GetTempPath(), "New", "GameUIStudioHost.exe");
+        try
+        {
+            var service = new StartupRegistrationService(testKey);
+            service.SetEnabled(true, oldExecutable);
+
+            Assert.True(service.RepairIfNeeded(newExecutable));
+            Assert.True(service.IsCurrentExecutableRegistered(newExecutable));
+            Assert.False(service.RepairIfNeeded(newExecutable));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(testKey, throwOnMissingSubKey: false);
+        }
     }
 }
 

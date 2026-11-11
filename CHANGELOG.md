@@ -13,6 +13,7 @@
 
 ### Added
 
+- 新增当前用户级开机自启：设置页可切换，自启时静默进入托盘并自动启动服务；托盘右键菜单新增开机自启、主题、服务启停、设置、目录和关于等常用操作。
 - Game UI Fastlane 工作流：4 个批量门禁、基准页后并行推进页面与通用组件、单 GPU 串行队列和阶段交接文件。
 - 新增确定性制作工具：`compose_pages.py`、`nine_slice_preview.py`、`asset_lint.py`、`release_all.py`；ComfyUI batch 新增 `--run-ledger` 运行账本。
 - Skill 增量同步：Host 生成独立 skill 清单和压缩包，客户端通过 `game-ui-studio-sync` 只下载变化项，SHA256 校验后备份并原子替换；安装包新增 `game-ui-studio-maintenance` skill，用户可直接说“更新 Game UI Studio skill”触发同步。

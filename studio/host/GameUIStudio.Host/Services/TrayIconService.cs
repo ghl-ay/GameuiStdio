@@ -164,6 +164,15 @@ internal sealed class TrayIconService : IDisposable
         return true;
     }
 
+    public void SetTooltip(string tooltip)
+    {
+        if (!_added) return;
+        _data.szTip = tooltip.Length > 120 ? tooltip[..120] : tooltip;
+        _data.uFlags = NIF_TIP | NIF_SHOWTIP;
+        Shell_NotifyIcon(NIM_MODIFY, ref _data);
+        _data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    }
+
     public void ShowBalloon(string title, string text)
     {
         if (!_added) return;
