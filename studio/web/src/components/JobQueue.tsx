@@ -63,6 +63,12 @@ export function JobQueue({
                   </>
                 ) : null}
                 {job.status === "failed" ? <p className="queue-error">{job.error || "生成失败"}</p> : null}
+                {job.warnings?.length ? (
+                  <div className="queue-warning">
+                    <Icon name="alert" size={13} />
+                    <span>{job.warnings.join(" ")}</span>
+                  </div>
+                ) : null}
                 {resultAssets.length ? (
                   <div className="queue-results">
                     {resultAssets.map((asset) => (

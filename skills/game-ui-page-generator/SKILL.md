@@ -70,6 +70,8 @@ description: Designs and generates one complete game UI page at a time using an 
 
 Codex + ComfyUI 环境优先调用 `game-ui-comfyui` 的 `page` 或 `layout` 模式，并把实际输出保存到 `assets/pages/`。中文、多参考图或局部改稿优先用 `qwen21` / `qwen21-edit`。
 
+如果使用 Game UI Studio MCP 修改已有页面上的标题、按钮文案或标签，调用 `studio_run_image_tool` 的 `text-edit`，不要调用 `local-edit`。`local-edit` 仅用于蒙版内的物体、背景或局部设计替换。
+
 图片工具可用时：
 
 1. 使用工具支持的最接近比例。

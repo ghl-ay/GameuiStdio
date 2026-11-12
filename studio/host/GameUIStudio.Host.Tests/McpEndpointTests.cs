@@ -85,6 +85,7 @@ public sealed class McpEndpointTests : IDisposable
         });
         Assert.Equal("2025-06-18", ResultOf(init).GetProperty("protocolVersion").GetString());
         Assert.False(string.IsNullOrWhiteSpace(_sessionId));
+        Assert.Contains("text-edit", ResultOf(init).GetProperty("instructions").GetString());
 
         var list = await RpcAsync("tools/list");
         var tools = ResultOf(list).GetProperty("tools");
@@ -95,6 +96,11 @@ public sealed class McpEndpointTests : IDisposable
         Assert.Contains("studio_restore_asset", names);
         Assert.Contains("studio_purge_asset", names);
         Assert.Contains("studio_optimize_prompt", names);
+        var runImageTool = tools.EnumerateArray().Single(tool => tool.GetProperty("name").GetString() == "studio_run_image_tool");
+        Assert.Contains("Do NOT use local-edit", runImageTool.GetProperty("description").GetString());
+        var toolValues = runImageTool.GetProperty("inputSchema").GetProperty("properties").GetProperty("tool").GetProperty("enum")
+            .EnumerateArray().Select(item => item.GetString()).ToHashSet();
+        Assert.Contains("text-edit", toolValues);
     }
 
     [Fact]

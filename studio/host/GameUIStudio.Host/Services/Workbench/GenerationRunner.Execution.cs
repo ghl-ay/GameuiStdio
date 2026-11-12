@@ -272,6 +272,29 @@ public sealed partial class GenerationRunner
                 });
         }
 
+        if (request.Tool == "text-edit")
+        {
+            var arguments = BuildEditArguments(
+                source.FilePath,
+                request.Prompt ?? "",
+                outputPath,
+                $"http://127.0.0.1:{config.ComfyUiPort}");
+            await RunComfyCommandAsync(job.Id, arguments, cancellationToken, progress =>
+                _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(progress, 3, 92))).ConfigureAwait(false);
+            if (!File.Exists(outputPath)) throw new FileNotFoundException("文字修改完成，但没有找到输出图片。", outputPath);
+            return RegisterAsset(request.ProjectId, outputPath, "edit", $"文字修改 {DateTime.Now:MM-dd HH:mm}",
+                new Dictionary<string, object?>
+                {
+                    ["sourceAssetId"] = source.Id,
+                    ["sourceName"] = source.Name,
+                    ["prompt"] = request.Prompt,
+                    ["jobId"] = job.Id,
+                    ["tool"] = "text-edit",
+                    ["method"] = "qwen21-edit",
+                    ["model"] = "qwen21",
+                });
+        }
+
         if (request.Tool == "local-edit")
         {
             var tempRoot = Path.Combine(_store.RootDirectory, "tmp", job.Id);
@@ -329,7 +352,7 @@ public sealed partial class GenerationRunner
                     outputPath,
                     cancellationToken).ConfigureAwait(false);
                 _store.UpdateJob(job.Id, item => item.Progress = 94);
-                return RegisterAsset(request.ProjectId, outputPath, "edit", $"局部重绘 {DateTime.Now:MM-dd HH:mm}",
+                return RegisterAsset(request.ProjectId, outputPath, "edit", $"选区重绘 {DateTime.Now:MM-dd HH:mm}",
                     new Dictionary<string, object?>
                     {
                         ["sourceAssetId"] = source.Id,

@@ -37,7 +37,7 @@ export function AssetLibrary({
   onPurge: (asset: StudioAsset) => Promise<void>;
   onPurgeAll: (projectId: string) => Promise<void>;
   onUseAsReference: (asset: StudioAsset) => void;
-  onContinue: (asset: StudioAsset, tool: "crop" | "cutout" | "upscale" | "local-edit") => void;
+  onContinue: (asset: StudioAsset, tool: "crop" | "cutout" | "upscale" | "text-edit" | "local-edit") => void;
 }) {
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");

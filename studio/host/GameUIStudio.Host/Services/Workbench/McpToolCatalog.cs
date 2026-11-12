@@ -27,7 +27,7 @@ public sealed class McpToolCatalog
     };
     private static readonly string[] ImageTools =
     {
-        "cutout", "upscale", "restyle", "local-edit", "crop", "outpaint", "decompose",
+        "cutout", "upscale", "restyle", "text-edit", "local-edit", "crop", "outpaint", "decompose",
     };
 
     private readonly WorkbenchStore _store;
@@ -241,7 +241,7 @@ public sealed class McpToolCatalog
                       "properties": {
                         "projectId": { "type": "string" }, "prompt": { "type": "string" },
                         "negativePrompt": { "type": "string" },
-                        "mode": { "type": "string", "enum": ["page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout", "moss", "moss-layout", "moss-edit"], "default": "qwen21" },
+                        "mode": { "type": "string", "description": "For modifying an existing asset's visible text, prefer studio_run_image_tool with tool='text-edit'. qwen21-edit is the underlying whole-image reference-edit workflow; moss-edit is the MOSS text-strong alternative.", "enum": ["page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout", "moss", "moss-layout", "moss-edit"], "default": "qwen21" },
                         "model": { "type": "string", "enum": ["auto", "flux3", "qwen21", "moss"], "default": "auto" },
                         "aspect": { "type": "string", "default": "1:1" },
                         "megapixels": { "type": "number", "default": 1 },
@@ -254,7 +254,9 @@ public sealed class McpToolCatalog
                     NormalizeGenerationRequest(JsonSerializer.Deserialize<GenerationRequest>(args.GetRawText(), ArgsOptions) ?? new GenerationRequest(), args),
                     ct)),
             Define("studio_run_image_tool",
-                "Queue cutout, upscale, restyle, local inpaint, crop, outpaint or decompose (split a UI screenshot into standalone component assets). "
+                "Queue cutout, upscale, restyle, text edit, local inpaint, crop, outpaint or decompose (split a UI screenshot into standalone component assets). "
+                + "TEXT ROUTING: use tool='text-edit' for adding, replacing, correcting or restyling visible text, labels, titles, button copy or signs; it runs Qwen-Image 2.1 reference edit on the whole image. "
+                + "Use tool='local-edit' only for masked object, background or local design replacement; Do NOT use local-edit for exact text changes because its inpaint prompt suppresses text generation. If a text request is sent to local-edit, the job still runs but returns a warning. "
                 + "DECOMPOSE BOX RULES (ai method): the box is a hard prompt boundary — anything fully enclosed is redrawn or erased, anything cross-cut stays. "
                 + "For a labelled node (circular skill node, icon with a caption below), the box MUST enclose the whole text label with margin; a box that cuts through white outlined text leaves the text baked into the icon. "
                 + "Practical framing: for a circular node of radius R centred at (cx,cy), box = circle expanded by L38/T9/R46/B20 px (aspect ~1.3, NOT square). "
@@ -264,9 +266,9 @@ public sealed class McpToolCatalog
                     { "type": "object", "additionalProperties": false, "required": ["projectId", "assetId", "tool"],
                       "properties": {
                         "projectId": { "type": "string" }, "assetId": { "type": "string" },
-                        "tool": { "type": "string", "enum": ["cutout", "upscale", "restyle", "local-edit", "crop", "outpaint", "decompose"] },
-                        "prompt": { "type": "string" }, "scale": { "type": "number" },
-                        "region": { "type": "object", "additionalProperties": false, "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "width": { "type": "number" }, "height": { "type": "number" } } },
+                        "tool": { "type": "string", "description": "text-edit: exact visible text changes via Qwen-Image 2.1 reference edit (no region). local-edit: masked object/background replacement only (region required by the UI). crop: region crop. outpaint/decompose retain their existing semantics.", "enum": ["cutout", "upscale", "restyle", "text-edit", "local-edit", "crop", "outpaint", "decompose"] },
+                        "prompt": { "type": "string", "description": "Required for restyle, text-edit and local-edit. For text-edit, name the exact old text and the exact replacement text." }, "scale": { "type": "number" },
+                        "region": { "type": "object", "description": "Only used by crop and local-edit. Ignored by text-edit, which edits the full image.", "additionalProperties": false, "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "width": { "type": "number" }, "height": { "type": "number" } } },
                         "outpaintRatio": { "type": "string" },
                         "method": { "type": "string", "enum": ["ai", "quick"], "description": "ai = crop → upscale → Qwen redraw on magenta → BiRefNet cutout (removes text, output ~1024px). quick = crop → BiRefNet only (keeps original pixels and all text)." },
                         "boxes": { "type": "array", "description": "One box per call; the UI loops per box. Normalised 0-1 against the source asset. Enclose the FULL component including its text label plus margin — the box edge is a hard boundary for what gets redrawn or erased.", "items": { "type": "object", "additionalProperties": false, "required": ["x", "y", "width", "height", "kind"],

@@ -226,7 +226,7 @@ export default function App() {
     setTemplatePreset(template);
   }, []);
 
-  const continueWithTool = useCallback((asset: StudioAsset, tool: "crop" | "cutout" | "upscale" | "local-edit") => {
+  const continueWithTool = useCallback((asset: StudioAsset, tool: "crop" | "cutout" | "upscale" | "text-edit" | "local-edit") => {
     setActiveAsset(asset);
     setToolPreset({ assetId: asset.id, tool, nonce: Date.now() });
     setView("tools");

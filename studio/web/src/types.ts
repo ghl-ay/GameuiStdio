@@ -51,6 +51,7 @@ export interface StudioJob {
     durationMs?: number;
     [key: string]: unknown;
   };
+  warnings?: string[];
   error?: string;
   createdAt: string;
   startedAt?: string;
@@ -108,7 +109,7 @@ export interface ComponentBox {
 
 export interface ToolRunRequest {
   projectId: string;
-  tool: "cutout" | "upscale" | "restyle" | "local-edit" | "crop" | "outpaint" | "decompose";
+  tool: "cutout" | "upscale" | "restyle" | "text-edit" | "local-edit" | "crop" | "outpaint" | "decompose";
   assetId: string;
   prompt?: string;
   scale?: number;

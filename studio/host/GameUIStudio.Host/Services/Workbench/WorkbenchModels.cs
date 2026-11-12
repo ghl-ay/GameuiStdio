@@ -65,6 +65,7 @@ public sealed class StudioJob
     public GenerationRequest? Generation { get; set; }
     public ToolRunRequest? ToolRequest { get; set; }
     public JobResult? Result { get; set; }
+    public List<string> Warnings { get; set; } = new();
     public string? Error { get; set; }
     public string? LogPath { get; set; }
     public bool CancelRequested { get; set; }

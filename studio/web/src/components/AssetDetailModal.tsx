@@ -6,18 +6,24 @@ import { Modal, formatBytes, formatDuration, formatTime } from "./Common";
 import { CompareViewer } from "./CompareViewer";
 import { Icon } from "./Icons";
 
-export type DetailTool = "crop" | "cutout" | "upscale" | "local-edit";
+export type DetailTool = "crop" | "cutout" | "upscale" | "text-edit" | "local-edit";
 
 function modelLabelForName(model: string | undefined) {
   if (model === "moss") return "MOSS-Image";
   if (model === "qwen21") return "Qwen 2.1";
   if (model === "flux3") return "FLUX 3";
+  if (model === "script") return "确定性脚本";
+  if (model === "derived") return "确定性派生";
+  if (model === "mixed") return "FLUX 3 + 确定性派生";
   return null;
 }
 
 function generationModelLabel(asset: StudioAsset, job?: StudioJob) {
-  if (asset.kind !== "generation") return null;
-  const requested = (typeof asset.metadata.model === "string" ? asset.metadata.model : "") || job?.generation?.model || "";
+  const requested =
+    (typeof asset.metadata.model === "string" ? asset.metadata.model : "")
+    || (typeof asset.metadata.sourceModel === "string" ? asset.metadata.sourceModel : "")
+    || job?.generation?.model
+    || "";
   const explicit = modelLabelForName(requested);
   if (explicit) return explicit;
   if (requested && requested !== "auto") return requested;
@@ -103,6 +109,9 @@ export function AssetDetailModal({
 
   const modelLabel = useMemo(() => generationModelLabel(asset, relatedJob), [asset, relatedJob]);
   const duration = formatDuration(generationDurationMs(asset, relatedJob));
+  const generationNote = typeof asset.metadata.generationNote === "string" ? asset.metadata.generationNote : null;
+  const sourceKind = typeof asset.metadata.sourceKind === "string" ? asset.metadata.sourceKind : "";
+  const durationLabel = asset.kind === "generation" || sourceKind === "generation" ? "生成耗时" : "处理耗时";
 
   async function copyPrompt() {
     if (prompt === null) return;
@@ -146,7 +155,8 @@ export function AssetDetailModal({
               {modelLabel ? <div><dt>模型</dt><dd>{modelLabel}</dd></div> : null}
               <div><dt>尺寸</dt><dd>{asset.width && asset.height ? `${asset.width} × ${asset.height}` : "未知"}</dd></div>
               <div><dt>文件</dt><dd>{formatBytes(asset.fileSize)}</dd></div>
-              {duration ? <div><dt>{asset.kind === "generation" ? "生成耗时" : "处理耗时"}</dt><dd>{duration}</dd></div> : null}
+              {duration ? <div><dt>{durationLabel}</dt><dd>{duration}</dd></div> : null}
+              {generationNote ? <div><dt>生成说明</dt><dd>{generationNote}</dd></div> : null}
               <div><dt>{trashMode ? "删除时间" : "创建"}</dt><dd>{formatTime(trashMode ? (asset.deletedAt || asset.createdAt) : asset.createdAt)}</dd></div>
               <div><dt>格式</dt><dd>{asset.mimeType}</dd></div>
             </dl>
@@ -175,7 +185,8 @@ export function AssetDetailModal({
                       <button className="btn" onClick={() => { onContinue(asset, "crop"); onClose(); }}><Icon name="crop" size={16} /> 裁切</button>
                       <button className="btn" onClick={() => { onContinue(asset, "cutout"); onClose(); }}><Icon name="scissors" size={16} /> 抠图</button>
                       <button className="btn" onClick={() => { onContinue(asset, "upscale"); onClose(); }}><Icon name="expand" size={16} /> 放大</button>
-                      <button className="btn" onClick={() => { onContinue(asset, "local-edit"); onClose(); }}><Icon name="brush" size={16} /> 局部重绘</button>
+                      <button className="btn" onClick={() => { onContinue(asset, "text-edit"); onClose(); }}><Icon name="text" size={16} /> 文字修改</button>
+                      <button className="btn" onClick={() => { onContinue(asset, "local-edit"); onClose(); }}><Icon name="brush" size={16} /> 选区重绘</button>
                     </div>
                   </div>
                 ) : null}

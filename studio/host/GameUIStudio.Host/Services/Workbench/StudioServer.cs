@@ -198,6 +198,12 @@ public sealed class StudioServer : IAsyncDisposable
             var form = await request.ReadFormAsync(ct);
             var projectId = form["projectId"].ToString();
             var kind = form["kind"].ToString();
+            var metadataJson = form["metadata"].ToString();
+            Dictionary<string, object?> metadata = new();
+            if (!string.IsNullOrWhiteSpace(metadataJson))
+            {
+                metadata = JsonSerializer.Deserialize<Dictionary<string, object?>>(metadataJson) ?? new();
+            }
             var file = form.Files.GetFile("file");
             if (file is null || file.Length == 0)
                 return Results.BadRequest(new { error = "请选择要上传的图片。" });
@@ -212,7 +218,8 @@ public sealed class StudioServer : IAsyncDisposable
                 projectId,
                 kind,
                 string.IsNullOrWhiteSpace(file.FileName) ? "upload.png" : file.FileName,
-                stream.ToArray());
+                stream.ToArray(),
+                metadata);
             return Results.Ok(asset);
         });
 
@@ -370,6 +377,7 @@ public sealed class StudioServer : IAsyncDisposable
                         ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
                         ["serverInfo"] = new JsonObject { ["name"] = "game-ui-studio", ["version"] = "0.3.0" },
                         ["instructions"] = "Call studio_health first. Use explicit prompts and inputAssetIds; use studio_wait_job after submitting work. "
+                            + "For visible text changes, call studio_run_image_tool with tool='text-edit'; it uses Qwen-Image 2.1 reference edit. Do not use local-edit for exact text changes; local-edit is only for masked object, background or local design replacement and returns a warning when a text request is detected. "
                             + "For decompose, frame each box around the WHOLE component including its text label with margin (circular node of radius R: expand the circle by L38/T9/R46/B20 px, aspect ~1.3); a box that cross-cuts text leaves the text baked in. "
                             + "Use quick (not ai) when you must keep original pixels or a saturated colour plate.",
                     };

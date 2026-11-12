@@ -14,7 +14,8 @@ public static class WorkbenchAssetUpload
         string projectId,
         string kind,
         string originalFileName,
-        byte[] data)
+        byte[] data,
+        Dictionary<string, object?>? metadata = null)
     {
         if (store.GetProject(projectId) is null)
             throw new InvalidOperationException("项目不存在。");
@@ -66,7 +67,10 @@ public static class WorkbenchAssetUpload
             Width = width,
             Height = height,
             FileSize = new FileInfo(path).Length,
-            Metadata = new Dictionary<string, object?> { ["originalName"] = originalFileName },
+            Metadata = new Dictionary<string, object?>(metadata ?? new Dictionary<string, object?>())
+            {
+                ["originalName"] = originalFileName,
+            },
             CreatedAt = WorkbenchStore.Now(),
         });
     }

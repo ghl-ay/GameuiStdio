@@ -460,6 +460,7 @@ public sealed class WorkbenchStore
             DurationMs = source.Result.DurationMs,
             Assets = source.Result.Assets.Select(item => new GeneratedAssetRef { Id = item.Id, FileUrl = item.FileUrl }).ToList(),
         },
+        Warnings = new List<string>(source.Warnings ?? new List<string>()),
         Error = source.Error,
         LogPath = source.LogPath,
         CancelRequested = source.CancelRequested,

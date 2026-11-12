@@ -13,7 +13,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
 
     private static readonly HashSet<string> ToolModes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "cutout", "upscale", "restyle", "local-edit", "crop", "outpaint", "decompose",
+        "cutout", "upscale", "restyle", "text-edit", "local-edit", "crop", "outpaint", "decompose",
     };
 
     private static readonly HashSet<string> ComponentKinds = new(StringComparer.OrdinalIgnoreCase)
@@ -136,8 +136,8 @@ public sealed partial class GenerationRunner : IAsyncDisposable
         var asset = _store.GetAssetRecord(request.AssetId);
         if (asset is null || asset.ProjectId != request.ProjectId)
             throw new InvalidOperationException("源资产不存在或不属于当前项目。");
-        if ((tool is "restyle" or "local-edit") && string.IsNullOrWhiteSpace(request.Prompt))
-            throw new InvalidOperationException("请填写编辑描述。");
+        if ((tool is "restyle" or "text-edit" or "local-edit") && string.IsNullOrWhiteSpace(request.Prompt))
+            throw new InvalidOperationException(tool == "text-edit" ? "请填写文字修改指令。" : "请填写编辑描述。");
         if (tool == "decompose" && (request.Boxes is null || request.Boxes.Count == 0))
             throw new InvalidOperationException("请先在截图上框选至少一个组件。");
 
@@ -160,6 +160,9 @@ public sealed partial class GenerationRunner : IAsyncDisposable
         }).ToList();
         var method = (request.Method ?? "").Trim().ToLowerInvariant();
         if (method is not "quick") method = "ai";
+        var warnings = new List<string>();
+        if (tool == "local-edit" && LooksLikeTextEditPrompt(request.Prompt))
+            warnings.Add("检测到文字修改意图。选区重绘会抑制文字生成，建议改用“文字修改”（text-edit）；本任务仍会继续执行。");
 
         var job = new StudioJob
         {
@@ -189,6 +192,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
                 },
                 Boxes = boxes,
             },
+            Warnings = warnings,
             CreatedAt = WorkbenchStore.Now(),
         };
         _store.UpsertJob(job);
@@ -293,12 +297,39 @@ public sealed partial class GenerationRunner : IAsyncDisposable
         "cutout" => "一键抠图",
         "upscale" => "快速放大",
         "restyle" => "风格重绘",
-        "local-edit" => "局部重绘",
+        "text-edit" => "文字修改",
+        "local-edit" => "选区重绘",
         "crop" => "裁切",
         "outpaint" => "生成式扩图",
         "decompose" => "组件拆解",
         _ => tool,
     };
+
+    private static readonly string[] ExplicitTextEditCues =
+    {
+        "文字", "文案", "字样", "两个字", "这几个字", "字改", "错别字",
+        "标题字", "按钮文字", "标签文字", "招牌", "名字改",
+    };
+
+    private static readonly string[] ObjectEditCues =
+    {
+        "人物", "角色", "人体", "服装", "背景", "武器", "手部", "面部", "头发",
+        "光效", "物体", "一只", "一个",
+    };
+
+    public static bool LooksLikeTextEditPrompt(string? prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt)) return false;
+        var text = prompt.Trim();
+        if (ExplicitTextEditCues.Any(cue => text.Contains(cue, StringComparison.OrdinalIgnoreCase)))
+            return true;
+        if (ObjectEditCues.Any(cue => text.Contains(cue, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        if (text.Length > 40) return false;
+        return System.Text.RegularExpressions.Regex.IsMatch(
+            text,
+            @"(改为|改成|替换为|换成|变成)[^。！？!?；;]{0,16}");
+    }
 
     internal static string ComponentKindLabel(string kind) => kind switch
     {

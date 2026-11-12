@@ -503,6 +503,69 @@ public sealed class DecomposeToolTests
     }
 
     [Fact]
+    public async Task TextEditRequiresPromptAndQueuesAsTextEdit()
+    {
+        var (_, runner, projectId, assetId) = CreateRunner();
+        var missingPrompt = new ToolRunRequest
+        {
+            ProjectId = projectId,
+            Tool = "text-edit",
+            AssetId = assetId,
+        };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => runner.EnqueueToolAsync(missingPrompt));
+        Assert.Contains("文字修改指令", error.Message);
+
+        var job = await runner.EnqueueToolAsync(new ToolRunRequest
+        {
+            ProjectId = projectId,
+            Tool = "text-edit",
+            AssetId = assetId,
+            Prompt = "将右侧的“侠客”改为“大侠”，保持字体和排版不变。",
+        });
+
+        Assert.Equal("text-edit", job.Tool);
+        Assert.Equal("文字修改", job.Label);
+        Assert.Null(job.ToolRequest!.Region);
+        Assert.Empty(job.Warnings);
+    }
+
+    [Fact]
+    public async Task TextLikeLocalEditQueuesWithWarningButObjectEditDoesNot()
+    {
+        var (_, runner, projectId, assetId) = CreateRunner();
+        var textJob = await runner.EnqueueToolAsync(new ToolRunRequest
+        {
+            ProjectId = projectId,
+            Tool = "local-edit",
+            AssetId = assetId,
+            Prompt = "将右侧的侠客两个字改为大侠",
+            Region = new RegionRect { X = 0.8, Y = 0.2, Width = 0.1, Height = 0.1 },
+        });
+        var objectJob = await runner.EnqueueToolAsync(new ToolRunRequest
+        {
+            ProjectId = projectId,
+            Tool = "local-edit",
+            AssetId = assetId,
+            Prompt = "将选中的人物替换成一只小狗",
+            Region = new RegionRect { X = 0.2, Y = 0.2, Width = 0.3, Height = 0.4 },
+        });
+
+        Assert.Single(textJob.Warnings);
+        Assert.Contains("text-edit", textJob.Warnings[0]);
+        Assert.Empty(objectJob.Warnings);
+    }
+
+    [Theory]
+    [InlineData("将右侧的侠客改为大侠", true)]
+    [InlineData("修改按钮文字：侠客 → 大侠", true)]
+    [InlineData("将选中的人物替换成一只小狗", false)]
+    [InlineData("修复选区内的手部细节", false)]
+    public void DetectsExplicitTextEditIntent(string prompt, bool expected)
+    {
+        Assert.Equal(expected, GenerationRunner.LooksLikeTextEditPrompt(prompt));
+    }
+
+    [Fact]
     public void ComponentPromptTracesReferenceOnMagenta()
     {
         var prompt = GenerationRunner.BuildComponentPrompt("button");

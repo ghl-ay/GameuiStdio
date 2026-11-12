@@ -54,6 +54,7 @@ python3 "$SKILL_ROOT/scripts/comfyui_ui.py" status --backend auto --strict
 - 优先使用该文件记录的 `game-ui-python` 包装器执行 Python 脚本。
 - image-master MCP 已按需启动本地 `127.0.0.1:3000`，不要把它暴露到局域网。
 - 如已注册 `game-ui-studio` MCP，优先用 `studio_*` 工具完成项目、资产、任务、参考图和图像工具操作；`comfyui_ui.py` 继续用于需要精确控制工作流参数的底层任务。
+- 修改已有图片中的可见文字时，MCP 调用 `studio_run_image_tool` 的 `text-edit`（Qwen-Image 2.1 整图参考编辑）；不要把精确改字交给 `local-edit`。
 - Host API 只监听 `127.0.0.1`；调用前先运行 `studio_health`，并用 `studio_wait_job` 等待异步任务结束。
 - ComfyUI 地址从 `~/.config/game-ui-comfyui/host.json` 读取。
 - 本 skill 的 ComfyUI HTTP 请求会绕过系统 HTTP 代理，适合 Clash 等代理环境下的局域网连接。

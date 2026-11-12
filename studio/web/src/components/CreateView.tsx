@@ -118,7 +118,7 @@ interface SavedCanvasLayout {
 }
 
 type ImageCanvasNode = Node<{ assetId: string }, "imageCard">;
-type ImageAction = "reference" | "variant" | "cutout" | "upscale" | "style" | "outpaint" | "local-edit" | "delete";
+type ImageAction = "reference" | "variant" | "cutout" | "upscale" | "style" | "outpaint" | "text-edit" | "local-edit" | "delete";
 
 type CanvasMenuState =
   | { id: number; kind: "node"; x: number; y: number; anchorId: string; assetIds: string[] }
@@ -248,7 +248,8 @@ function ImageCardNode({ data }: NodeProps<ImageCanvasNode>) {
         <button title="高清放大" onClick={action("upscale")}><Icon name="grid" size={14} /><small>放大</small></button>
         <button title="风格调整" onClick={action("style")}><Icon name="palette" size={14} /><small>风格</small></button>
         <button title="生成式扩图" onClick={action("outpaint")}><Icon name="expand" size={14} /><small>扩图</small></button>
-        <button title="局部重绘" onClick={action("local-edit")}><Icon name="brush" size={14} /><small>重绘</small></button>
+        <button title="文字修改" onClick={action("text-edit")}><Icon name="text" size={14} /><small>改字</small></button>
+        <button title="选区重绘" onClick={action("local-edit")}><Icon name="brush" size={14} /><small>重绘</small></button>
         <button title="移入回收站" onClick={action("delete")}><Icon name="trash" size={14} /><small>删除</small></button>
         <a href={asset.fileUrl} download={asset.fileName} title="下载原图" onPointerDown={(event) => event.stopPropagation()}><Icon name="download" size={14} /><small>下载</small></a>
       </div>
@@ -293,7 +294,7 @@ function CanvasWorkspace({
   onGenerate: (request: GenerationRequest) => Promise<void>;
   onUploadReference: (file: File) => Promise<StudioAsset>;
   onRunTool: (request: ToolRunRequest) => Promise<void>;
-  onOpenTool: (asset: StudioAsset, tool: "local-edit" | "cutout" | "upscale" | "crop") => void;
+  onOpenTool: (asset: StudioAsset, tool: "text-edit" | "local-edit" | "cutout" | "upscale" | "crop") => void;
   onDeleteAsset: (asset: StudioAsset) => Promise<void>;
   onSelectAsset: (asset: StudioAsset) => void;
   onNotify: (message: string) => void;
@@ -642,6 +643,7 @@ function CanvasWorkspace({
     if (action === "variant") void generateVariation(asset);
     if (action === "cutout" || action === "upscale") void runOneClickTool(action, asset);
     if (action === "style" || action === "outpaint") openToolPanel(action, asset);
+    if (action === "text-edit") onOpenTool(asset, "text-edit");
     if (action === "local-edit") onOpenTool(asset, "local-edit");
     if (action === "delete") void onDeleteAsset(asset);
   }, [onDeleteAsset, onOpenTool, referenceIds, model, aspect, megapixels, steps, queueOpen, prompt]);
@@ -855,7 +857,8 @@ function CanvasWorkspace({
         { kind: "action", action: { key: "variant", label: "生成变体", icon: "refresh", onSelect: () => void generateVariation(anchor) } },
         { kind: "action", action: { key: "style", label: "风格调整…", icon: "palette", onSelect: () => openToolPanel("style", anchor) } },
         { kind: "action", action: { key: "outpaint", label: "生成式扩图…", icon: "expand", onSelect: () => openToolPanel("outpaint", anchor) } },
-        { kind: "action", action: { key: "local-edit", label: "局部重绘", icon: "brush", onSelect: () => onOpenTool(anchor, "local-edit") } },
+        { kind: "action", action: { key: "text-edit", label: "文字修改…", icon: "text", onSelect: () => onOpenTool(anchor, "text-edit") } },
+        { kind: "action", action: { key: "local-edit", label: "选区重绘", icon: "brush", onSelect: () => onOpenTool(anchor, "local-edit") } },
         { kind: "separator", key: "sep-generate" },
         { kind: "label", key: "process", text: "处理" },
         { kind: "action", action: { key: "cutout", label: "一键抠图", icon: "scissors", onSelect: () => void runOneClickTool("cutout", anchor) } },
@@ -1200,7 +1203,7 @@ export function CreateView(props: {
   onGenerate: (request: GenerationRequest) => Promise<void>;
   onUploadReference: (file: File) => Promise<StudioAsset>;
   onRunTool: (request: ToolRunRequest) => Promise<void>;
-  onOpenTool: (asset: StudioAsset, tool: "local-edit" | "cutout" | "upscale" | "crop") => void;
+  onOpenTool: (asset: StudioAsset, tool: "text-edit" | "local-edit" | "cutout" | "upscale" | "crop") => void;
   onDeleteAsset: (asset: StudioAsset) => Promise<void>;
   onSelectAsset: (asset: StudioAsset) => void;
   onNotify: (message: string) => void;

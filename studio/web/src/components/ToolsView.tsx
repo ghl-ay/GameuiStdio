@@ -4,15 +4,21 @@ import { EmptyState, Spinner } from "./Common";
 import { CompareViewer } from "./CompareViewer";
 import { Icon } from "./Icons";
 
-const tools: Array<{ value: ToolRunRequest["tool"]; title: string; note: string; icon: "scissors" | "expand" | "palette" | "brush" | "crop" }> = [
+const tools: Array<{ value: ToolRunRequest["tool"]; title: string; note: string; icon: "scissors" | "expand" | "palette" | "brush" | "crop" | "text" }> = [
   { value: "crop", title: "裁切", note: "按比例区域裁切，快速得到新尺寸资产", icon: "crop" },
   { value: "cutout", title: "一键抠图", note: "BiRefNet 自动去背景，输出透明 PNG", icon: "scissors" },
   { value: "upscale", title: "快速放大", note: "本地高质量重采样 + 锐化，适合先做交付验证", icon: "expand" },
+  { value: "text-edit", title: "文字修改", note: "整图参考改图，精确修改标题、按钮文案与标签文字", icon: "text" },
   { value: "restyle", title: "风格重绘", note: "用 Qwen-Image 2.1 参考改图，保留主体并转换风格", icon: "palette" },
-  { value: "local-edit", title: "局部重绘", note: "蒙版约束重绘，只替换选区内并保留原场景", icon: "brush" },
+  { value: "local-edit", title: "选区重绘", note: "替换物体、背景或局部设计；不适合精确改字", icon: "brush" },
 ];
 
 const promptPresets: Partial<Record<ToolRunRequest["tool"], Array<{ label: string; prompt: string }>>> = {
+  "text-edit": [
+    { label: "修改按钮文案", prompt: "将右侧按钮上的“侠客”改为“大侠”，保持字体、字号、颜色、描边和排版不变。" },
+    { label: "修改标题", prompt: "将页面标题中的指定文字替换为新的文案，保持原有字体、字号、位置和整体风格。" },
+    { label: "修正错别字", prompt: "只修正选中的错别字，保持其他文字、排版、颜色和画面内容不变。" },
+  ],
   "local-edit": [
     { label: "移除物体", prompt: "彻底移除选区内的物体，用周围背景自然补齐，保持原有光照、材质和颗粒感。" },
     { label: "替换服装", prompt: "将选区内的服装替换为更精致的战斗装束，保持人物姿态、比例和原画风。" },
@@ -37,6 +43,14 @@ const DEFAULT_REGION: Region = { x: 0.25, y: 0.25, width: 0.5, height: 0.5 };
 
 function formatPercent(value: number) {
   return String(Math.round(value * 1000) / 10);
+}
+
+function looksLikeTextEditPrompt(prompt: string) {
+  const text = prompt.trim();
+  if (!text) return false;
+  if (/(文字|文案|字样|两个字|这几个字|错别字|标题字|按钮文字|标签文字|招牌)/.test(text)) return true;
+  if (/(人物|角色|人体|服装|背景|武器|手部|面部|头发|光效|物体|一只|一个)/.test(text)) return false;
+  return text.length <= 40 && /(改为|改成|替换为|换成|变成)/.test(text);
 }
 
 function PercentInput({
@@ -220,9 +234,10 @@ export function ToolsView({
   }, [clampPan]);
 
   const activeTool = tools.find((item) => item.value === tool) || tools[0];
-  const needsPrompt = tool === "restyle" || tool === "local-edit";
+  const needsPrompt = tool === "restyle" || tool === "text-edit" || tool === "local-edit";
   const needsRegion = tool === "crop" || tool === "local-edit";
   const presets = promptPresets[tool] || [];
+  const localEditTextWarning = tool === "local-edit" && looksLikeTextEditPrompt(prompt);
 
   const regionPx = selected && selected.width && selected.height
     ? `约 ${Math.max(1, Math.round(region.width * selected.width))} × ${Math.max(1, Math.round(region.height * selected.height))} px`
@@ -232,9 +247,13 @@ export function ToolsView({
     ? `${scale}× 放大 · 本地重采样`
     : tool === "cutout"
       ? "透明 PNG 输出"
-      : needsRegion
-        ? `选区 ${regionPx.replace("约 ", "")}`
-        : "整图处理";
+      : tool === "text-edit"
+        ? "整图文字修改 · Qwen 2.1 Edit"
+        : tool === "restyle"
+          ? "整图风格重绘 · Qwen 2.1 Edit"
+          : needsRegion
+            ? `选区 ${regionPx.replace("约 ", "")}`
+            : "整图处理";
 
   const outputSize = selected && selected.width && selected.height
     ? tool === "upscale"
@@ -370,10 +389,15 @@ export function ToolsView({
     setRegion(DEFAULT_REGION);
   }
 
+  function switchToTextEdit() {
+    setTool("text-edit");
+    setError("");
+  }
+
   async function run() {
     if (!selected) return;
     if (needsPrompt && !prompt.trim()) {
-      setError("请填写编辑描述");
+      setError(tool === "text-edit" ? "请填写文字修改指令" : "请填写编辑描述");
       return;
     }
     setSubmitting(true);
@@ -400,7 +424,7 @@ export function ToolsView({
         <div>
           <span className="eyebrow">ASSET TOOLKIT</span>
           <h1>图像工具</h1>
-          <p>裁切、抠图、放大、风格重绘和局部编辑，全部走本地任务队列。</p>
+          <p>改文字、替换物体或调整风格时，先选对编辑目标再运行；所有任务走本地队列。</p>
         </div>
       </div>
 
@@ -521,6 +545,33 @@ export function ToolsView({
                     </div>
                   ) : null}
 
+                  {tool === "local-edit" ? (
+                    <div className="field-block">
+                      <label className="field-label">编辑目标</label>
+                      <div className="choice-row edit-target-row">
+                        <button type="button" className="choice-card active" onClick={() => setError("")}>
+                          <strong>物体 / 背景</strong>
+                          <small>用蒙版替换选区内内容</small>
+                        </button>
+                        <button type="button" className="choice-card" onClick={switchToTextEdit}>
+                          <strong>文字 / 文案</strong>
+                          <small>改用整图参考编辑，避免文字被抑制</small>
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {localEditTextWarning ? (
+                    <div className="tool-intent-warning">
+                      <Icon name="alert" size={17} />
+                      <div>
+                        <strong>这看起来是在修改文字</strong>
+                        <p>选区重绘的提示词会抑制文字生成，精确改字建议改用“文字修改”。本任务仍可继续运行，但效果可能不稳定。</p>
+                      </div>
+                      <button type="button" onClick={switchToTextEdit}>切换到文字修改</button>
+                    </div>
+                  ) : null}
+
                   {needsRegion ? (
                     <div className="field-block">
                       <div className="field-block-head">
@@ -546,7 +597,9 @@ export function ToolsView({
 
                   {needsPrompt ? (
                     <div className="field-block">
-                      <label className="field-label" htmlFor="tool-prompt">{tool === "local-edit" ? "要替换成什么" : "重绘描述"}</label>
+                      <label className="field-label" htmlFor="tool-prompt">
+                        {tool === "text-edit" ? "要修改哪些文字" : tool === "local-edit" ? "选区内要替换成什么" : "重绘描述"}
+                      </label>
                       {presets.length ? (
                         <div className="prompt-presets">
                           {presets.map((item) => (
@@ -561,11 +614,17 @@ export function ToolsView({
                         className="prompt-area compact"
                         value={prompt}
                         onChange={(event) => setPrompt(event.target.value)}
-                        placeholder={tool === "local-edit"
-                          ? "例如：把选中的人物完全替换成一只小狗，并融入原图的霓虹光照、阴影和颗粒风格"
-                          : "例如：转换为暗黑奇幻风格，保持轮廓、光照和材质"}
+                        placeholder={tool === "text-edit"
+                          ? "例如：将右侧的“侠客”改为“大侠”，保持字体、字号、颜色和排版不变"
+                          : tool === "local-edit"
+                            ? "例如：把选中的人物完全替换成一只小狗，并融入原图的霓虹光照、阴影和颗粒风格"
+                            : "例如：转换为暗黑奇幻风格，保持轮廓、光照和材质"}
                       />
-                      {tool === "local-edit" ? <p className="help-note">移除物体时把选区画得比物体略大一圈，可减少边缘残留；系统会自动生成蒙版并只修改选区内。</p> : null}
+                      {tool === "text-edit" ? (
+                        <p className="help-note">请明确写出原文字和替换文字。文字修改会编辑整图，不保证字体像素级完全一致，生成后需要检查。</p>
+                      ) : tool === "local-edit" ? (
+                        <p className="help-note">移除物体时把选区画得比物体略大一圈，可减少边缘残留；精确改字请使用“文字修改”。</p>
+                      ) : null}
                     </div>
                   ) : null}
 
@@ -576,16 +635,19 @@ export function ToolsView({
                     </div>
                   ) : null}
 
-                  {selected && !needsPrompt ? (
+                  {selected && (!needsPrompt || tool === "text-edit") ? (
                     <div className="tool-info-card">
                       <span className="eyebrow">OUTPUT</span>
                       <dl>
                         <div><dt>输出尺寸</dt><dd>{outputSize}</dd></div>
                         <div><dt>格式</dt><dd>{tool === "cutout" ? "PNG · 透明通道" : tool === "upscale" ? "PNG · 本地重采样" : "PNG"}</dd></div>
+                        <div><dt>工作流</dt><dd>{tool === "text-edit" ? "Qwen-Image 2.1 Edit" : "本地处理"}</dd></div>
                         <div><dt>来源尺寸</dt><dd>{selected.width && selected.height ? `${selected.width} × ${selected.height}` : "未知"}</dd></div>
                       </dl>
                       <p className="help-note">
-                        {tool === "crop"
+                        {tool === "text-edit"
+                          ? "文字修改使用整图参考编辑，适合标题、按钮、标签和招牌文案；复杂排版请生成后人工验收。"
+                          : tool === "crop"
                           ? "裁切结果按选区范围输出，不会缩放原图。"
                           : tool === "upscale"
                             ? "放大使用本地高质量重采样，先处理干净背景再放大会更稳。"

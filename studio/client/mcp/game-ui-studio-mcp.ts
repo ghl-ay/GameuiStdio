@@ -134,13 +134,14 @@ function resolveOutputPath(args: JsonObject, fileName: string): string {
 const LOCAL_TOOLS: Array<JsonObject> = [
   {
     name: "studio_upload_asset_file",
-    description: "Upload a local PNG/JPG/WEBP file (agent's disk) as a project asset via localPath.",
+    description: "Upload a local PNG/JPG/WEBP file (agent's disk) as a project asset via localPath. Optional metadata can store model, durationMs, prompt, jobId and generationNote.",
     inputSchema: {
       type: "object", additionalProperties: false, required: ["projectId", "localPath"],
       properties: {
         projectId: { type: "string" },
         kind: { type: "string", default: "reference" },
         localPath: { type: "string" },
+        metadata: { type: "object", default: {} },
       },
     },
   },
@@ -166,6 +167,9 @@ async function callLocalTool(name: string, args: JsonObject): Promise<unknown> {
     const form = new FormData();
     form.append("projectId", projectId);
     form.append("kind", kind);
+    if (args.metadata && typeof args.metadata === "object") {
+      form.append("metadata", JSON.stringify(args.metadata));
+    }
     form.append("file", new Blob([new Uint8Array(await readFile(localPath))]), basename(localPath));
     const response = await fetch(`${API_BASE}/api/assets/upload`, {
       method: "POST",
@@ -238,7 +242,7 @@ async function handleMessage(message: JsonObject): Promise<void> {
       protocolVersion: "2025-06-18",
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: "game-ui-studio", version: VERSION },
-      instructions: "Call studio_health first. Use explicit prompts and inputAssetIds; use studio_wait_job after submitting work.",
+      instructions: "Call studio_health first. Use explicit prompts and inputAssetIds; use studio_wait_job after submitting work. For visible text changes, call studio_run_image_tool with tool='text-edit' (Qwen-Image 2.1 reference edit). Do not use local-edit for exact text changes; local-edit is only for masked object, background or local design replacement.",
     });
     return;
   }

@@ -6,7 +6,7 @@
 Game UI Studio 由三部分组成：
 
 - **Windows 主机启动器**：管理已有 ComfyUI，配置本机或局域网监听，检查 Qwen-Image 2.1，并生成客户端安装提示词。
-- **AI 创作台**：独立 WebView2 窗口，也可直接在浏览器打开；支持项目、资产库、串行生成队列、抠图、放大、风格重绘、局部重绘、生成式扩图和参考图拆解生成。
+- **AI 创作台**：独立 WebView2 窗口，也可直接在浏览器打开；支持项目、资产库、串行生成队列、抠图、放大、风格重绘、文字修改、选区重绘、生成式扩图和参考图拆解生成。
 - **跨平台客户端安装器**：在每个使用者的 macOS 或 Windows 机器上安装 9 个 Game UI skills、image-master App，以及 image-master 与 Game UI Studio 两个 MCP。
 
 ## 固定版本
@@ -83,11 +83,12 @@ Host 更新 skill 后，客户端可直接说“更新 Game UI Studio skill”�
 - 生成完成后不会强制切换当前预览图。
 - 支持 2–4 张结果网格对比、固定种子重生成和一次生成 4 个变体。
 - 支持收藏提示词/风格，数量大于 1 时自动递增种子。
-- 可从任意资产直接继续裁切、抠图、放大或局部重绘。
+- 可从任意资产直接继续裁切、抠图、放大、文字修改或选区重绘。
 - 一键抠图（BiRefNet）。
 - 快速放大（本地高质量重采样，最高 4×）。
 - 风格重绘（Qwen-Image 2.1 参考改图）。
-- 局部重绘（图片上按住左键框选，Shift+拖动可在已有选区内原地重画；替换类编辑提高 CFG 引导并前置用户指令，避免模型复读原图，移除物体仍按擦除语义处理）。
+- 文字修改（整图 Qwen-Image 2.1 参考编辑，适合标题、按钮文案、标签与招牌文字；不保证字体像素级完全一致）。
+- 选区重绘（图片上按住左键框选，Shift+拖动可在已有选区内原地重画；适合物体、背景和局部设计替换，不适合精确改字；替换类编辑提高 CFG 引导并前置用户指令，避免模型复读原图）。
 - 生成式扩图（按目标比例外扩画布，底图边缘镜像填充，CFG 2.5 引导场景自然延伸，杜绝白边/黑边）。
 - 拆解生成（「拆解」视图：上传参考 UI 截图拖拽框选组件并指定类别，AI 重绘去文字杂质或快速抠图，批量生成透明底独立素材并与源图保留血缘）。框选需完整包住组件与文字标签并留边距，否则文字会被烘焙进图标；详见 `skills/game-ui-component-breakdown`。
 
@@ -108,7 +109,9 @@ Game UI Studio 会随 Host 自动启动本地 API，并把实际地址写入 `~/
 - `studio_health` / `studio_capabilities`（能力清单含拆解生成）
 - 项目与资产 CRUD、上传（base64 内容内联）与下载（返回取文件 URL）
 - `studio_generate_image`（8 种生成模式）
-- `studio_run_image_tool`：`cutout` / `upscale` / `restyle` / `local-edit` / `crop` / `outpaint` / `decompose`（拆解生成，传 `boxes` 归一化坐标与 `kind` 组件类别、`method` 生成方式）
+- `studio_run_image_tool`：`cutout` / `upscale` / `restyle` / `text-edit` / `local-edit` / `crop` / `outpaint` / `decompose`（拆解生成，传 `boxes` 归一化坐标与 `kind` 组件类别、`method` 生成方式）
+
+> Agent 路由：改标题、按钮文案、标签、招牌等可见文字使用 `text-edit`（Qwen-Image 2.1 参考改图）；`local-edit` 只用于蒙版内物体、背景或局部设计替换。若把明确改字请求发给 `local-edit`，任务仍会执行，但结果会带 warning，提示改用 `text-edit`。
 
 > 拆解生成的框是**硬边界**：框内内容会被重绘或擦除，被框边横切的内容原样保留。因此必须把组件连同文字标签整块框住并留边距，圆节点按 左+38/上+9/右+46/下+20 px 外扩（宽高比约 1.3），方形技能框只外扩约 10px。饱和纯色底板不要用 `ai`（会被当洋红背景抠掉），改用 `quick` 或 `kind=panel|card`。完整规则见 `skills/game-ui-component-breakdown` 的「从参考截图拆解」。
 - `studio_list_jobs` / `studio_get_job` / `studio_wait_job` / `studio_cancel_job`
