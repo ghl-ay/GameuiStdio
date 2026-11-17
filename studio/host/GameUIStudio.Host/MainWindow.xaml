@@ -819,10 +819,10 @@
                                                 <TextBlock Text="仅允许可信私有网段访问；image-master 始终运行在客户端本机。" Style="{StaticResource SettingsRowDescription}"/>
                                             </StackPanel>
                                             <Grid Grid.Column="1">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="1*"/></Grid.ColumnDefinitions>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="0.9*"/><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="1.5*"/></Grid.ColumnDefinitions>
                                                 <StackPanel Margin="0,0,10,0"><TextBlock Text="IPv4" Style="{StaticResource Label}"/><TextBox x:Name="LanAddressBox" IsReadOnly="True"/></StackPanel>
                                                 <StackPanel Grid.Column="1" Margin="0,0,10,0"><TextBlock Text="允许子网" Style="{StaticResource Label}"/><TextBox x:Name="LanSubnetBox"/></StackPanel>
-                                                <StackPanel Grid.Column="2"><TextBlock Text="网络接口" Style="{StaticResource Label}"/><TextBox x:Name="InterfaceAliasBox" IsReadOnly="True"/></StackPanel>
+                                                <StackPanel Grid.Column="2"><TextBlock Text="网络接口" Style="{StaticResource Label}"/><ComboBox x:Name="LanInterfaceCombo" SelectionChanged="LanInterfaceCombo_SelectionChanged" MaxDropDownHeight="320" ToolTipService.ToolTip="可自动选择当前联网网卡，也可手动指定局域网网卡"/></StackPanel>
                                             </Grid>
                                         </Grid>
                                         <Grid Margin="0,18,0,0">

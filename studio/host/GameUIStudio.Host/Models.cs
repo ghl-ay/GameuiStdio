@@ -26,6 +26,7 @@ public sealed class HostConfig
     public string LanAddress { get; set; } = "";
     public string LanSubnet { get; set; } = "";
     public string LanInterfaceAlias { get; set; } = "";
+    public bool AutoSelectLanInterface { get; set; } = true;
     public string ExtraArguments { get; set; } = "";
     public int DistributionPort { get; set; } = 8190;
     public string ClientDistDirectory { get; set; } = "";

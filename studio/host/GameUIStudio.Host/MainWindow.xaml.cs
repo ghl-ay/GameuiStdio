@@ -93,7 +93,18 @@ public partial class MainWindow : Window
     private string? _lanAddress;
     private string? _lanSubnet;
     private string? _lanInterface;
+    private bool _autoSelectLanInterface = true;
+    private bool _suppressLanInterfaceChange;
     private const int MaxVisibleLogCharacters = 200_000;
+
+    private sealed record LanInterfaceChoice(
+        string Alias,
+        string DisplayName,
+        LanNetworkEndpoint? Endpoint,
+        bool IsAutomatic)
+    {
+        public override string ToString() => DisplayName;
+    }
 
     public MainWindow() : this(startHidden: false)
     {
@@ -148,7 +159,6 @@ public partial class MainWindow : Window
                 _config.ClientDistDirectory = AppPaths.ClientDistDirectory;
             if (string.IsNullOrWhiteSpace(_config.ComfyUiRoot))
                 _config.ComfyUiRoot = ComfyUiService.DiscoverRoot() ?? "";
-            PopulateNetworkSelection();
             PopulateControls();
             RefreshStartupRegistration(repair: true);
             CreateTrayIcon();
@@ -354,18 +364,10 @@ public partial class MainWindow : Window
         ClientDistBox.Text = _config.ClientDistDirectory;
         OutputDirectoryBox.Text = _config.OutputDirectory ?? "";
         DistributionPortBox.Text = _config.DistributionPort.ToString();
-        if (!string.IsNullOrWhiteSpace(_config.LanAddress))
-        {
-            _lanAddress ??= _config.LanAddress;
-            _lanSubnet ??= _config.LanSubnet;
-            _lanInterface ??= _config.LanInterfaceAlias;
-        }
+        RefreshNetworkInterfaceChoices(_config.AutoSelectLanInterface, _config.LanInterfaceAlias);
         _config.LanAddress = _lanAddress ?? "";
         _config.LanSubnet = _lanSubnet ?? "";
         _config.LanInterfaceAlias = _lanInterface ?? "";
-        LanAddressBox.Text = _config.LanAddress;
-        LanSubnetBox.Text = _config.LanSubnet;
-        InterfaceAliasBox.Text = _config.LanInterfaceAlias;
         TargetClientCombo.SelectedIndex = 0;
     }
 
@@ -493,7 +495,12 @@ public partial class MainWindow : Window
             : ListenMode.Local;
 
     private bool HasPendingNetworkChanges =>
-        IsLoaded && SelectedListenMode != _config.ListenMode;
+        IsLoaded &&
+        (SelectedListenMode != _config.ListenMode ||
+         _autoSelectLanInterface != _config.AutoSelectLanInterface ||
+         !string.Equals(_lanAddress ?? "", _config.LanAddress, StringComparison.Ordinal) ||
+         !string.Equals(LanSubnetBox.Text.Trim(), _config.LanSubnet, StringComparison.Ordinal) ||
+         !string.Equals(_lanInterface ?? "", _config.LanInterfaceAlias, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// 网络模式切换是一个事务：先验证并保存新配置，再按需重启 ComfyUI、重绑 MCP 与分发服务。
@@ -797,12 +804,7 @@ public partial class MainWindow : Window
         ClientDistBox.Text = config.ClientDistDirectory;
         OutputDirectoryBox.Text = config.OutputDirectory ?? "";
         DistributionPortBox.Text = config.DistributionPort.ToString();
-        _lanAddress = config.LanAddress;
-        _lanSubnet = config.LanSubnet;
-        _lanInterface = config.LanInterfaceAlias;
-        LanAddressBox.Text = config.LanAddress;
-        LanSubnetBox.Text = config.LanSubnet;
-        InterfaceAliasBox.Text = config.LanInterfaceAlias;
+        RefreshNetworkInterfaceChoices(config.AutoSelectLanInterface, config.LanInterfaceAlias);
         SetThemePreferenceSelection(config.ThemePreference);
         SetListenModeSelection(config.ListenMode);
     }
@@ -908,6 +910,7 @@ public partial class MainWindow : Window
         LanAddress = source.LanAddress,
         LanSubnet = source.LanSubnet,
         LanInterfaceAlias = source.LanInterfaceAlias,
+        AutoSelectLanInterface = source.AutoSelectLanInterface,
         ExtraArguments = source.ExtraArguments,
         DistributionPort = source.DistributionPort,
         ClientDistDirectory = source.ClientDistDirectory,
@@ -2314,7 +2317,10 @@ public partial class MainWindow : Window
         {
             var current = _config.ListenMode == ListenMode.Lan ? "局域网" : "仅本机";
             var pending = SelectedListenMode == ListenMode.Lan ? "局域网" : "仅本机";
-            NetworkApplyStatusText.Text = $"有未应用更改：当前为{current}，待应用为{pending}。请点击“保存并应用”。";
+            var detail = SelectedListenMode == _config.ListenMode
+                ? "网络接口或允许子网有未应用更改"
+                : $"当前为{current}，待应用为{pending}";
+            NetworkApplyStatusText.Text = $"有未应用更改：{detail}。请点击“保存并应用”。";
             NetworkApplyStatusText.Foreground = ThemeManager.GetBrush("WarningBrush");
             return;
         }
@@ -2436,9 +2442,10 @@ public partial class MainWindow : Window
             MainScript = _config.MainScript,
             ComfyUiPort = comfyPort,
             ListenMode = mode,
-            LanAddress = _lanAddress ?? LanAddressBox.Text.Trim(),
-            LanSubnet = _lanSubnet ?? LanSubnetBox.Text.Trim(),
-            LanInterfaceAlias = _lanInterface ?? InterfaceAliasBox.Text.Trim(),
+            LanAddress = _lanAddress ?? "",
+            LanSubnet = LanSubnetBox.Text.Trim(),
+            LanInterfaceAlias = _lanInterface ?? "",
+            AutoSelectLanInterface = _autoSelectLanInterface,
             ExtraArguments = ExtraArgsBox.Text.Trim(),
             DistributionPort = distributionPort,
             ClientDistDirectory = ClientDistBox.Text.Trim(),
@@ -2450,89 +2457,116 @@ public partial class MainWindow : Window
     private void RefreshLanEndpoint()
     {
         var preferredAlias = _lanInterface ?? _config.LanInterfaceAlias;
-        _lanAddress = null;
-        _lanSubnet = null;
-        _lanInterface = null;
-        PopulateNetworkSelection(preferredAlias);
-
-        if (string.IsNullOrWhiteSpace(_lanAddress))
-        {
-            _lanAddress = _config.LanAddress;
-            _lanSubnet = _config.LanSubnet;
-            _lanInterface = _config.LanInterfaceAlias;
-        }
+        RefreshNetworkInterfaceChoices(_autoSelectLanInterface, preferredAlias);
 
         _config.LanAddress = _lanAddress ?? "";
         _config.LanSubnet = _lanSubnet ?? "";
         _config.LanInterfaceAlias = _lanInterface ?? "";
-        LanAddressBox.Text = _config.LanAddress;
-        LanSubnetBox.Text = _config.LanSubnet;
-        InterfaceAliasBox.Text = _config.LanInterfaceAlias;
+        _config.AutoSelectLanInterface = _autoSelectLanInterface;
+        UpdateEndpointLabels();
     }
 
-    private void PopulateNetworkSelection(string? preferredAlias = null)
+    private void RefreshNetworkInterfaceChoices(bool automatic, string? preferredAlias)
     {
-        var networks = NetworkInterface.GetAllNetworkInterfaces()
-            .Where(item => item.OperationalStatus == OperationalStatus.Up &&
-                           item.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-            .ToList();
-        var preferred = !string.IsNullOrWhiteSpace(preferredAlias)
-            ? networks.FirstOrDefault(item => string.Equals(item.Name, preferredAlias, StringComparison.OrdinalIgnoreCase))
-            : null;
-        var candidates = new List<NetworkInterface>();
-        if (preferred is not null) candidates.Add(preferred);
-        candidates.AddRange(networks
-            .Where(item => preferred is null || item.Id != preferred.Id)
-            .OrderBy(item => IsVirtualNetwork(item) ? 2 : item.NetworkInterfaceType == NetworkInterfaceType.Ethernet ? 0 : 1));
-
-        foreach (var network in candidates)
+        var endpoints = LanNetworkEndpointSelector.GetAvailableEndpoints();
+        var automaticEndpoint = endpoints.FirstOrDefault();
+        var choices = new List<LanInterfaceChoice>
         {
-            if (!TryGetIpv4Endpoint(network, out var address, out var subnet)) continue;
-            _lanAddress = address;
-            _lanSubnet = subnet;
-            _lanInterface = network.Name;
-            return;
+            new(
+                automaticEndpoint?.InterfaceAlias ?? "",
+                automaticEndpoint is null
+                    ? "自动选择（当前没有可用网卡）"
+                    : $"自动选择（当前：{automaticEndpoint.InterfaceAlias} · {automaticEndpoint.Address}）",
+                automaticEndpoint,
+                IsAutomatic: true),
+        };
+        choices.AddRange(endpoints.Select(endpoint => new LanInterfaceChoice(
+            endpoint.InterfaceAlias,
+            BuildLanInterfaceLabel(endpoint),
+            endpoint,
+            IsAutomatic: false)));
+
+        LanInterfaceChoice selected;
+        if (automatic || string.IsNullOrWhiteSpace(preferredAlias))
+        {
+            selected = choices[0];
         }
-    }
-
-    private static bool TryGetIpv4Endpoint(NetworkInterface network, out string address, out string subnet)
-    {
-        foreach (var unicast in network.GetIPProperties().UnicastAddresses)
+        else
         {
-            if (unicast.Address.AddressFamily != AddressFamily.InterNetwork ||
-                IPAddress.IsLoopback(unicast.Address) ||
-                unicast.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal) ||
-                !LanAddressPolicy.IsPrivateOrCgnat(unicast.Address))
-            {
-                continue;
-            }
-            var prefix = unicast.PrefixLength;
-            if (prefix is < 1 or > 32) continue;
-            var mask = prefix == 0 ? 0u : uint.MaxValue << (32 - prefix);
-            var bytes = unicast.Address.GetAddressBytes();
-            var value = ((uint)bytes[0] << 24) | ((uint)bytes[1] << 16) | ((uint)bytes[2] << 8) | bytes[3];
-            var networkValue = value & mask;
-            var networkAddress = new IPAddress(new[]
-            {
-                (byte)(networkValue >> 24), (byte)(networkValue >> 16), (byte)(networkValue >> 8), (byte)networkValue,
-            });
-            address = unicast.Address.ToString();
-            subnet = $"{networkAddress}/{prefix}";
-            return true;
+            selected = choices.FirstOrDefault(choice =>
+                !choice.IsAutomatic &&
+                string.Equals(choice.Alias, preferredAlias, StringComparison.OrdinalIgnoreCase)) ??
+                new LanInterfaceChoice(
+                    preferredAlias,
+                    $"{preferredAlias}（当前不可用）",
+                    Endpoint: null,
+                    IsAutomatic: false);
+            if (!choices.Contains(selected)) choices.Add(selected);
         }
 
-        address = "";
-        subnet = "";
-        return false;
+        _suppressLanInterfaceChange = true;
+        try
+        {
+            LanInterfaceCombo.ItemsSource = choices;
+            LanInterfaceCombo.SelectedItem = selected;
+        }
+        finally
+        {
+            _suppressLanInterfaceChange = false;
+        }
+
+        ApplyLanInterfaceChoice(selected);
     }
 
-    private static bool IsVirtualNetwork(NetworkInterface network)
+    private void LanInterfaceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        var description = network.Description.ToLowerInvariant();
-        return description.Contains("virtual") ||
-               description.Contains("vmware") ||
-               description.Contains("hyper-v") ||
-               description.Contains("vethernet");
+        if (_initializingControls || _suppressLanInterfaceChange || !IsLoaded) return;
+        if (LanInterfaceCombo.SelectedItem is not LanInterfaceChoice choice) return;
+
+        ApplyLanInterfaceChoice(choice);
+        UpdateEndpointLabels();
+        UpdateNetworkActionState();
+        UpdateNetworkStatus();
+    }
+
+    private void ApplyLanInterfaceChoice(LanInterfaceChoice choice)
+    {
+        _autoSelectLanInterface = choice.IsAutomatic;
+        if (choice.Endpoint is not null)
+        {
+            _lanAddress = choice.Endpoint.Address;
+            _lanSubnet = choice.Endpoint.Subnet;
+            _lanInterface = choice.Endpoint.InterfaceAlias;
+        }
+        else
+        {
+            _lanAddress = "";
+            _lanSubnet = "";
+            _lanInterface = choice.Alias;
+        }
+
+        LanAddressBox.Text = _lanAddress;
+        LanSubnetBox.Text = _lanSubnet;
+    }
+
+    private static string BuildLanInterfaceLabel(LanNetworkEndpoint endpoint)
+    {
+        var type = endpoint.InterfaceType switch
+        {
+            NetworkInterfaceType.Wireless80211 => "WiFi",
+            NetworkInterfaceType.Ethernet or
+            NetworkInterfaceType.GigabitEthernet or
+            NetworkInterfaceType.FastEthernetT or
+            NetworkInterfaceType.FastEthernetFx => "以太网",
+            _ => endpoint.InterfaceType.ToString(),
+        };
+        var state = endpoint.IsDefaultRoute
+            ? " · 当前联网"
+            : endpoint.HasDefaultGateway
+                ? " · 有网关"
+                : "";
+        var virtualText = endpoint.IsVirtual ? " · 虚拟" : "";
+        return $"{endpoint.InterfaceAlias} · {endpoint.Address} · {type}{state}{virtualText}";
     }
 
     private void CreateTrayIcon()
