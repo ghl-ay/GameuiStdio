@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game UI Studio · Option B</title>
+<style>
+:root{--bg:#f7f5ef;--paper:#fffdf8;--ink:#172126;--muted:#727b7c;--line:#dcd7cc;--green:#21846a;--green-soft:#dff2e9;--amber:#d39232;--red:#bd4c55;--sidebar:#eae5da}
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{overflow:hidden;background:var(--bg);color:var(--ink);font-family:"Bahnschrift","Microsoft YaHei UI","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}button{font:inherit;color:inherit;border:0;cursor:pointer}svg{display:block}
+.app{display:grid;grid-template-columns:206px minmax(0,1fr);height:100%;min-width:1080px}
+.sidebar{background:var(--sidebar);border-right:1px solid #ddd7cb;padding:25px 16px 18px;display:flex;flex-direction:column;position:relative;overflow:hidden}
+.sidebar:after{content:"";position:absolute;width:260px;height:260px;border-radius:50%;right:-180px;bottom:40px;background:rgba(33,132,106,.09);filter:blur(20px)}
+.brand{display:flex;align-items:center;gap:12px;padding:0 8px 29px;position:relative;z-index:1}
+.brand-mark{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--ink);color:#fff;font-family:Georgia,serif;font-size:24px;font-weight:900;box-shadow:0 8px 20px rgba(23,33,38,.15)}
+.brand-copy strong{display:block;font-size:9px;letter-spacing:.19em;color:#8a8c85}.brand-copy span{display:block;margin-top:4px;font-family:Georgia,serif;font-size:22px;line-height:.9;color:#202c30}
+.nav{position:relative;z-index:1;display:flex;flex-direction:column;gap:4px;flex:1}.nav-label{padding:10px 11px 7px;color:#99988f;font-size:8px;font-weight:700;letter-spacing:.16em}
+.nav-item{height:43px;padding:0 11px;border-radius:10px;background:transparent;display:flex;align-items:center;gap:11px;color:#697170;font-size:11px;text-align:left}.nav-item svg{width:17px;height:17px}.nav-item:hover{background:rgba(255,255,255,.45);color:var(--ink)}.nav-item.active{background:var(--ink);color:#fff;box-shadow:0 7px 18px rgba(23,33,38,.12)}.nav-item .dot{margin-left:auto;width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px rgba(33,132,106,.10)}
+.side-foot{margin-top:auto;padding-top:14px;border-top:1px solid #d7d1c5;position:relative;z-index:1}.side-foot button{width:100%;height:35px;display:flex;align-items:center;gap:9px;padding:0 10px;border-radius:9px;background:transparent;color:#7d807b;font-size:10px}.side-foot button:hover{background:rgba(255,255,255,.5);color:var(--ink)}.side-foot svg{width:15px;height:15px}.version{display:flex;justify-content:space-between;padding:12px 8px 0;color:#a0a098;font-family:"Cascadia Mono",Consolas,monospace;font-size:8px}
+.main{padding:28px 39px 20px;display:flex;flex-direction:column;min-height:0;position:relative;overflow:hidden;background:radial-gradient(circle at 78% 18%,rgba(33,132,106,.045),transparent 28%),var(--bg)}
+.topbar{display:flex;justify-content:space-between;align-items:center;padding-bottom:25px}.crumb{display:flex;align-items:center;gap:10px;font-size:9px;letter-spacing:.12em;color:#9b9b93}.crumb b{color:#313c3c;font-weight:700}.state{height:31px;padding:0 12px;border-radius:999px;display:flex;align-items:center;gap:7px;background:var(--green-soft);border:1px solid #c9e5da;color:var(--green);font-size:9px;font-weight:750}.state i{width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 0 4px rgba(33,132,106,.10)}
+.content{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(330px,.72fr);gap:46px;flex:1;min-height:0}
+.hero{display:flex;flex-direction:column;min-height:0;padding:35px 0 16px;position:relative}.hero-kicker{display:flex;align-items:center;gap:12px;color:#788381;font-size:9px;font-weight:700;letter-spacing:.16em}.hero-kicker:before{content:"";width:35px;height:1px;background:var(--green)}.hero h1{font-family:Georgia,"Microsoft YaHei UI",serif;font-size:clamp(58px,5.2vw,82px);font-weight:500;line-height:1.08;letter-spacing:-.06em;margin:28px 0 0;max-width:680px}.hero h1 em{font-style:normal;color:var(--green)}.hero p{margin:24px 0 0;max-width:550px;color:#697473;font-size:12px;line-height:1.9}.cta-band{margin-top:auto;background:var(--ink);color:#fff;border-radius:16px;min-height:104px;padding:20px 25px;display:flex;align-items:center;justify-content:space-between;gap:24px;box-shadow:0 18px 40px rgba(23,33,38,.14);position:relative;overflow:hidden}.cta-band:after{content:"GO";position:absolute;right:110px;top:-35px;font-size:130px;font-weight:800;line-height:1;color:rgba(255,255,255,.025)}.cta-copy{position:relative;z-index:1}.cta-copy span{display:block;color:#7e9691;font-size:8px;letter-spacing:.15em;font-weight:700}.cta-copy strong{display:block;margin-top:7px;font-family:Georgia,"Microsoft YaHei UI",serif;font-size:22px;font-weight:500}.cta-button{position:relative;z-index:1;height:48px;min-width:168px;padding:0 18px;border-radius:11px;background:#8ee0c2;color:#10231e;font-size:11px;font-weight:750;display:flex;align-items:center;justify-content:center;gap:11px;box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}.cta-button svg{width:16px;height:16px}
+.sequence{display:grid;grid-template-columns:repeat(4,1fr);margin-top:28px;border-top:1px solid var(--line);padding-top:14px}.step{position:relative;color:#8c928f}.step:before{content:"";position:absolute;top:-17px;left:0;width:5px;height:5px;border-radius:50%;background:var(--green)}.step b{display:block;font-size:9px;color:#52605d}.step span{display:block;margin-top:5px;font-family:"Cascadia Mono",Consolas,monospace;font-size:7px;letter-spacing:.08em}
+.rail{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--line);padding-left:40px}.rail-head{display:flex;align-items:flex-start;justify-content:space-between}.rail h2{margin:0;font-family:Georgia,"Microsoft YaHei UI",serif;font-size:22px;font-weight:500}.rail-head p{margin:7px 0 0;color:#999c96;font-size:8px}.rail-count{font-family:"Cascadia Mono",Consolas,monospace;font-size:8px;color:#7a8682;border:1px solid var(--line);border-radius:999px;padding:5px 8px}.services{margin-top:35px}.service{padding:18px 2px;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr auto;gap:12px;align-items:start}.service strong{display:block;font-size:10px;color:#354240}.service span{display:block;margin-top:5px;color:#929895;font-size:8px}.service b{font-size:8px;color:var(--green);display:flex;align-items:center;gap:6px}.service b:before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor}.service:last-child{border-bottom:1px solid var(--line)}
+.auto{margin-top:auto;padding:18px;border-radius:14px;background:#eef1eb;border:1px solid #dce1d9;display:flex;justify-content:space-between;align-items:center}.auto strong{display:block;font-size:9px;color:#43514d}.auto span{display:block;margin-top:5px;color:#8c9792;font-size:8px}.switch{width:36px;height:20px;border-radius:20px;background:var(--green);position:relative}.switch:after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#fff}
+.foot{display:flex;justify-content:space-between;padding-top:18px;color:#a2a39d;font-size:8px}.foot .left{display:flex;align-items:center;gap:6px}.foot .left:before{content:"";width:5px;height:5px;border-radius:50%;background:var(--green)}
+.proto{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:4px;padding:5px;border-radius:10px;background:#172126;color:#fff;box-shadow:0 14px 30px rgba(0,0,0,.2);font-size:9px}.proto span{padding:7px 8px;color:#859894}.proto button{padding:0 10px;border-radius:6px;background:transparent;color:#9aacaa}.proto button.active{background:#f0ede4;color:#172126}.chrome-off .proto{display:none}
+@media(max-width:1180px){.app{grid-template-columns:190px minmax(0,1fr)}.main{padding:24px 26px 18px}.content{gap:30px;grid-template-columns:minmax(0,1.45fr) minmax(300px,.72fr)}.rail{padding-left:28px}.hero h1{font-size:58px}}
+</style>
+</head>
+<body class="chrome-off">
+<div class="app">
+<aside class="sidebar">
+<div class="brand"><div class="brand-mark">G</div><div class="brand-copy"><strong>GAME UI</strong><span>Studio</span></div></div>
+<nav class="nav">
+<div class="nav-label">工作区</div>
+<button class="nav-item active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 10.5 12 4l8 6.5V20H4z"/><path d="M9.5 20v-5.5h5V20"/></svg>控制台</button>
+<button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m12 3 1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6L12 3Z"/></svg>AI 创作台<span class="dot"></span></button>
+<button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h5"/></svg>ComfyUI</button>
+<div class="nav-label" style="margin-top:19px">工具</div>
+<button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 5h14v14H5z"/><path d="m8 9 2 2-2 2M12 13h4"/></svg>运行日志</button>
+<button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><rect x="5" y="7" width="14" height="12" rx="2"/></svg>集成与客户端</button>
+</nav>
+<div class="side-foot"><button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>设置</button><div class="version"><span>LOCAL BUILD</span><span>0.2.0</span></div></div>
+</aside>
+<main class="main">
+<header class="topbar"><div class="crumb"><b>STUDIO</b><span>/</span><span>HOME</span></div><div class="state"><i></i>环境已就绪</div></header>
+<div class="content">
+<section class="hero">
+<div class="hero-kicker">AUTO START COMPLETE · 18S</div>
+<h1>一切已就绪，<br><em>开始创作。</em></h1>
+<p>ComfyUI 和三个模型后端均可用。启动器已在后台完成全部准备，直接进入创作台即可。</p>
+<div class="sequence"><div class="step"><b>核心服务</b><span>COMFYUI</span></div><div class="step"><b>模型后端</b><span>MODELS</span></div><div class="step"><b>创作台</b><span>WORKBENCH</span></div><div class="step"><b>准备完成</b><span>READY</span></div></div>
+<div class="cta-band"><div class="cta-copy"><span>NEXT STEP</span><strong>进入 AI 创作台</strong></div><button class="cta-button">开始工作<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M5 12h13M14 7l5 5-5 5"/></svg></button></div>
+</section>
+<aside class="rail">
+<div class="rail-head"><div><h2>运行环境</h2><p>本机服务状态</p></div><span class="rail-count">4 / 4</span></div>
+<div class="services">
+<div class="service"><div><strong>ComfyUI</strong><span>127.0.0.1:8188</span></div><b>已连接</b></div>
+<div class="service"><div><strong>Qwen-Image 2.1</strong><span>整屏、组件与布局</span></div><b>就绪</b></div>
+<div class="service"><div><strong>MOSS-Image</strong><span>文字渲染与布局</span></div><b>就绪</b></div>
+<div class="service"><div><strong>BiRefNet</strong><span>透明背景抠图</span></div><b>就绪</b></div>
+</div>
+<div class="auto"><div><strong>下次自动准备</strong><span>无需手动启动</span></div><div class="switch"></div></div>
+</aside>
+</div>
+<footer class="foot"><span class="left">本地优先 · 作品不会上传</span><span>Game UI Studio · Local Host</span></footer>
+</main>
+</div>
+<div class="proto"><span>方案 B</span><button class="active">已就绪</button><button>启动中</button><button>失败</button></div>
+</body>
+</html>

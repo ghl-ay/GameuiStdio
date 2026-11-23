@@ -1,0 +1,34 @@
+version: 1
+# Run on one GPU queue only. Do not start parallel ComfyUI batches.
+defaults:
+  steps: 25
+  seed: 4217
+  megapixels: 1.0
+
+assets:
+  # 1. Hero page is approved before this batch is started.
+  # 2. Remaining pages use text-free bases; overlay labels with compose_pages.py.
+  - name: beast-codex-base
+    mode: moss
+    prompt_file: prompts/pages/beast-codex-base.md
+    output: assets/pages/beast-codex-v1-base.png
+    aspect: "16:9"
+
+  - name: battle-hud-base
+    mode: moss
+    prompt_file: prompts/pages/battle-hud-base.md
+    output: assets/pages/battle-hud-v1-base.png
+    aspect: "16:9"
+
+  # 3. Generate component masters only. Derive hover/pressed/disabled/loading
+  # and reward states with deterministic local code.
+  - name: primary-button-master
+    mode: component
+    prompt_file: prompts/components/primary-button.md
+    output: assets/components/source/primary-button-master-magenta.png
+    aspect: "2:1"
+
+  - name: primary-button-cutout
+    mode: cutout
+    image: assets/components/source/primary-button-master-magenta.png
+    output: assets/components/primary-button-master.png

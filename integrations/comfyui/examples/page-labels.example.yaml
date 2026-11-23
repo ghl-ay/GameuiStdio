@@ -1,0 +1,27 @@
+schema_version: 1
+contact_sheet: logs/pages-contact-sheet.png
+defaults:
+  color: "#F3EBDD"
+  stroke_width: 2
+  stroke_color: "#111A19"
+  font_size: 28
+  line_spacing: 1.18
+  align: left
+  valign: middle
+  preview_size: [1280, 720]
+pages:
+  - id: home
+    base: assets/pages/home-v1-base.png
+    output: assets/pages/home-v1.png
+    preview: logs/home-1280x720.png
+    texts:
+      - text: "灵兽录"
+        box: [120, 80, 760, 100]
+        font_size: 64
+        weight: bold
+        align: center
+      - text: "入秘境"
+        box: [700, 860, 420, 96]
+        font_size: 34
+        weight: bold
+        align: center

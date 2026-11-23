@@ -1,0 +1,42 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+.cursor/
+
+# Game UI Studio build output
+studio/dist/
+studio/**/bin/
+studio/**/obj/
+studio/**/.next/
+studio/node_modules/
+studio/**/node_modules/
+.vs/
+studio/web/dist/
+studio/web/*.tsbuildinfo
+studio/web/vite.config.js
+studio/web/vite.config.d.ts
+
+# 本地运行产生的生成结果与预览图
+output/
+
+# 本地调试日志与编辑器临时计划
+logs/
+.zcode/
+
+# 打包发布产物：启动器与其解包目录，由 build_host.ps1 重新生成
+GameUIStudio.exe
+GameUIStudio-runtime/
+GameUIStudio-Host/
+
+# 发布暂存目录
+.pub/
+
+# 本地改二进制前的备份
+.backup-runtime-*/
+
+# 临时诊断工具
+托盘诊断.exe
+
+# Installer bootstrap downloaded during packaging
+studio/installer/MicrosoftEdgeWebview2Setup.exe

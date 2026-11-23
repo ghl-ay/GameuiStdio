@@ -1,0 +1,19 @@
+<Window x:Class="GameUIStudio.Host.StudioWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Game UI Studio · AI 创作台" Height="900" Width="1520" MinHeight="720" MinWidth="1120"
+        WindowStartupLocation="CenterOwner" Background="#0D1110"
+        Icon="Assets/app.ico"
+        Loaded="Window_Loaded" Closing="Window_Closing">
+    <Grid Background="#0D1110">
+        <wv2:WebView2 x:Name="StudioWebView" DefaultBackgroundColor="#0D1110"/>
+        <Grid x:Name="LoadingOverlay" Background="#0D1110">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock Text="GAME UI STUDIO" Foreground="#D7B36B" FontFamily="Consolas" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="LoadingText" Text="正在启动独立创作台…" Foreground="#C9D7CE" FontFamily="Microsoft YaHei UI" FontSize="18" Margin="0,12,0,0" HorizontalAlignment="Center"/>
+                <TextBlock Text="创作台使用本地 API 与 ComfyUI 服务" Foreground="#6E7B72" FontSize="11" Margin="0,7,0,0" HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>
