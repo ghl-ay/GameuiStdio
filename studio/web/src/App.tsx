@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import type {
   GenerationRequest,
@@ -50,6 +50,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [queueOpen, setQueueOpen] = useState(true);
   const [focusAssetRequest, setFocusAssetRequest] = useState<{ assetId: string; token: number }>();
+  const topProjectIdRef = useRef<string | undefined>(undefined);
 
   const selectAsset = useCallback((asset: StudioAsset, focus = false) => {
     setActiveAsset(asset);
@@ -80,6 +81,7 @@ export default function App() {
         }
         setProjects(nextProjects);
         setActiveProject(nextProjects[0]);
+        topProjectIdRef.current = nextProjects[0]?.id;
       } catch (error) {
         if (!cancelled) setNotice(error instanceof Error ? error.message : "无法连接本地创作服务");
       } finally {
@@ -90,6 +92,40 @@ export default function App() {
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    async function syncProjects() {
+      try {
+        const projectList = await api.projects();
+        if (cancelled || projectList.length === 0) return;
+        const previousTopId = topProjectIdRef.current;
+        const nextTop = projectList[0];
+        topProjectIdRef.current = nextTop.id;
+        setProjects(projectList);
+        setActiveProject((current) => {
+          if (!current) return nextTop;
+          const refreshed = projectList.find((project) => project.id === current.id);
+          // Follow newly active projects only when the user was already on the latest one.
+          if (previousTopId === current.id && nextTop.id !== current.id) return nextTop;
+          return refreshed ?? nextTop;
+        });
+      } catch {
+        // A transient project sync failure must not replace the current workspace.
+      }
+    }
+    const timer = window.setInterval(syncProjects, 3000);
+    const syncWhenVisible = () => {
+      if (document.visibilityState === "visible") void syncProjects();
+    };
+    window.addEventListener("focus", syncWhenVisible);
+    document.addEventListener("visibilitychange", syncWhenVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", syncWhenVisible);
+      document.removeEventListener("visibilitychange", syncWhenVisible);
+    };
+  }, []);
   useEffect(() => {
     if (!activeProject) return;
     let cancelled = false;

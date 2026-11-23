@@ -20,6 +20,9 @@ const VERSION = process.env.GAME_UI_STUDIO_MCP_VERSION ?? "0.3.0";
 const DEFAULT_API_URL = "http://127.0.0.1:8191";
 const STUDIO_HOME = process.env.GAME_UI_STUDIO_HOME ?? join(homedir(), ".game-ui-studio");
 const RUNTIME_PATH = join(STUDIO_HOME, "workbench", "runtime.json");
+const LOCAL_APP_DATA = process.env.LOCALAPPDATA?.trim();
+const DATA_DIR = process.env.GAMEUI_DATA_DIR?.trim()
+  || (LOCAL_APP_DATA ? join(LOCAL_APP_DATA, "GameUIStudio") : "");
 
 function normalizeBaseUrl(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
@@ -28,13 +31,35 @@ function normalizeBaseUrl(value: string): string {
   return `${url.protocol}//${url.host}`;
 }
 
+function configuredRuntimePath(): string | null {
+  if (!DATA_DIR) return null;
+  try {
+    const config = JSON.parse(readFileSync(join(DATA_DIR, "config.json"), "utf8")) as {
+      OutputDirectory?: string;
+      outputDirectory?: string;
+    };
+    const workbench = (config.OutputDirectory ?? config.outputDirectory ?? "").trim();
+    return workbench ? join(resolve(workbench), "runtime.json") : null;
+  } catch {
+    return null;
+  }
+}
+
 function resolveApiBase(): string {
   const configured = process.env.GAME_UI_STUDIO_API_URL?.trim();
   if (configured) return normalizeBaseUrl(configured);
-  try {
-    const runtime = JSON.parse(readFileSync(RUNTIME_PATH, "utf8")) as { url?: string };
-    if (runtime.url) return normalizeBaseUrl(runtime.url);
-  } catch { /* fall through to default */ }
+
+  // A custom workbench output directory writes runtime.json there, while the
+  // default bridge home can still contain an older runtime file.
+  const candidates = [configuredRuntimePath(), RUNTIME_PATH].filter((path): path is string => Boolean(path));
+  for (const runtimePath of new Set(candidates)) {
+    try {
+      const runtime = JSON.parse(readFileSync(runtimePath, "utf8")) as { url?: string };
+      if (runtime.url) return normalizeBaseUrl(runtime.url);
+    } catch {
+      // Try the next known runtime location.
+    }
+  }
   return DEFAULT_API_URL;
 }
 

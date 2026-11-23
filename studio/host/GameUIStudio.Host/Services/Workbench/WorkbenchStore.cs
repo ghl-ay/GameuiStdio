@@ -138,6 +138,7 @@ public sealed class WorkbenchStore
         {
             _state.Assets.RemoveAll(item => item.Id == asset.Id);
             _state.Assets.Add(asset);
+            TouchProjectUnsafe(asset.ProjectId);
             SaveUnsafe();
             return ToDto(asset);
         }
@@ -242,6 +243,7 @@ public sealed class WorkbenchStore
             var index = _state.Jobs.FindIndex(item => item.Id == job.Id);
             if (index >= 0) _state.Jobs[index] = CloneJob(job);
             else _state.Jobs.Add(CloneJob(job));
+            TouchProjectUnsafe(job.ProjectId);
             SaveUnsafe();
         }
     }
@@ -376,6 +378,12 @@ public sealed class WorkbenchStore
             CreatedAt = time,
             UpdatedAt = time,
         };
+    }
+
+    private void TouchProjectUnsafe(string projectId)
+    {
+        var project = _state.Projects.FirstOrDefault(item => item.Id == projectId);
+        if (project is not null) project.UpdatedAt = Now();
     }
 
     private static StudioProject Clone(StudioProject source) => new()

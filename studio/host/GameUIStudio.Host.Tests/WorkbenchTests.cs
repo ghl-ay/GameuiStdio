@@ -49,6 +49,46 @@ public sealed class WorkbenchStoreTests
     }
 
     [Fact]
+    public async Task AssetAndJobActivityMoveProjectToTop()
+    {
+        using var temp = new TempDirectory();
+        var store = new WorkbenchStore(temp.Path);
+        store.Initialize();
+        var first = store.ListProjects().Single();
+
+        await Task.Delay(20);
+        var second = store.CreateProject("second");
+        Assert.Equal(second.Id, store.ListProjects()[0].Id);
+
+        await Task.Delay(20);
+        var file = Path.Combine(temp.Path, "activity.png");
+        File.WriteAllBytes(file, new byte[] { 1 });
+        store.AddAsset(new StudioAssetRecord
+        {
+            Id = WorkbenchStore.NewId("ast"),
+            ProjectId = first.Id,
+            Name = "activity",
+            FileName = "activity.png",
+            FilePath = file,
+            FileSize = 1,
+            CreatedAt = WorkbenchStore.Now(),
+        });
+        Assert.Equal(first.Id, store.ListProjects()[0].Id);
+
+        await Task.Delay(20);
+        store.UpsertJob(new StudioJob
+        {
+            Id = WorkbenchStore.NewId("job"),
+            ProjectId = second.Id,
+            Tool = "generate",
+            Status = "queued",
+            Label = "activity",
+            CreatedAt = WorkbenchStore.Now(),
+        });
+        Assert.Equal(second.Id, store.ListProjects()[0].Id);
+    }
+
+    [Fact]
     public void DeleteAssetMarksTrashedAndPurgeRemovesFile()
     {
         using var temp = new TempDirectory();
