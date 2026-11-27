@@ -167,12 +167,12 @@ export default function App() {
         const jobList = await api.jobs(activeProject.id);
         if (disposed) return;
         setJobs(jobList);
-        const succeeded = jobList.filter((job) => job.status === "succeeded").flatMap((job) => job.result?.assets || []);
-        if (succeeded.length) {
+        const succeededJobs = jobList.filter((job) => job.status === "succeeded" && (job.result?.assets?.length ?? 0) > 0);
+        if (succeededJobs.length) {
           const assetList = await api.assets(activeProject.id);
           if (disposed) return;
           setAssets(assetList);
-          const newestId = succeeded[succeeded.length - 1]?.id;
+          const newestId = succeededJobs[succeededJobs.length - 1]?.result?.assets?.[0]?.id;
           const newest = assetList.find((asset) => asset.id === newestId);
           if (newest) setActiveAsset(newest);
         }
@@ -227,6 +227,11 @@ export default function App() {
     setJobs((current) => [job, ...current]);
     setNotice(`已提交：${job.label}`);
     setQueueOpen(true);
+  }, []);
+
+  const handleAssetUpdated = useCallback((updated: StudioAsset) => {
+    setAssets((current) => current.map((item) => item.id === updated.id ? updated : item));
+    setActiveAsset((current) => current?.id === updated.id ? updated : current);
   }, []);
 
   const deleteAsset = useCallback(async (asset: StudioAsset) => {
@@ -394,6 +399,7 @@ export default function App() {
                   onGenerate={generate}
                   onUploadReference={uploadReference}
                   onRunTool={runTool}
+                  onAssetUpdated={handleAssetUpdated}
                   onOpenTool={continueWithTool}
                   onDeleteAsset={deleteAsset}
                   onSelectAsset={(asset) => selectAsset(asset, false)}

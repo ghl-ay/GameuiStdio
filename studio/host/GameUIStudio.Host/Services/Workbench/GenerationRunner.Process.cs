@@ -248,6 +248,189 @@ public sealed partial class GenerationRunner
         "--force",
     };
 
+    public static List<string> BuildMossLayoutArguments(
+        UiKitBlueprint blueprint,
+        UiKitPlan plan,
+        string layoutJsonPath,
+        string outputPath,
+        string host,
+        int seed,
+        int steps)
+    {
+        var args = new List<string>
+        {
+            "moss-layout",
+            "--host", host,
+            "--prompt", plan.GlobalPrompt,
+            "--layout-file", layoutJsonPath,
+            "--output", outputPath,
+            "--width", blueprint.Width.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "--height", blueprint.Height.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "--seed", seed.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "--steps", Math.Clamp(steps, 10, 60).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "--timeout", "1200",
+            "--force",
+        };
+        if (!string.IsNullOrWhiteSpace(plan.NegativePrompt))
+        {
+            args.Add("--negative");
+            args.Add(plan.NegativePrompt);
+        }
+        return args;
+    }
+
+    public static List<string> BuildUiKitReferenceQwenEditArguments(
+        UiKitBlueprint blueprint,
+        UiKitPlan plan,
+        string referencePath,
+        string outputPath,
+        string host,
+        int seed,
+        int steps)
+    {
+        var slotSummary = string.Join("; ", blueprint.Slots.Select(slot =>
+            $"{slot.Label}: {plan.SlotDescriptions.GetValueOrDefault(slot.SlotId, slot.RoleHint)}"));
+        var prompt =
+            $"Use the provided reference UI image strictly for palette, surface materials, border craftsmanship, and rendering style. " +
+            $"{plan.GlobalPrompt} Generate a complete separated component kit sheet arranged neatly in non-overlapping regions: {slotSummary}";
+        var args = new List<string>
+        {
+            "qwen21-edit",
+            "--host", host,
+            "--image", referencePath,
+            "--prompt", prompt,
+            "--output", outputPath,
+            "--megapixels", "1.5",
+            "--seed", seed.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "--steps", Math.Clamp(steps, 10, 60).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "--cache-device", "cpu",
+            "--cache-dtype", "int8",
+            "--timeout", "1200",
+            "--force",
+        };
+        if (!string.IsNullOrWhiteSpace(plan.NegativePrompt))
+        {
+            args.Add("--negative");
+            args.Add(plan.NegativePrompt);
+        }
+        return args;
+    }
+
+    public static List<string> BuildSingleSlotGenerationArguments(
+        string slotPrompt,
+        string negativePrompt,
+        string aspect,
+        string outputPath,
+        string host,
+        int seed,
+        bool useQwen)
+    {
+        var args = new List<string>
+        {
+            useQwen ? "qwen21" : "moss",
+            "--host", host,
+            "--prompt", slotPrompt,
+            "--output", outputPath,
+            "--aspect", string.IsNullOrWhiteSpace(aspect) ? "1:1" : aspect,
+            "--megapixels", "1.0",
+            "--seed", seed.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "--steps", "25",
+            "--timeout", "1200",
+            "--force",
+        };
+        if (useQwen)
+        {
+            args.Add("--raw-prompt");
+            args.Add("--cache-device");
+            args.Add("cpu");
+            args.Add("--cache-dtype");
+            args.Add("int8");
+        }
+        else
+        {
+            args.Add("--intent");
+            args.Add("none");
+        }
+        if (!string.IsNullOrWhiteSpace(negativePrompt))
+        {
+            args.Add("--negative");
+            args.Add(negativePrompt);
+        }
+        return args;
+    }
+
+    public static List<string> BuildSingleSlotRefineArguments(
+        string preparedInputPath,
+        string refinePrompt,
+        string negativePrompt,
+        string outputPath,
+        string host,
+        bool useMossEdit)
+    {
+        var args = new List<string>
+        {
+            useMossEdit ? "moss-edit" : "qwen21-edit",
+            "--host", host,
+            "--image", preparedInputPath,
+            "--prompt", refinePrompt,
+            "--output", outputPath,
+            "--megapixels", "1.0",
+            "--steps", useMossEdit ? "30" : "25",
+            "--seed", "42",
+            "--timeout", "1200",
+            "--force",
+        };
+        if (!useMossEdit)
+        {
+            args.Add("--cache-device");
+            args.Add("cpu");
+            args.Add("--cache-dtype");
+            args.Add("int8");
+        }
+        if (!string.IsNullOrWhiteSpace(negativePrompt))
+        {
+            args.Add("--negative");
+            args.Add(negativePrompt);
+        }
+        return args;
+    }
+
+    public static List<string> BuildUiKitFallbackQwenArguments(
+        UiKitBlueprint blueprint,
+        UiKitPlan plan,
+        string outputPath,
+        string host,
+        int seed,
+        int steps)
+    {
+        var megapixels = Math.Clamp((blueprint.Width * blueprint.Height) / 1_000_000.0, 1.0, 2.0);
+        var slotSummary = string.Join("; ", blueprint.Slots.Select(slot =>
+            $"{slot.Label}: {plan.SlotDescriptions.GetValueOrDefault(slot.SlotId, slot.RoleHint)}"));
+        var prompt = $"{plan.GlobalPrompt} Arranged neatly in separated non-overlapping grid regions: {slotSummary}";
+        var args = new List<string>
+        {
+            "qwen21",
+            "--host", host,
+            "--prompt", prompt,
+            "--output", outputPath,
+            "--aspect", blueprint.Aspect,
+            "--megapixels", megapixels.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
+            "--seed", seed.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "--steps", Math.Clamp(steps, 10, 60).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "--raw-prompt",
+            "--cache-device", "cpu",
+            "--cache-dtype", "int8",
+            "--timeout", "1200",
+            "--force",
+        };
+        if (!string.IsNullOrWhiteSpace(plan.NegativePrompt))
+        {
+            args.Add("--negative");
+            args.Add(plan.NegativePrompt);
+        }
+        return args;
+    }
+
     private static List<string> BuildInpaintArguments(string inputPath, string maskPath, string prompt, string negative, string outputPath, string host, double cfg = 1.0) => new()
     {
         "qwen21-inpaint",

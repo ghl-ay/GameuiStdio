@@ -46,6 +46,7 @@ export function kindLabel(kind: string) {
     crop: "裁切",
     upload: "上传",
     component: "组件",
+    uikit: "UI 套件",
   };
   return labels[kind] || kind;
 }

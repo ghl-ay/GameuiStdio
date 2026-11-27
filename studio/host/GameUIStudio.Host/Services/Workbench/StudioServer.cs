@@ -144,6 +144,7 @@ public sealed class StudioServer : IAsyncDisposable
         });
 
         app.MapGet("/api/templates", () => Results.Ok(StudioTemplatesCatalog.All));
+        app.MapGet("/api/uikit/presets", () => Results.Ok(UiKitBlueprintCatalog.Summaries));
         app.MapGet("/api/projects", () => Results.Ok(_store.ListProjects()));
         app.MapPost("/api/projects", (CreateProjectRequest request) =>
         {
@@ -172,6 +173,61 @@ public sealed class StudioServer : IAsyncDisposable
                 contentType: asset.MimeType,
                 fileDownloadName: asset.FileName,
                 enableRangeProcessing: true);
+        });
+        app.MapGet("/api/assets/{id}/kit.zip", (string id) =>
+        {
+            var asset = _store.GetAssetRecord(id);
+            if (asset is null || string.IsNullOrWhiteSpace(asset.Id)
+                || asset.Id.Contains('/') || asset.Id.Contains('\\') || asset.Id.Contains(".."))
+            {
+                return Results.NotFound(new { error = "套件资产不存在。" });
+            }
+
+            var zipPath = Path.Combine(_store.GetAssetDirectory(asset.ProjectId), $"{asset.Id}_kit.zip");
+            if (!File.Exists(zipPath))
+                return Results.NotFound(new { error = "套件打包 ZIP 不存在。" });
+
+            var downloadName = asset.Metadata.TryGetValue("kitZipFileName", out var rawName)
+                && rawName is not null
+                && !string.IsNullOrWhiteSpace(rawName.ToString())
+                ? Path.GetFileName(rawName.ToString()!)
+                : $"{asset.Id}_kit.zip";
+            return Results.File(zipPath, contentType: "application/zip", fileDownloadName: downloadName);
+        });
+        app.MapPatch("/api/assets/{id}/nine-slice", async (string id, NineSliceMargins margins, CancellationToken ct) =>
+        {
+            var existing = _store.GetAssetRecord(id);
+            if (existing is null)
+                return Results.NotFound(new { error = "资产不存在。" });
+
+            var maxW = existing.Width ?? 4096;
+            var maxH = existing.Height ?? 4096;
+            if (margins.Left < 0 || margins.Top < 0 || margins.Right < 0 || margins.Bottom < 0
+                || margins.Left + margins.Right >= maxW
+                || margins.Top + margins.Bottom >= maxH)
+            {
+                return Results.BadRequest(new { error = "九宫格切线超出图片尺寸范围。" });
+            }
+
+            var updated = _store.UpdateAsset(id, rec =>
+            {
+                rec.Metadata["nineSlice"] = new
+                {
+                    left = margins.Left,
+                    top = margins.Top,
+                    right = margins.Right,
+                    bottom = margins.Bottom,
+                };
+            });
+
+            if (existing.Metadata.TryGetValue("kitSheetId", out var sheetRaw) && sheetRaw is not null)
+            {
+                var sheetId = sheetRaw is JsonElement je ? je.GetString() : sheetRaw.ToString();
+                if (!string.IsNullOrWhiteSpace(sheetId))
+                    await _runner.RefreshKitZipManifestAsync(sheetId, ct);
+            }
+
+            return updated is null ? Results.NotFound(new { error = "资产不存在。" }) : Results.Ok(updated);
         });
         app.MapPost("/api/assets/{id}/restore", (string id) =>
         {

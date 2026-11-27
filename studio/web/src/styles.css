@@ -351,7 +351,29 @@ img { display: block; max-width: 100%; }
 .asset-mini-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-top: 18px; }
 .asset-detail { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 22px; padding: 4px 20px 20px; }
 .asset-detail-image { min-height: 410px; display: flex; align-items: center; justify-content: center; border-radius: 15px; background: var(--canvas-image); border: 1px solid var(--line-soft); padding: 16px; }
-.asset-detail-image img { max-width: 100%; max-height: 520px; object-fit: contain; }
+.asset-detail-image img { display: block; max-width: 100%; max-height: 520px; object-fit: contain; }
+.detail-slice-stage { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
+.slice-guide-h { position: absolute; left: 0; right: 0; border-top: 1.5px dashed rgba(98, 224, 212, 0.92); pointer-events: none; box-shadow: 0 0 4px rgba(0, 0, 0, 0.7); }
+.slice-guide-v { position: absolute; top: 0; bottom: 0; border-left: 1.5px dashed rgba(98, 224, 212, 0.92); pointer-events: none; box-shadow: 0 0 4px rgba(0, 0, 0, 0.7); }
+.palette-swatches { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: wrap; }
+.palette-swatches i { width: 13px; height: 13px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.22); display: inline-block; }
+.nine-slice-block { padding: 10px 11px; border-radius: 10px; background: rgba(255,255,255,0.02); border: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 8px; }
+.nine-slice-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 9px; color: var(--muted-2); }
+.nine-slice-panel { display: flex; flex-direction: column; gap: 9px; }
+.nine-slice-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 10px; }
+.nine-slice-inputs label { display: flex; flex-direction: column; gap: 2px; font-size: 8.5px; color: var(--muted); }
+.nine-slice-inputs input[type="range"] { width: 100%; accent-color: var(--accent); }
+.nine-slice-preview-bar { display: flex; align-items: center; gap: 5px; font-size: 8.5px; color: var(--muted-2); }
+.nine-slice-preview-bar button { padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line-soft); background: transparent; color: var(--muted); font-size: 8.5px; }
+.nine-slice-preview-bar button.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.nine-slice-stage { display: flex; align-items: center; justify-content: center; padding: 10px; border-radius: 8px; background: repeating-conic-gradient(rgba(255,255,255,0.04) 0% 25%, transparent 0% 50%) 50% / 14px 14px; min-height: 92px; overflow: hidden; }
+.nine-slice-sample { box-sizing: border-box; flex: none; }
+.nine-slice-sample.is-btn { width: 210px; height: 50px; }
+.nine-slice-sample.is-panel { width: 200px; height: 112px; }
+.nine-slice-sample.is-tall { width: 112px; height: 150px; }
+.nine-slice-actions { display: flex; align-items: center; gap: 8px; }
+.nine-slice-actions .btn { min-height: 30px; font-size: 9.5px; padding: 0 11px; }
+.nine-slice-actions small { color: var(--teal); font-size: 8.5px; }
 .asset-detail-side { display: flex; flex-direction: column; gap: 16px; padding: 14px 2px; }
 .detail-badge { align-self: flex-start; padding: 5px 9px; border-radius: 7px; background: var(--gold-soft); color: var(--gold); font-size: 8px; }
 .asset-detail-side dl { margin: 0; display: flex; flex-direction: column; gap: 9px; }
@@ -994,6 +1016,9 @@ html[data-theme="light"] .dock-minimize { background: rgba(31, 42, 61, 0.04); bo
 .dock-input-row { display: flex; align-items: stretch; gap: 10px; }
 .dock-input-row textarea { flex: 1; min-height: 66px; max-height: 130px; resize: vertical; padding: 12px 4px 8px 2px; border: 0; background: transparent; color: var(--text); outline: none; font-size: 14.5px; line-height: 1.65; }
 .dock-input-row textarea::placeholder { color: var(--placeholder); font-size: 14px; }
+.dock-kit-summary { display: flex; align-items: baseline; gap: 6px; padding: 3px 6px 6px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-kit-summary span { color: var(--accent); font-weight: 600; flex: none; }
+.dock-kit-summary small { color: var(--muted-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 .dock-chips-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 2px 2px; }
 .dock-chips-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
 .dock-chips-right { display: flex; align-items: center; gap: 8px; flex: none; }

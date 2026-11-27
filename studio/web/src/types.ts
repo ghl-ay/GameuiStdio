@@ -73,7 +73,7 @@ export interface HealthResponse {
 
 export interface GenerationRequest {
   projectId: string;
-  mode: "page" | "component" | "panel" | "character" | "qwen21" | "qwen21-edit" | "reference" | "layout";
+  mode: "page" | "component" | "panel" | "character" | "qwen21" | "qwen21-edit" | "reference" | "layout" | "ui-kit";
   model: "auto" | "qwen21" | "moss";
   prompt: string;
   negativePrompt?: string;
@@ -83,7 +83,17 @@ export interface GenerationRequest {
   seed: number;
   steps: number;
   allowText?: boolean;
+  kitPreset?: string;
   inputAssetIds: string[];
+}
+
+export interface UiKitPresetSummary {
+  id: string;
+  name: string;
+  description: string;
+  aspect: string;
+  slotCount: number;
+  slotLabels: string[];
 }
 
 export type ComponentKind =
@@ -110,7 +120,7 @@ export interface ComponentBox {
 
 export interface ToolRunRequest {
   projectId: string;
-  tool: "cutout" | "upscale" | "restyle" | "text-edit" | "local-edit" | "crop" | "outpaint" | "decompose";
+  tool: "cutout" | "upscale" | "restyle" | "text-edit" | "local-edit" | "crop" | "outpaint" | "decompose" | "kit-refine" | "kit-reroll" | "kit-states";
   assetId: string;
   prompt?: string;
   scale?: number;
@@ -120,6 +130,13 @@ export interface ToolRunRequest {
   boxes?: ComponentBox[];
   /** decompose：ai = Qwen 重绘后抠图（默认）；quick = 直接裁切抠图 */
   method?: "ai" | "quick";
+}
+
+export interface NineSliceMargins {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
 
 export interface StudioTemplate {

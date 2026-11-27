@@ -1,9 +1,26 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 
 namespace GameUIStudio.Host.Services.Workbench;
+
+public sealed record UiKitReferenceStyle(
+    IReadOnlyList<string> PaletteHex,
+    IReadOnlyList<string> AccentHues,
+    string ToneDescription,
+    UiKitBackdrop RecommendedBackdrop,
+    string StylePromptCue);
+
+public sealed record NineSliceMargins(int Left, int Top, int Right, int Bottom);
+
+public sealed record ButtonStatesResult(
+    string NormalPath,
+    string HoverPath,
+    string PressedPath,
+    string DisabledPath,
+    string StripPath);
 
 public static class WorkbenchImageTools
 {
@@ -378,6 +395,959 @@ public static class WorkbenchImageTools
             graphics.DrawImage(source, sourceRect);
             output.Save(outputPath, ImageFormat.Png);
         }, cancellationToken);
+    }
+
+    public static Task<(int CropWidth, int CropHeight)> CropNormalizedBboxAsync(
+        string sourcePath,
+        int[] bbox,
+        int marginPx,
+        string outputPath,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (bbox.Length < 4)
+            throw new ArgumentException("bbox must contain 4 coordinates [y0, x0, y1, x1].", nameof(bbox));
+
+        using var raw = new Bitmap(sourcePath);
+        using var bitmap = NormalizeBitmap(raw, raw.Width, raw.Height);
+
+        var x0 = Math.Clamp((int)Math.Floor(bbox[1] / 1000.0 * bitmap.Width) - marginPx, 0, Math.Max(0, bitmap.Width - 1));
+        var y0 = Math.Clamp((int)Math.Floor(bbox[0] / 1000.0 * bitmap.Height) - marginPx, 0, Math.Max(0, bitmap.Height - 1));
+        var x1 = Math.Clamp((int)Math.Ceiling(bbox[3] / 1000.0 * bitmap.Width) + marginPx, x0 + 1, bitmap.Width);
+        var y1 = Math.Clamp((int)Math.Ceiling(bbox[2] / 1000.0 * bitmap.Height) + marginPx, y0 + 1, bitmap.Height);
+
+        var cropRect = new Rectangle(x0, y0, Math.Max(1, x1 - x0), Math.Max(1, y1 - y0));
+        using var output = new Bitmap(cropRect.Width, cropRect.Height, PixelFormat.Format32bppArgb);
+        using (var graphics = Graphics.FromImage(output))
+        {
+            graphics.CompositingMode = CompositingMode.SourceCopy;
+            graphics.DrawImage(bitmap, new Rectangle(0, 0, cropRect.Width, cropRect.Height), cropRect, GraphicsUnit.Pixel);
+        }
+
+        EnsureParentDirectory(outputPath);
+        output.Save(outputPath, ImageFormat.Png);
+        return Task.FromResult((output.Width, output.Height));
+    }
+
+    public static Task<(int Width, int Height, double ForegroundRatio, bool UsedChromaFallback)> RefineSlotCutoutAsync(
+        string slotCropPath,
+        string? birefnetCutoutPath,
+        UiKitBackdrop backdrop,
+        string outputPath,
+        int paddingPx = 4,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var rawSource = new Bitmap(slotCropPath);
+        using var sourceCrop = NormalizeBitmap(rawSource, rawSource.Width, rawSource.Height);
+        var bgColor = SampleOuterBackdropColor(sourceCrop, backdrop);
+
+        var hasBirefnet = !string.IsNullOrWhiteSpace(birefnetCutoutPath) && File.Exists(birefnetCutoutPath);
+        Bitmap working;
+        var usedFallback = !hasBirefnet;
+
+        if (hasBirefnet)
+        {
+            using var rawCutout = new Bitmap(birefnetCutoutPath!);
+            working = NormalizeBitmap(rawCutout, rawCutout.Width, rawCutout.Height);
+            var ratio = MeasureForegroundRatio(working);
+            if (ratio < 0.015)
+            {
+                working.Dispose();
+                working = NormalizeBitmap(sourceCrop, sourceCrop.Width, sourceCrop.Height);
+                ApplyBorderFloodFillCutout(working, bgColor);
+                usedFallback = true;
+            }
+            else
+            {
+                if (working.Width == sourceCrop.Width && working.Height == sourceCrop.Height)
+                    RestoreEnclosedInteriorHoles(working, sourceCrop, bgColor);
+                CleanNeutralBackdropFringe(working, bgColor);
+            }
+        }
+        else
+        {
+            working = NormalizeBitmap(sourceCrop, sourceCrop.Width, sourceCrop.Height);
+            ApplyBorderFloodFillCutout(working, bgColor);
+        }
+
+        using (working)
+        {
+            var finalRatio = MeasureForegroundRatio(working);
+            using var trimmed = TrimAlphaWithPadding(working, paddingPx);
+            EnsureParentDirectory(outputPath);
+            trimmed.Save(outputPath, ImageFormat.Png);
+            return Task.FromResult((trimmed.Width, trimmed.Height, finalRatio, usedFallback));
+        }
+    }
+
+    public static Task ComposeTransparentKitSheetAsync(
+        int width,
+        int height,
+        IReadOnlyList<(string ImagePath, int[] Bbox)> items,
+        string outputPath,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var sheet = new Bitmap(Math.Max(16, width), Math.Max(16, height), PixelFormat.Format32bppArgb);
+        using (var graphics = Graphics.FromImage(sheet))
+        {
+            graphics.Clear(Color.Transparent);
+            graphics.CompositingMode = CompositingMode.SourceOver;
+            graphics.CompositingQuality = CompositingQuality.HighQuality;
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.SmoothingMode = SmoothingMode.HighQuality;
+            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            foreach (var (imagePath, bbox) in items)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!File.Exists(imagePath) || bbox.Length < 4)
+                    continue;
+
+                using var raw = new Bitmap(imagePath);
+                using var component = NormalizeBitmap(raw, raw.Width, raw.Height);
+
+                var tx = bbox[1] / 1000.0 * width;
+                var ty = bbox[0] / 1000.0 * height;
+                var tw = Math.Max(4.0, (bbox[3] - bbox[1]) / 1000.0 * width);
+                var th = Math.Max(4.0, (bbox[2] - bbox[0]) / 1000.0 * height);
+
+                var scale = Math.Min(tw / component.Width, th / component.Height);
+                var drawW = Math.Max(1f, (float)(component.Width * scale));
+                var drawH = Math.Max(1f, (float)(component.Height * scale));
+                var drawX = (float)(tx + (tw - drawW) / 2.0);
+                var drawY = (float)(ty + (th - drawH) / 2.0);
+
+                graphics.DrawImage(component, drawX, drawY, drawW, drawH);
+            }
+        }
+
+        EnsureParentDirectory(outputPath);
+        sheet.Save(outputPath, ImageFormat.Png);
+        return Task.CompletedTask;
+    }
+
+    public static UiKitReferenceStyle ExtractUiStyleProfile(string sourcePath)
+    {
+        using var image = Image.FromFile(sourcePath);
+        var scale = Math.Min(1d, 256d / Math.Max(1, Math.Max(image.Width, image.Height)));
+        var width = Math.Max(1, (int)Math.Round(image.Width * scale));
+        var height = Math.Max(1, (int)Math.Round(image.Height * scale));
+        using var bitmap = NormalizeBitmap(image, width, height);
+        var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var buckets = new Dictionary<int, int[]>();
+        var accentBuckets = new Dictionary<int, int[]>();
+        var hueWeights = new double[12];
+        double luminanceSum = 0;
+        double luminanceSquares = 0;
+        double saturationSum = 0;
+        var sampleCount = 0;
+        try
+        {
+            var stride = Math.Abs(data.Stride);
+            var pixels = new byte[stride * height];
+            Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
+            for (var y = 0; y < height; y++)
+            {
+                for (var x = 0; x < width; x++)
+                {
+                    var offset = y * stride + x * 4;
+                    if (pixels[offset + 3] < 32)
+                        continue;
+
+                    var b = pixels[offset] / 255d;
+                    var g = pixels[offset + 1] / 255d;
+                    var r = pixels[offset + 2] / 255d;
+                    var max = Math.Max(r, Math.Max(g, b));
+                    var min = Math.Min(r, Math.Min(g, b));
+                    var delta = max - min;
+                    var luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                    var saturation = max <= 0 ? 0 : delta / max;
+                    luminanceSum += luminance;
+                    luminanceSquares += luminance * luminance;
+                    saturationSum += saturation;
+                    sampleCount++;
+
+                    if (max > 0.035)
+                    {
+                        var key = ((pixels[offset + 2] >> 4) << 8) | ((pixels[offset + 1] >> 4) << 4) | (pixels[offset] >> 4);
+                        var bucket = Bucket(buckets, key);
+                        bucket[0] += pixels[offset + 2];
+                        bucket[1] += pixels[offset + 1];
+                        bucket[2] += pixels[offset];
+                        bucket[3]++;
+                        if (saturation > 0.22 && max > 0.16)
+                        {
+                            var accent = Bucket(accentBuckets, key);
+                            accent[0] += pixels[offset + 2];
+                            accent[1] += pixels[offset + 1];
+                            accent[2] += pixels[offset];
+                            accent[3]++;
+                            var hue = HueBucket(r, g, b, max, delta);
+                            if (hue >= 0) hueWeights[hue] += saturation * (0.25 + luminance);
+                        }
+                    }
+                }
+            }
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+
+        if (sampleCount == 0)
+        {
+            return new UiKitReferenceStyle(
+                PaletteHex: new[] { "#2E3545", "#D4A84B", "#F2EAD8" },
+                AccentHues: Array.Empty<string>(),
+                ToneDescription: "balanced contrast",
+                RecommendedBackdrop: UiKitBackdrop.LightNeutral,
+                StylePromptCue: "Match the reference image's unified material language, crisp highlights, and cohesive game UI palette");
+        }
+
+        var colors = new List<Color>();
+        AddAccentColors(colors, accentBuckets, 4);
+        AddPaletteColors(colors, buckets, 6);
+        if (colors.Count == 0) colors.Add(Color.FromArgb(46, 53, 69));
+        var paletteHex = colors.Take(6).Select(color => $"#{color.R:X2}{color.G:X2}{color.B:X2}").ToList();
+        var accentNames = Enumerable.Range(0, hueWeights.Length)
+            .OrderByDescending(index => hueWeights[index])
+            .Where(index => hueWeights[index] > 0.01)
+            .Select(HueName)
+            .Where(name => !string.Equals(name, "magenta", StringComparison.OrdinalIgnoreCase))
+            .Distinct()
+            .Take(3)
+            .ToList();
+
+        var averageLuminance = luminanceSum / sampleCount;
+        var contrast = Math.Sqrt(Math.Max(0, luminanceSquares / sampleCount - averageLuminance * averageLuminance));
+        var averageSaturation = saturationSum / sampleCount;
+
+        var tone = averageLuminance < 0.28 ? "deep low-key value palette"
+            : averageLuminance < 0.56 ? "rich balanced value palette"
+            : "bright luminous light-toned value palette";
+        tone += contrast > 0.16 ? ", crisp high contrast"
+            : contrast > 0.08 ? ", clean sculpted contrast"
+            : ", soft harmonious contrast";
+        tone += averageSaturation > 0.34 ? ", vibrant saturated accents" : averageSaturation < 0.16 ? ", restrained muted finish" : "";
+
+        var recommendedBackdrop = averageLuminance < 0.62 ? UiKitBackdrop.LightNeutral : UiKitBackdrop.DarkNeutral;
+        var accentCue = accentNames.Count > 0 ? $" with {string.Join(" and ", accentNames)} accent trims" : "";
+        var stylePromptCue =
+            $"Strictly match the reference UI palette ({string.Join(", ", paletteHex)}) and {tone}{accentCue}, preserving cohesive surface finish, border bevels, and lighting direction";
+
+        return new UiKitReferenceStyle(paletteHex, accentNames, tone, recommendedBackdrop, stylePromptCue);
+    }
+
+    public static Task PrepareImageOnNeutralBackdropAsync(
+        string transparentPngPath,
+        UiKitBackdrop backdrop,
+        int targetLongEdge,
+        string outputPath,
+        CancellationToken cancellationToken)
+    {
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var raw = new Bitmap(transparentPngPath);
+            using var source = NormalizeBitmap(raw, raw.Width, raw.Height);
+
+            var edge = Math.Clamp(targetLongEdge, 256, 1536);
+            var ratio = source.Width / (double)Math.Max(1, source.Height);
+            int canvasW, canvasH;
+            if (ratio >= 1.0)
+            {
+                canvasW = edge;
+                canvasH = Math.Max(256, (int)Math.Round(edge / ratio / 16.0) * 16);
+            }
+            else
+            {
+                canvasH = edge;
+                canvasW = Math.Max(256, (int)Math.Round(edge * ratio / 16.0) * 16);
+            }
+
+            var fillColor = backdrop == UiKitBackdrop.DarkNeutral
+                ? Color.FromArgb(255, 24, 26, 32)
+                : Color.FromArgb(255, 245, 245, 245);
+
+            using var canvas = new Bitmap(canvasW, canvasH, PixelFormat.Format32bppArgb);
+            using (var graphics = Graphics.FromImage(canvas))
+            {
+                graphics.Clear(fillColor);
+                graphics.CompositingMode = CompositingMode.SourceOver;
+                graphics.CompositingQuality = CompositingQuality.HighQuality;
+                graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                graphics.SmoothingMode = SmoothingMode.HighQuality;
+
+                var availW = canvasW * 0.78;
+                var availH = canvasH * 0.78;
+                var scale = Math.Min(availW / Math.Max(1, source.Width), availH / Math.Max(1, source.Height));
+                var drawW = Math.Max(1f, (float)(source.Width * scale));
+                var drawH = Math.Max(1f, (float)(source.Height * scale));
+                var drawX = (float)((canvasW - drawW) / 2.0);
+                var drawY = (float)((canvasH - drawH) / 2.0);
+                graphics.DrawImage(source, drawX, drawY, drawW, drawH);
+            }
+
+            EnsureParentDirectory(outputPath);
+            canvas.Save(outputPath, ImageFormat.Png);
+        }, cancellationToken);
+    }
+
+    public static bool IsNineSliceSlot(string? slotId)
+    {
+        if (string.IsNullOrWhiteSpace(slotId)) return false;
+        var lower = slotId.ToLowerInvariant();
+        return lower.Contains("panel", StringComparison.Ordinal)
+            || lower.Contains("card", StringComparison.Ordinal)
+            || lower.Contains("btn", StringComparison.Ordinal)
+            || lower.Contains("bar", StringComparison.Ordinal)
+            || lower.Contains("pill", StringComparison.Ordinal)
+            || lower.Contains("header", StringComparison.Ordinal)
+            || lower.Contains("tracker", StringComparison.Ordinal)
+            || lower.Contains("tag", StringComparison.Ordinal)
+            || lower.Contains("banner", StringComparison.Ordinal)
+            || lower.Contains("switch", StringComparison.Ordinal);
+    }
+
+    public static NineSliceMargins EstimateNineSlice(string pngPath, string? slotId = null)
+    {
+        using var raw = new Bitmap(pngPath);
+        using var bitmap = NormalizeBitmap(raw, raw.Width, raw.Height);
+        var w = bitmap.Width;
+        var h = bitmap.Height;
+        if (w <= 16 || h <= 16)
+        {
+            var mW = Math.Max(1, w / 4);
+            var mH = Math.Max(1, h / 4);
+            return new NineSliceMargins(mW, mH, mW, mH);
+        }
+
+        var rect = new Rectangle(0, 0, w, h);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var minX = w;
+        var minY = h;
+        var maxX = -1;
+        var maxY = -1;
+
+        var leftCut = 0;
+        var rightCut = 0;
+        var topCut = 0;
+        var bottomCut = 0;
+
+        try
+        {
+            var bytes = new byte[data.Stride * h];
+            Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+            for (var y = 0; y < h; y++)
+            {
+                var row = y * data.Stride;
+                for (var x = 0; x < w; x++)
+                {
+                    if (bytes[row + x * 4 + 3] <= 8) continue;
+                    if (x < minX) minX = x;
+                    if (y < minY) minY = y;
+                    if (x > maxX) maxX = x;
+                    if (y > maxY) maxY = y;
+                }
+            }
+
+            if (maxX <= minX + 4 || maxY <= minY + 4)
+                return new NineSliceMargins(Math.Max(6, w / 5), Math.Max(6, h / 5), Math.Max(6, w / 5), Math.Max(6, h / 5));
+
+            var contentW = maxX - minX + 1;
+            var contentH = maxY - minY + 1;
+            var midX = minX + contentW / 2;
+            var midY = minY + contentH / 2;
+            var midIdx = midY * data.Stride + midX * 4;
+            var centerColor = Color.FromArgb(255, bytes[midIdx + 2], bytes[midIdx + 1], bytes[midIdx]);
+
+            var lower = (slotId ?? "").ToLowerInvariant();
+            var isCompact = lower.Contains("btn", StringComparison.Ordinal)
+                || lower.Contains("pill", StringComparison.Ordinal)
+                || lower.Contains("bar", StringComparison.Ordinal)
+                || lower.Contains("tag", StringComparison.Ordinal)
+                || lower.Contains("switch", StringComparison.Ordinal);
+
+            var defaultXRatio = isCompact ? 0.24 : 0.16;
+            var defaultYRatio = isCompact ? 0.30 : 0.18;
+
+            int ScanX(int start, int step, int limit)
+            {
+                for (var offset = 0; offset < limit; offset++)
+                {
+                    var x = start + offset * step;
+                    var idx = midY * data.Stride + x * 4;
+                    if (bytes[idx + 3] > 220 && RgbDistance(bytes[idx + 2], bytes[idx + 1], bytes[idx], centerColor) < 18.0 && offset >= 6)
+                        return offset + 6;
+                }
+                return (int)Math.Round(contentW * defaultXRatio);
+            }
+
+            int ScanY(int start, int step, int limit)
+            {
+                for (var offset = 0; offset < limit; offset++)
+                {
+                    var y = start + offset * step;
+                    var idx = y * data.Stride + midX * 4;
+                    if (bytes[idx + 3] > 220 && RgbDistance(bytes[idx + 2], bytes[idx + 1], bytes[idx], centerColor) < 18.0 && offset >= 6)
+                        return offset + 6;
+                }
+                return (int)Math.Round(contentH * defaultYRatio);
+            }
+
+            var xLimit = Math.Max(8, (int)Math.Round(contentW * 0.38));
+            var yLimit = Math.Max(8, (int)Math.Round(contentH * 0.38));
+            leftCut = minX + ScanX(minX, 1, xLimit);
+            rightCut = (w - 1 - maxX) + ScanX(maxX, -1, xLimit);
+            topCut = minY + ScanY(minY, 1, yLimit);
+            bottomCut = (h - 1 - maxY) + ScanY(maxY, -1, yLimit);
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+
+        var maxSideW = Math.Max(6, (w - 8) / 2);
+        var maxSideH = Math.Max(6, (h - 8) / 2);
+        var minMarginW = Math.Min(6, maxSideW);
+        var minMarginH = Math.Min(6, maxSideH);
+
+        return new NineSliceMargins(
+            Left: Math.Clamp(leftCut, minMarginW, maxSideW),
+            Top: Math.Clamp(topCut, minMarginH, maxSideH),
+            Right: Math.Clamp(rightCut, minMarginW, maxSideW),
+            Bottom: Math.Clamp(bottomCut, minMarginH, maxSideH));
+    }
+
+    public static Task<ButtonStatesResult> GenerateButtonStatesAsync(
+        string sourcePngPath,
+        string outputDir,
+        string basePrefix,
+        CancellationToken cancellationToken)
+    {
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(outputDir);
+            var safePrefix = string.IsNullOrWhiteSpace(basePrefix) ? "button" : basePrefix.Trim();
+            var normalPath = Path.Combine(outputDir, $"{safePrefix}_normal.png");
+            var hoverPath = Path.Combine(outputDir, $"{safePrefix}_hover.png");
+            var pressedPath = Path.Combine(outputDir, $"{safePrefix}_pressed.png");
+            var disabledPath = Path.Combine(outputDir, $"{safePrefix}_disabled.png");
+            var stripPath = Path.Combine(outputDir, $"{safePrefix}_states_strip.png");
+
+            using var raw = new Bitmap(sourcePngPath);
+            using var normal = NormalizeBitmap(raw, raw.Width, raw.Height);
+            normal.Save(normalPath, ImageFormat.Png);
+
+            using var hover = TransformButtonState(normal, mode: "hover");
+            hover.Save(hoverPath, ImageFormat.Png);
+
+            using var pressed = TransformButtonState(normal, mode: "pressed");
+            pressed.Save(pressedPath, ImageFormat.Png);
+
+            using var disabled = TransformButtonState(normal, mode: "disabled");
+            disabled.Save(disabledPath, ImageFormat.Png);
+
+            const int gap = 16;
+            var stripWidth = normal.Width * 4 + gap * 3;
+            using var strip = new Bitmap(stripWidth, normal.Height, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(strip))
+            {
+                g.Clear(Color.Transparent);
+                g.CompositingMode = CompositingMode.SourceOver;
+                g.DrawImage(normal, 0, 0, normal.Width, normal.Height);
+                g.DrawImage(hover, normal.Width + gap, 0, normal.Width, normal.Height);
+                g.DrawImage(pressed, (normal.Width + gap) * 2, 0, normal.Width, normal.Height);
+                g.DrawImage(disabled, (normal.Width + gap) * 3, 0, normal.Width, normal.Height);
+            }
+            strip.Save(stripPath, ImageFormat.Png);
+
+            return new ButtonStatesResult(normalPath, hoverPath, pressedPath, disabledPath, stripPath);
+        }, cancellationToken);
+    }
+
+    private static Bitmap TransformButtonState(Bitmap source, string mode)
+    {
+        var w = source.Width;
+        var h = source.Height;
+        var target = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        var rect = new Rectangle(0, 0, w, h);
+        var sData = source.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var tData = target.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var sBytes = new byte[sData.Stride * h];
+            var tBytes = new byte[tData.Stride * h];
+            Marshal.Copy(sData.Scan0, sBytes, 0, sBytes.Length);
+
+            var shiftY = mode == "pressed" && h > 8 ? 2 : 0;
+            for (var y = 0; y < h; y++)
+            {
+                var srcY = y - shiftY;
+                var tRow = y * tData.Stride;
+                if (srcY < 0 || srcY >= h) continue;
+
+                var sRow = srcY * sData.Stride;
+                var topGlow = Math.Max(0.0, 1.0 - srcY / Math.Max(1.0, h * 0.65)) * 10.0;
+                for (var x = 0; x < w; x++)
+                {
+                    var sIdx = sRow + x * 4;
+                    var tIdx = tRow + x * 4;
+                    var a = sBytes[sIdx + 3];
+                    if (a == 0) continue;
+
+                    double b = sBytes[sIdx];
+                    double g = sBytes[sIdx + 1];
+                    double r = sBytes[sIdx + 2];
+
+                    if (mode == "hover")
+                    {
+                        var luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                        r = r * 1.12 + (r - luma) * 0.12 + topGlow;
+                        g = g * 1.12 + (g - luma) * 0.12 + topGlow;
+                        b = b * 1.12 + (b - luma) * 0.12 + topGlow;
+                    }
+                    else if (mode == "pressed")
+                    {
+                        r = (r - 128.0) * 1.06 + 128.0 * 0.86;
+                        g = (g - 128.0) * 1.06 + 128.0 * 0.86;
+                        b = (b - 128.0) * 1.06 + 128.0 * 0.86;
+                    }
+                    else if (mode == "disabled")
+                    {
+                        var luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                        r = (r * 0.15 + luma * 0.85) * 0.92 + 12.0;
+                        g = (g * 0.15 + luma * 0.85) * 0.92 + 12.0;
+                        b = (b * 0.15 + luma * 0.85) * 0.92 + 12.0;
+                        a = (byte)Math.Clamp((int)Math.Round(a * 0.78), 0, 255);
+                    }
+
+                    tBytes[tIdx] = (byte)Math.Clamp((int)Math.Round(b), 0, 255);
+                    tBytes[tIdx + 1] = (byte)Math.Clamp((int)Math.Round(g), 0, 255);
+                    tBytes[tIdx + 2] = (byte)Math.Clamp((int)Math.Round(r), 0, 255);
+                    tBytes[tIdx + 3] = a;
+                }
+            }
+
+            Marshal.Copy(tBytes, 0, tData.Scan0, tBytes.Length);
+        }
+        finally
+        {
+            source.UnlockBits(sData);
+            target.UnlockBits(tData);
+        }
+        return target;
+    }
+
+    public static Task BuildKitZipAsync(
+        string sheetPath,
+        IReadOnlyList<(string SlotId, string FilePath)> components,
+        string manifestJson,
+        string zipOutputPath,
+        CancellationToken cancellationToken,
+        IReadOnlyList<(string EntryPath, string FilePath)>? extraEntries = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureParentDirectory(zipOutputPath);
+        if (File.Exists(zipOutputPath))
+            File.Delete(zipOutputPath);
+
+        using var archive = ZipFile.Open(zipOutputPath, ZipArchiveMode.Create);
+        if (File.Exists(sheetPath))
+            archive.CreateEntryFromFile(sheetPath, "ui-kit-sheet.png", CompressionLevel.Optimal);
+
+        foreach (var (slotId, filePath) in components)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!File.Exists(filePath))
+                continue;
+            archive.CreateEntryFromFile(filePath, $"components/{slotId}.png", CompressionLevel.Optimal);
+        }
+
+        if (extraEntries is not null)
+        {
+            foreach (var (entryPath, filePath) in extraEntries)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(entryPath) || entryPath.Contains("..", StringComparison.Ordinal) || !File.Exists(filePath))
+                    continue;
+                archive.CreateEntryFromFile(filePath, entryPath.Replace('\\', '/'), CompressionLevel.Optimal);
+            }
+        }
+
+        var manifestEntry = archive.CreateEntry("kit-manifest.json", CompressionLevel.Optimal);
+        using (var writer = new StreamWriter(manifestEntry.Open()))
+        {
+            writer.Write(manifestJson);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static void EnsureParentDirectory(string path)
+    {
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrWhiteSpace(dir))
+            Directory.CreateDirectory(dir);
+    }
+
+    private static double MeasureForegroundRatio(Bitmap bitmap)
+    {
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var bytes = new byte[data.Stride * bitmap.Height];
+            Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+            long foreground = 0;
+            for (var y = 0; y < bitmap.Height; y++)
+            {
+                var rowOffset = y * data.Stride;
+                for (var x = 0; x < bitmap.Width; x++)
+                {
+                    if (bytes[rowOffset + x * 4 + 3] > 24)
+                        foreground++;
+                }
+            }
+
+            var total = (double)bitmap.Width * bitmap.Height;
+            return total > 0 ? foreground / total : 0;
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+    }
+
+    private static Color SampleOuterBackdropColor(Bitmap bitmap, UiKitBackdrop expected)
+    {
+        var fallback = expected == UiKitBackdrop.DarkNeutral
+            ? Color.FromArgb(255, 24, 26, 32)
+            : Color.FromArgb(255, 245, 245, 245);
+
+        if (bitmap.Width < 4 || bitmap.Height < 4)
+            return fallback;
+
+        var rs = new List<byte>();
+        var gs = new List<byte>();
+        var bs = new List<byte>();
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var bytes = new byte[data.Stride * bitmap.Height];
+            Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+            void Collect(int x, int y)
+            {
+                var idx = y * data.Stride + x * 4;
+                if (bytes[idx + 3] < 200) return;
+                bs.Add(bytes[idx]);
+                gs.Add(bytes[idx + 1]);
+                rs.Add(bytes[idx + 2]);
+            }
+
+            var border = Math.Min(3, Math.Min(bitmap.Width, bitmap.Height) / 4);
+            for (var x = 0; x < bitmap.Width; x++)
+            {
+                for (var y = 0; y < border; y++)
+                {
+                    Collect(x, y);
+                    Collect(x, bitmap.Height - 1 - y);
+                }
+            }
+            for (var y = border; y < bitmap.Height - border; y++)
+            {
+                for (var x = 0; x < border; x++)
+                {
+                    Collect(x, y);
+                    Collect(bitmap.Width - 1 - x, y);
+                }
+            }
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+
+        if (rs.Count == 0)
+            return fallback;
+
+        rs.Sort();
+        gs.Sort();
+        bs.Sort();
+        var mid = rs.Count / 2;
+        var median = Color.FromArgb(255, rs[mid], gs[mid], bs[mid]);
+        var lum = (median.R + median.G + median.B) / 3.0;
+        if (expected == UiKitBackdrop.LightNeutral && lum < 155)
+            return fallback;
+        if (expected == UiKitBackdrop.DarkNeutral && lum > 115)
+            return fallback;
+
+        return median;
+    }
+
+    private static double RgbDistance(byte r, byte g, byte b, Color target)
+    {
+        var dr = r - target.R;
+        var dg = g - target.G;
+        var db = b - target.B;
+        return Math.Sqrt(dr * dr + dg * dg + db * db);
+    }
+
+    private static void ApplyBorderFloodFillCutout(Bitmap bitmap, Color bgColor)
+    {
+        var w = bitmap.Width;
+        var h = bitmap.Height;
+        var total = w * h;
+        var cleared = new bool[total];
+        var rect = new Rectangle(0, 0, w, h);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
+        {
+            var bytes = new byte[data.Stride * h];
+            Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+            var queue = new Queue<int>();
+
+            void TrySeed(int x, int y)
+            {
+                var p = y * w + x;
+                if (cleared[p]) return;
+                var idx = y * data.Stride + x * 4;
+                if (RgbDistance(bytes[idx + 2], bytes[idx + 1], bytes[idx], bgColor) <= 44.0)
+                {
+                    cleared[p] = true;
+                    bytes[idx + 3] = 0;
+                    queue.Enqueue(p);
+                }
+            }
+
+            for (var x = 0; x < w; x++)
+            {
+                TrySeed(x, 0);
+                if (h > 1) TrySeed(x, h - 1);
+            }
+            for (var y = 1; y < h - 1; y++)
+            {
+                TrySeed(0, y);
+                if (w > 1) TrySeed(w - 1, y);
+            }
+
+            while (queue.Count > 0)
+            {
+                var p = queue.Dequeue();
+                var px = p % w;
+                var py = p / w;
+                if (px > 0) TrySeed(px - 1, py);
+                if (px + 1 < w) TrySeed(px + 1, py);
+                if (py > 0) TrySeed(px, py - 1);
+                if (py + 1 < h) TrySeed(px, py + 1);
+            }
+
+            for (var y = 0; y < h; y++)
+            {
+                var rowOffset = y * data.Stride;
+                for (var x = 0; x < w; x++)
+                {
+                    var p = y * w + x;
+                    if (cleared[p]) continue;
+                    var touchesCleared = (x > 0 && cleared[p - 1])
+                        || (x + 1 < w && cleared[p + 1])
+                        || (y > 0 && cleared[p - w])
+                        || (y + 1 < h && cleared[p + w]);
+                    if (!touchesCleared) continue;
+
+                    var idx = rowOffset + x * 4;
+                    var dist = RgbDistance(bytes[idx + 2], bytes[idx + 1], bytes[idx], bgColor);
+                    if (dist < 64.0)
+                    {
+                        var keep = Math.Clamp((dist - 40.0) / 24.0, 0.0, 1.0);
+                        bytes[idx + 3] = (byte)Math.Round(bytes[idx + 3] * keep);
+                    }
+                }
+            }
+
+            Marshal.Copy(bytes, 0, data.Scan0, bytes.Length);
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+    }
+
+    private static void RestoreEnclosedInteriorHoles(Bitmap working, Bitmap sourceCrop, Color bgColor)
+    {
+        var w = working.Width;
+        var h = working.Height;
+        var outsideBg = new bool[w * h];
+        var rect = new Rectangle(0, 0, w, h);
+        var wData = working.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        var sData = sourceCrop.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var wBytes = new byte[wData.Stride * h];
+            var sBytes = new byte[sData.Stride * h];
+            Marshal.Copy(wData.Scan0, wBytes, 0, wBytes.Length);
+            Marshal.Copy(sData.Scan0, sBytes, 0, sBytes.Length);
+
+            var queue = new Queue<int>();
+            void TryMarkOutside(int x, int y)
+            {
+                var p = y * w + x;
+                if (outsideBg[p]) return;
+                var idx = y * wData.Stride + x * 4;
+                if (wBytes[idx + 3] <= 40)
+                {
+                    outsideBg[p] = true;
+                    queue.Enqueue(p);
+                }
+            }
+
+            for (var x = 0; x < w; x++)
+            {
+                TryMarkOutside(x, 0);
+                if (h > 1) TryMarkOutside(x, h - 1);
+            }
+            for (var y = 1; y < h - 1; y++)
+            {
+                TryMarkOutside(0, y);
+                if (w > 1) TryMarkOutside(w - 1, y);
+            }
+
+            while (queue.Count > 0)
+            {
+                var p = queue.Dequeue();
+                var px = p % w;
+                var py = p / w;
+                if (px > 0) TryMarkOutside(px - 1, py);
+                if (px + 1 < w) TryMarkOutside(px + 1, py);
+                if (py > 0) TryMarkOutside(px, py - 1);
+                if (py + 1 < h) TryMarkOutside(px, py + 1);
+            }
+
+            for (var y = 0; y < h; y++)
+            {
+                var wRow = y * wData.Stride;
+                var sRow = y * sData.Stride;
+                for (var x = 0; x < w; x++)
+                {
+                    var p = y * w + x;
+                    if (outsideBg[p]) continue;
+
+                    var wIdx = wRow + x * 4;
+                    if (wBytes[wIdx + 3] > 40) continue;
+
+                    var sIdx = sRow + x * 4;
+                    if (sBytes[sIdx + 3] < 200) continue;
+                    var dist = RgbDistance(sBytes[sIdx + 2], sBytes[sIdx + 1], sBytes[sIdx], bgColor);
+                    if (dist > 32.0)
+                    {
+                        wBytes[wIdx] = sBytes[sIdx];
+                        wBytes[wIdx + 1] = sBytes[sIdx + 1];
+                        wBytes[wIdx + 2] = sBytes[sIdx + 2];
+                        wBytes[wIdx + 3] = 255;
+                    }
+                }
+            }
+
+            Marshal.Copy(wBytes, 0, wData.Scan0, wBytes.Length);
+        }
+        finally
+        {
+            working.UnlockBits(wData);
+            sourceCrop.UnlockBits(sData);
+        }
+    }
+
+    private static void CleanNeutralBackdropFringe(Bitmap bitmap, Color bgColor)
+    {
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
+        {
+            var bytes = new byte[data.Stride * bitmap.Height];
+            Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+            for (var y = 0; y < bitmap.Height; y++)
+            {
+                var rowOffset = y * data.Stride;
+                for (var x = 0; x < bitmap.Width; x++)
+                {
+                    var idx = rowOffset + x * 4;
+                    var a = bytes[idx + 3];
+                    if (a == 0 || a >= 245)
+                        continue;
+
+                    var dist = RgbDistance(bytes[idx + 2], bytes[idx + 1], bytes[idx], bgColor);
+                    if (dist <= 22.0)
+                    {
+                        bytes[idx + 3] = (byte)Math.Round(a * (dist / 22.0));
+                    }
+                }
+            }
+
+            Marshal.Copy(bytes, 0, data.Scan0, bytes.Length);
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+    }
+
+    private static Bitmap TrimAlphaWithPadding(Bitmap bitmap, int paddingPx)
+    {
+        var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var minX = bitmap.Width;
+        var minY = bitmap.Height;
+        var maxX = -1;
+        var maxY = -1;
+
+        try
+        {
+            var bytes = new byte[data.Stride * bitmap.Height];
+            Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+            for (var y = 0; y < bitmap.Height; y++)
+            {
+                var rowOffset = y * data.Stride;
+                for (var x = 0; x < bitmap.Width; x++)
+                {
+                    if (bytes[rowOffset + x * 4 + 3] <= 8)
+                        continue;
+                    if (x < minX) minX = x;
+                    if (y < minY) minY = y;
+                    if (x > maxX) maxX = x;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+
+        if (maxX < minX || maxY < minY)
+        {
+            return new Bitmap(bitmap.Width, bitmap.Height, PixelFormat.Format32bppArgb);
+        }
+
+        var x0 = Math.Max(0, minX - paddingPx);
+        var y0 = Math.Max(0, minY - paddingPx);
+        var x1 = Math.Min(bitmap.Width, maxX + 1 + paddingPx);
+        var y1 = Math.Min(bitmap.Height, maxY + 1 + paddingPx);
+        var crop = new Rectangle(x0, y0, Math.Max(1, x1 - x0), Math.Max(1, y1 - y0));
+
+        var trimmed = new Bitmap(crop.Width, crop.Height, PixelFormat.Format32bppArgb);
+        using (var graphics = Graphics.FromImage(trimmed))
+        {
+            graphics.CompositingMode = CompositingMode.SourceCopy;
+            graphics.DrawImage(bitmap, new Rectangle(0, 0, crop.Width, crop.Height), crop, GraphicsUnit.Pixel);
+        }
+
+        return trimmed;
     }
 
     public static Task CompositeAsync(string sourcePath, string patchPath, string outputPath, RegionRect region, CancellationToken cancellationToken)

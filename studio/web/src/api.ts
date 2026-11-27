@@ -1,11 +1,13 @@
 import type {
   GenerationRequest,
   HealthResponse,
+  NineSliceMargins,
   StudioAsset,
   StudioJob,
   StudioProject,
   StudioTemplate,
   ToolRunRequest,
+  UiKitPresetSummary,
 } from "./types";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -27,6 +29,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<HealthResponse>("/api/health"),
   templates: () => request<StudioTemplate[]>("/api/templates"),
+  uiKitPresets: () => request<UiKitPresetSummary[]>("/api/uikit/presets"),
 
   projects: () => request<StudioProject[]>("/api/projects"),
   createProject: (body: { name: string; description?: string; styleNotes?: string }) =>
@@ -36,6 +39,8 @@ export const api = {
 
   assets: (projectId: string, trash = false) =>
     request<StudioAsset[]>(`/api/assets?projectId=${encodeURIComponent(projectId)}${trash ? "&trash=true" : ""}`),
+  updateNineSlice: (id: string, margins: NineSliceMargins) =>
+    request<StudioAsset>(`/api/assets/${encodeURIComponent(id)}/nine-slice`, { method: "PATCH", body: JSON.stringify(margins) }),
   uploadAsset: async (projectId: string, file: File, kind = "reference") => {
     const form = new FormData();
     form.append("projectId", projectId);

@@ -144,6 +144,19 @@ public sealed class WorkbenchStore
         }
     }
 
+    public StudioAssetDto? UpdateAsset(string id, Action<StudioAssetRecord> mutate)
+    {
+        lock (_gate)
+        {
+            var asset = _state.Assets.FirstOrDefault(item => item.Id == id);
+            if (asset is null) return null;
+            mutate(asset);
+            TouchProjectUnsafe(asset.ProjectId);
+            SaveUnsafe();
+            return ToDto(asset);
+        }
+    }
+
     public bool DeleteAsset(string id)
     {
         lock (_gate)

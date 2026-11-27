@@ -72,6 +72,7 @@ Mac 连接 Windows 时可在 `bootstrap_project.py` 追加 `--host http://192.16
 | 目标 | 模式 / 命令 | 默认后端 | 说明 |
 |---|---|---|---|
 | 整屏 UI 视觉稿 | `page` | MOSS-Image | 默认 16:9，无文字防空框后缀；支持 `--allow-text` |
+| UI 套件一键生成 | `ui-kit`（Studio / MCP） | MOSS-Layout + BiRefNet | 4 种布局预设（`core`/`hud`/`shop`/`icons`），支持参考图锁定配色、单件 `kit-refine` / `kit-reroll`、`kit-states` 四态派生与 9-Slice 打包 `kit.zip` |
 | 单按钮/图标/道具 | `component` | MOSS-Image | 默认 1:1，纯洋红背景，单组件居中 |
 | 九宫格弹窗底板 | `panel` | MOSS-Image | 默认 1:1，纯洋红背景，均匀边框、无内框 |
 | 角色设计 / 文本生图 | `qwen21`（Studio `character`） | Qwen 2.1 | 非 UI 请传 `--raw-prompt` 或 `--intent none` |

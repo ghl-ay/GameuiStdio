@@ -8,12 +8,13 @@ public sealed partial class GenerationRunner : IAsyncDisposable
     private static readonly HashSet<string> GenerationModes = new(StringComparer.OrdinalIgnoreCase)
     {
         "page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout",
-        "moss", "moss-layout", "moss-edit",
+        "moss", "moss-layout", "moss-edit", "ui-kit",
     };
 
     private static readonly HashSet<string> ToolModes = new(StringComparer.OrdinalIgnoreCase)
     {
         "cutout", "upscale", "restyle", "text-edit", "local-edit", "crop", "outpaint", "decompose",
+        "kit-refine", "kit-reroll", "kit-states",
     };
 
     private static readonly HashSet<string> ComponentKinds = new(StringComparer.OrdinalIgnoreCase)
@@ -81,6 +82,8 @@ public sealed partial class GenerationRunner : IAsyncDisposable
         var referenceIds = (request.InputAssetIds ?? new List<string>()).Distinct().ToList();
         if (mode is "reference" or "layout" or "qwen21-edit" or "moss-edit" && referenceIds.Count == 0)
             throw new InvalidOperationException("当前模式至少需要一张参考图。");
+        if (mode == "ui-kit" && referenceIds.Count > 1)
+            referenceIds = referenceIds.Take(1).ToList();
         foreach (var id in referenceIds)
         {
             var asset = _store.GetAssetRecord(id);
@@ -94,18 +97,27 @@ public sealed partial class GenerationRunner : IAsyncDisposable
             warnings.Add("当前所选 Qwen 2.1 不支持精确文字渲染，已忽略渲染文字开关；如需带文字 UI 请使用 MOSS-Image 或自动模型。");
         }
 
-        var count = Math.Clamp(request.Count, 1, 4);
+        var kitBlueprint = mode == "ui-kit" ? UiKitBlueprintCatalog.Resolve(request.KitPreset) : null;
+        var count = mode == "ui-kit" ? 1 : Math.Clamp(request.Count, 1, 4);
         var jobs = new List<StudioJob>(count);
         for (var index = 0; index < count; index++)
         {
             var seed = request.Seed < 0 ? -1 : request.Seed + index;
+            var resolvedAspect = kitBlueprint is not null
+                ? kitBlueprint.Aspect
+                : (string.IsNullOrWhiteSpace(request.Aspect) ? "16:9" : request.Aspect);
+            var resolvedMegapixels = kitBlueprint is not null
+                ? (request.Megapixels > 0.25 ? Math.Clamp(request.Megapixels, 1.0, 2.0) : 1.5)
+                : Math.Clamp(request.Megapixels, 0.25, 2.0);
             var job = new StudioJob
             {
                 Id = WorkbenchStore.NewId("job"),
                 ProjectId = request.ProjectId,
                 Tool = "generate",
                 Status = "queued",
-                Label = model == "auto" ? $"{ModeLabel(mode)} · {index + 1}" : $"{ModelLabel(model)} · {ModeLabel(mode)} · {index + 1}",
+                Label = kitBlueprint is not null
+                    ? $"UI 套件 · {kitBlueprint.Name}"
+                    : (model == "auto" ? $"{ModeLabel(mode)} · {index + 1}" : $"{ModelLabel(model)} · {ModeLabel(mode)} · {index + 1}"),
                 Progress = 0,
                 Generation = new GenerationRequest
                 {
@@ -114,12 +126,13 @@ public sealed partial class GenerationRunner : IAsyncDisposable
                     Model = model,
                     Prompt = request.Prompt.Trim(),
                     NegativePrompt = string.IsNullOrWhiteSpace(request.NegativePrompt) ? null : request.NegativePrompt.Trim(),
-                    Aspect = string.IsNullOrWhiteSpace(request.Aspect) ? "16:9" : request.Aspect,
-                    Megapixels = Math.Clamp(request.Megapixels, 0.25, 2.0),
+                    Aspect = resolvedAspect,
+                    Megapixels = resolvedMegapixels,
                     Count = 1,
                     Seed = seed,
                     Steps = Math.Clamp(request.Steps, 4, 80),
                     AllowText = request.AllowText,
+                    KitPreset = kitBlueprint?.Id,
                     InputAssetIds = referenceIds,
                 },
                 Warnings = new List<string>(warnings),
@@ -289,6 +302,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
         "moss" => "文本生图",
         "moss-layout" => "布局排版",
         "moss-edit" => "参考改图",
+        "ui-kit" => "UI 套件",
         _ => mode,
     };
 
@@ -309,6 +323,9 @@ public sealed partial class GenerationRunner : IAsyncDisposable
         "crop" => "裁切",
         "outpaint" => "生成式扩图",
         "decompose" => "组件拆解",
+        "kit-refine" => "单件 1K 精修",
+        "kit-reroll" => "重抽槽位",
+        "kit-states" => "按钮四态",
         _ => tool,
     };
 

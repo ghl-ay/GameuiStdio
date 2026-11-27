@@ -874,3 +874,300 @@ public sealed class SkillUpdatePromptTests
         Assert.Throws<ArgumentException>(() => builder.BuildSkillUpdate("windows-x64", "unknown"));
     }
 }
+
+public sealed class UiKitPipelineTests
+{
+    [Fact]
+    public void AllPresetsHaveNonOverlappingSlotsWithMinimumGapAndDivisibleBy16Dimensions()
+    {
+        Assert.Equal(4, UiKitBlueprintCatalog.All.Count);
+        foreach (var preset in UiKitBlueprintCatalog.All)
+        {
+            Assert.Equal(0, preset.Width % 16);
+            Assert.Equal(0, preset.Height % 16);
+            Assert.NotEmpty(preset.Slots);
+
+            var uniqueIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < preset.Slots.Count; i++)
+            {
+                var a = preset.Slots[i];
+                Assert.True(uniqueIds.Add(a.SlotId), $"Duplicate slotId {a.SlotId} in {preset.Id}");
+                Assert.Equal(4, a.Bbox.Length);
+                Assert.InRange(a.Bbox[0], 0, 1000);
+                Assert.InRange(a.Bbox[1], 0, 1000);
+                Assert.InRange(a.Bbox[2], 0, 1000);
+                Assert.InRange(a.Bbox[3], 0, 1000);
+                Assert.True(a.Bbox[2] > a.Bbox[0] && a.Bbox[3] > a.Bbox[1]);
+                Assert.DoesNotContain("empty center", a.RoleHint, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("#FF00FF", a.RoleHint, StringComparison.OrdinalIgnoreCase);
+
+                for (var j = i + 1; j < preset.Slots.Count; j++)
+                {
+                    var b = preset.Slots[j];
+                    var gapY = Math.Max(b.Bbox[0] - a.Bbox[2], a.Bbox[0] - b.Bbox[2]);
+                    var gapX = Math.Max(b.Bbox[1] - a.Bbox[3], a.Bbox[1] - b.Bbox[3]);
+                    var separation = Math.Max(gapX, gapY);
+                    Assert.True(
+                        separation >= 40,
+                        $"Slots {a.SlotId} and {b.SlotId} in {preset.Id} have separation {separation} < 40");
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void PlannerChoosesNeutralBackdropAndRichGenreArtWithoutSlotBackgroundPollution()
+    {
+        var blueprint = UiKitBlueprintCatalog.Resolve("core");
+        Assert.Equal(UiKitBackdrop.DarkNeutral, UiKitPromptPlanner.ChooseBackdrop("赛博朋克霓虹商店套件"));
+        Assert.Equal(UiKitBackdrop.DarkNeutral, UiKitPromptPlanner.ChooseBackdrop("Frost white ice HUD"));
+        Assert.Equal(UiKitBackdrop.LightNeutral, UiKitPromptPlanner.ChooseBackdrop("挂机修仙小游戏"));
+
+        var xianxiaPlan = UiKitPromptPlanner.BuildLocalPlan("挂机修仙小游戏", blueprint);
+        Assert.Equal(UiKitBackdrop.LightNeutral, xianxiaPlan.Backdrop);
+        Assert.Contains("#F5F5F5", xianxiaPlan.GlobalPrompt);
+        Assert.Contains("Xianxia", xianxiaPlan.GlobalPrompt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("#FF00FF", xianxiaPlan.GlobalPrompt, StringComparison.OrdinalIgnoreCase);
+
+        var forbiddenInSlots = new[] { "#ff00ff", "#00ff00", "#f5f5f5", "#181a20", "magenta", "background", "backdrop" };
+        foreach (var kv in xianxiaPlan.SlotDescriptions)
+        {
+            foreach (var bad in forbiddenInSlots)
+                Assert.DoesNotContain(bad, kv.Value, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var cyberPlan = UiKitPromptPlanner.BuildLocalPlan("赛博朋克霓虹商店", blueprint);
+        Assert.Equal(UiKitBackdrop.DarkNeutral, cyberPlan.Backdrop);
+        Assert.Contains("#181A20", cyberPlan.GlobalPrompt);
+        Assert.Contains("cyberpunk", cyberPlan.GlobalPrompt, StringComparison.OrdinalIgnoreCase);
+        foreach (var kv in cyberPlan.SlotDescriptions)
+        {
+            foreach (var bad in forbiddenInSlots)
+                Assert.DoesNotContain(bad, kv.Value, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task RefineSlotCutoutFloodFillsBorderFallbackAndRestoresEnclosedInteriorHoles()
+    {
+        using var temp = new TempDirectory();
+        var cropPath = Path.Combine(temp.Path, "crop.png");
+        var backdropColor = System.Drawing.Color.FromArgb(255, 245, 245, 245);
+        var frameColor = System.Drawing.Color.FromArgb(255, 212, 168, 75);
+        var innerWoodColor = System.Drawing.Color.FromArgb(255, 52, 38, 30);
+
+        using (var crop = new System.Drawing.Bitmap(120, 80, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+        {
+            using var g = System.Drawing.Graphics.FromImage(crop);
+            g.Clear(backdropColor);
+            using var frameBrush = new System.Drawing.SolidBrush(frameColor);
+            g.FillRectangle(frameBrush, 20, 20, 80, 40);
+            using var woodBrush = new System.Drawing.SolidBrush(innerWoodColor);
+            g.FillRectangle(woodBrush, 28, 26, 64, 28);
+            crop.Save(cropPath, System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        // Empty BiRefNet result should trigger border flood-fill fallback and preserve whole panel
+        var emptyBirefnetPath = Path.Combine(temp.Path, "birefnet-empty.png");
+        using (var empty = new System.Drawing.Bitmap(120, 80, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+        {
+            using var g = System.Drawing.Graphics.FromImage(empty);
+            g.Clear(System.Drawing.Color.Transparent);
+            empty.Save(emptyBirefnetPath, System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        var fallbackOut = Path.Combine(temp.Path, "fallback-out.png");
+        var fallback = await WorkbenchImageTools.RefineSlotCutoutAsync(
+            cropPath, emptyBirefnetPath, UiKitBackdrop.LightNeutral, fallbackOut, paddingPx: 4);
+        Assert.True(fallback.UsedChromaFallback);
+        Assert.InRange(fallback.Width, 84, 92);
+        Assert.InRange(fallback.Height, 44, 52);
+        using (var verifyFallback = new System.Drawing.Bitmap(fallbackOut))
+        {
+            Assert.Equal(0, verifyFallback.GetPixel(0, 0).A);
+            Assert.Equal(255, verifyFallback.GetPixel(fallback.Width / 2, fallback.Height / 2).A);
+        }
+
+        // Simulate BiRefNet mistakenly hollowing out the dark wood inner panel (enclosed center A=0)
+        var hollowedBirefnetPath = Path.Combine(temp.Path, "birefnet-hollowed.png");
+        using (var hollowed = new System.Drawing.Bitmap(120, 80, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+        {
+            using var g = System.Drawing.Graphics.FromImage(hollowed);
+            g.Clear(System.Drawing.Color.Transparent);
+            using var frameBrush = new System.Drawing.SolidBrush(frameColor);
+            g.FillRectangle(frameBrush, 20, 20, 80, 40);
+            using var clearBrush = new System.Drawing.SolidBrush(System.Drawing.Color.Transparent);
+            g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+            g.FillRectangle(clearBrush, 30, 28, 60, 24);
+            hollowed.Save(hollowedBirefnetPath, System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        var repairedOut = Path.Combine(temp.Path, "repaired-out.png");
+        var repaired = await WorkbenchImageTools.RefineSlotCutoutAsync(
+            cropPath, hollowedBirefnetPath, UiKitBackdrop.LightNeutral, repairedOut, paddingPx: 4);
+        Assert.False(repaired.UsedChromaFallback);
+        using (var verifyRepaired = new System.Drawing.Bitmap(repairedOut))
+        {
+            Assert.Equal(0, verifyRepaired.GetPixel(0, 0).A);
+            var centerPixel = verifyRepaired.GetPixel(repaired.Width / 2, repaired.Height / 2);
+            Assert.Equal(255, centerPixel.A);
+            Assert.True(Math.Abs(centerPixel.R - innerWoodColor.R) <= 4);
+        }
+    }
+
+    [Fact]
+    public async Task ComposeTransparentSheetAndBuildZipProduceValidArtifacts()
+    {
+        using var temp = new TempDirectory();
+        var item1 = Path.Combine(temp.Path, "btn.png");
+        var item2 = Path.Combine(temp.Path, "badge.png");
+        foreach (var path in new[] { item1, item2 })
+        {
+            using var bmp = new System.Drawing.Bitmap(64, 32, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using var g = System.Drawing.Graphics.FromImage(bmp);
+            g.Clear(System.Drawing.Color.FromArgb(255, 65, 130, 245));
+            bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        var sheetPath = Path.Combine(temp.Path, "ui-kit-sheet.png");
+        await WorkbenchImageTools.ComposeTransparentKitSheetAsync(
+            1408, 1056,
+            new[]
+            {
+                (item1, new[] { 410, 40, 570, 330 }),
+                (item2, new[] { 410, 700, 570, 960 }),
+            },
+            sheetPath,
+            CancellationToken.None);
+
+        Assert.True(File.Exists(sheetPath));
+        using (var sheet = new System.Drawing.Bitmap(sheetPath))
+        {
+            Assert.Equal(1408, sheet.Width);
+            Assert.Equal(1056, sheet.Height);
+            Assert.Equal(0, sheet.GetPixel(0, 0).A);
+            Assert.Equal(255, sheet.GetPixel(260, 515).A);
+        }
+
+        var zipPath = Path.Combine(temp.Path, "kit.zip");
+        await WorkbenchImageTools.BuildKitZipAsync(
+            sheetPath,
+            new[] { ("primary_btn", item1), ("badge_tag", item2) },
+            "{\"preset\":\"core\"}",
+            zipPath,
+            CancellationToken.None);
+
+        Assert.True(File.Exists(zipPath));
+        using var archive = System.IO.Compression.ZipFile.OpenRead(zipPath);
+        var entryNames = archive.Entries.Select(e => e.FullName).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("ui-kit-sheet.png", entryNames);
+        Assert.Contains("components/primary_btn.png", entryNames);
+        Assert.Contains("components/badge_tag.png", entryNames);
+        Assert.Contains("kit-manifest.json", entryNames);
+    }
+
+    [Fact]
+    public void ExtractUiStyleProfileExtractsPaletteAndLocksReferencePlan()
+    {
+        using var temp = new TempDirectory();
+        var refPath = Path.Combine(temp.Path, "ref-ui.png");
+        using (var bmp = new System.Drawing.Bitmap(120, 80, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+        {
+            using var g = System.Drawing.Graphics.FromImage(bmp);
+            g.Clear(System.Drawing.Color.FromArgb(255, 28, 36, 62));
+            using var gold = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 224, 178, 64));
+            g.FillRectangle(gold, 16, 16, 88, 12);
+            bmp.Save(refPath, System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        var profile = WorkbenchImageTools.ExtractUiStyleProfile(refPath);
+        Assert.NotEmpty(profile.PaletteHex);
+        Assert.Equal(UiKitBackdrop.LightNeutral, profile.RecommendedBackdrop);
+
+        var blueprint = UiKitBlueprintCatalog.Resolve("core");
+        var plan = UiKitPromptPlanner.BuildLocalPlan("奇幻商店界面", blueprint, profile);
+        Assert.Equal("local+reference", plan.PlannerSource);
+        Assert.Contains(profile.PaletteHex[0], plan.GlobalPrompt);
+
+        var forbiddenInSlots = new[] { "#ff00ff", "#00ff00", "#f5f5f5", "#181a20", "magenta", "background", "backdrop" };
+        foreach (var kv in plan.SlotDescriptions)
+        {
+            foreach (var bad in forbiddenInSlots)
+                Assert.DoesNotContain(bad, kv.Value, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task EstimateNineSliceAndButtonStatesAndZipExtraEntriesWorkEndToEnd()
+    {
+        using var temp = new TempDirectory();
+        var btnPath = Path.Combine(temp.Path, "btn.png");
+        using (var bmp = new System.Drawing.Bitmap(160, 64, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+        {
+            using var g = System.Drawing.Graphics.FromImage(bmp);
+            g.Clear(System.Drawing.Color.Transparent);
+            using var border = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 220, 175, 70));
+            g.FillRectangle(border, 8, 8, 144, 48);
+            using var center = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 45, 95, 130));
+            g.FillRectangle(center, 22, 18, 116, 28);
+            bmp.Save(btnPath, System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        Assert.True(WorkbenchImageTools.IsNineSliceSlot("primary_btn"));
+        Assert.False(WorkbenchImageTools.IsNineSliceSlot("icon_1"));
+
+        var margins = WorkbenchImageTools.EstimateNineSlice(btnPath, "primary_btn");
+        Assert.InRange(margins.Left, 6, 76);
+        Assert.InRange(margins.Right, 6, 76);
+        Assert.InRange(margins.Top, 6, 28);
+        Assert.InRange(margins.Bottom, 6, 28);
+        Assert.True(margins.Left + margins.Right <= 152);
+        Assert.True(margins.Top + margins.Bottom <= 56);
+
+        var states = await WorkbenchImageTools.GenerateButtonStatesAsync(
+            btnPath, temp.Path, "primary", CancellationToken.None);
+        Assert.True(File.Exists(states.NormalPath));
+        Assert.True(File.Exists(states.HoverPath));
+        Assert.True(File.Exists(states.PressedPath));
+        Assert.True(File.Exists(states.DisabledPath));
+        Assert.True(File.Exists(states.StripPath));
+
+        using (var normal = new System.Drawing.Bitmap(states.NormalPath))
+        using (var hover = new System.Drawing.Bitmap(states.HoverPath))
+        using (var pressed = new System.Drawing.Bitmap(states.PressedPath))
+        using (var disabled = new System.Drawing.Bitmap(states.DisabledPath))
+        using (var strip = new System.Drawing.Bitmap(states.StripPath))
+        {
+            Assert.Equal(160, hover.Width);
+            Assert.Equal(64, hover.Height);
+            Assert.Equal(160 * 4 + 16 * 3, strip.Width);
+            var nPx = normal.GetPixel(80, 32);
+            var hPx = hover.GetPixel(80, 32);
+            var pPx = pressed.GetPixel(80, 32);
+            var dPx = disabled.GetPixel(80, 32);
+            Assert.True(hPx.R + hPx.G + hPx.B > nPx.R + nPx.G + nPx.B);
+            Assert.True(pPx.R + pPx.G + pPx.B < nPx.R + nPx.G + nPx.B);
+            Assert.InRange(dPx.A, 150, 220);
+        }
+
+        var zipPath = Path.Combine(temp.Path, "kit-with-states.zip");
+        await WorkbenchImageTools.BuildKitZipAsync(
+            btnPath,
+            new[] { ("primary_btn", btnPath) },
+            "{\"preset\":\"core\"}",
+            zipPath,
+            CancellationToken.None,
+            new[]
+            {
+                ("states/primary_btn_hover.png", states.HoverPath),
+                ("states/primary_btn_pressed.png", states.PressedPath),
+                ("states/primary_btn_disabled.png", states.DisabledPath),
+            });
+
+        using var archive = System.IO.Compression.ZipFile.OpenRead(zipPath);
+        var entries = archive.Entries.Select(e => e.FullName).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("states/primary_btn_hover.png", entries);
+        Assert.Contains("states/primary_btn_pressed.png", entries);
+        Assert.Contains("states/primary_btn_disabled.png", entries);
+    }
+}

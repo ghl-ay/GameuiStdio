@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 
 namespace GameUIStudio.Host.Services.Workbench;
 
@@ -22,9 +23,11 @@ public sealed partial class GenerationRunner
 
         try
         {
-            var asset = job.Tool == "generate"
-                ? await ExecuteGenerationAsync(job, cts.Token).ConfigureAwait(false)
-                : await ExecuteToolAsync(job, cts.Token).ConfigureAwait(false);
+            IReadOnlyList<StudioAssetDto> assets = job.Tool == "generate"
+                ? (string.Equals(job.Generation?.Mode, "ui-kit", StringComparison.OrdinalIgnoreCase)
+                    ? await ExecuteUiKitGenerationAsync(job, cts.Token).ConfigureAwait(false)
+                    : new[] { await ExecuteGenerationAsync(job, cts.Token).ConfigureAwait(false) })
+                : new[] { await ExecuteToolAsync(job, cts.Token).ConfigureAwait(false) };
 
             if (cts.IsCancellationRequested)
                 throw new OperationCanceledException(cts.Token);
@@ -38,8 +41,8 @@ public sealed partial class GenerationRunner
                 item.Error = null;
                 item.Result = new JobResult
                 {
-                    Assets = new List<GeneratedAssetRef> { new() { Id = asset.Id, FileUrl = asset.FileUrl } },
-                    Message = "生成完成",
+                    Assets = assets.Select(asset => new GeneratedAssetRef { Id = asset.Id, FileUrl = asset.FileUrl }).ToList(),
+                    Message = assets.Count > 1 ? $"UI 套件生成完成（共 {assets.Count - 1} 个独立组件）" : "生成完成",
                     DurationMs = stopwatch.ElapsedMilliseconds,
                 };
             });
@@ -476,7 +479,783 @@ public sealed partial class GenerationRunner
             }
         }
 
+        if (request.Tool is "kit-refine" or "kit-reroll")
+        {
+            var isRefine = request.Tool == "kit-refine";
+            var backdropHex = ReadMetadataString(source.Metadata, "backdrop") ?? "#F5F5F5";
+            var backdrop = string.Equals(backdropHex, "#181A20", StringComparison.OrdinalIgnoreCase)
+                ? UiKitBackdrop.DarkNeutral
+                : UiKitBackdrop.LightNeutral;
+            var presetId = ReadMetadataString(source.Metadata, "kitPreset") ?? "core";
+            var slotId = ReadMetadataString(source.Metadata, "slotId") ?? "custom_slot";
+            var slotLabel = ReadMetadataString(source.Metadata, "slotLabel") ?? source.Name;
+            var sheetId = ReadMetadataString(source.Metadata, "kitSheetId");
+            var artDirection = ReadMetadataString(source.Metadata, "artDirection");
+            var promptHint = !string.IsNullOrWhiteSpace(request.Prompt)
+                ? request.Prompt.Trim()
+                : ReadMetadataString(source.Metadata, "effectivePrompt")
+                  ?? ReadMetadataString(source.Metadata, "prompt")
+                  ?? slotLabel;
+            var negative = ReadMetadataString(source.Metadata, "negativePrompt")
+                ?? "magenta tint, hollow cutout center, transparent hole inside panel, text, letters, numbers, watermark, cast shadow on background, collage";
+            var stylePalette = ReadMetadataStringArray(source.Metadata, "stylePalette");
+            var bbox = ReadMetadataBbox(source.Metadata, "bbox") ?? new[] { 100, 100, 900, 900 };
+            var blueprint = UiKitBlueprintCatalog.Resolve(presetId);
+
+            HealthResponse? health = null;
+            try { health = await GetHealthAsync(cancellationToken).ConfigureAwait(false); } catch { }
+            var comfyUrl = $"http://127.0.0.1:{config.ComfyUiPort}";
+            var canUseBirefnet = health is null || !health.Ok || health.BirefnetReady;
+            var mossReady = health is null || !health.Ok || health.ReadyBackends.Count == 0
+                || health.ReadyBackends.Contains("moss", StringComparer.OrdinalIgnoreCase);
+            var qwenReady = health is null || !health.Ok || health.ReadyBackends.Count == 0
+                || health.ReadyBackends.Contains("qwen21", StringComparer.OrdinalIgnoreCase);
+
+            var tempRoot = Path.Combine(Path.GetTempPath(), $"gameui-kitslot-{job.Id}");
+            Directory.CreateDirectory(tempRoot);
+            try
+            {
+                var backdropPhrase = backdrop == UiKitBackdrop.DarkNeutral
+                    ? "clean uniform flat dark charcoal (#181A20) studio backdrop, completely unlit flat backdrop, zero cast shadow"
+                    : "clean uniform flat soft off-white (#F5F5F5) studio backdrop, completely unlit flat backdrop, zero cast shadow";
+                var styleLine = string.IsNullOrWhiteSpace(artDirection) ? "" : $"Art direction: {artDirection}. ";
+                var paletteLine = stylePalette.Count > 0 ? $"Palette lock: {string.Join(", ", stylePalette)}. " : "";
+
+                var candidateRawPath = Path.Combine(tempRoot, "candidate-raw.png");
+                if (isRefine)
+                {
+                    var preparedInput = Path.Combine(tempRoot, "prepared-input.png");
+                    _store.UpdateJob(job.Id, item => item.Progress = 8);
+                    await WorkbenchImageTools.PrepareImageOnNeutralBackdropAsync(
+                        source.FilePath, backdrop, 1024, preparedInput, cancellationToken).ConfigureAwait(false);
+
+                    var refinePrompt =
+                        "Refine and upscale this exact game UI component into crisp 1K commercial 2D game production quality. " +
+                        "Strictly keep its overall silhouette, structure, proportions, borders, surface material, and color palette unchanged; enhance bevel crispness, carved details, shading micro-texture, and clean edges. " +
+                        $"{styleLine}{paletteLine}Target component: {promptHint}. Set squarely centered on {backdropPhrase}, solid opaque interior surface, zero text.";
+                    var useMossEdit = !qwenReady && mossReady;
+                    var refineArgs = BuildSingleSlotRefineArguments(
+                        preparedInput, refinePrompt, negative, candidateRawPath, comfyUrl, useMossEdit);
+                    await RunComfyCommandAsync(job.Id, refineArgs, cancellationToken, progress =>
+                        _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(12 + progress * 0.56, 12, 68))).ConfigureAwait(false);
+                }
+                else
+                {
+                    var rerollSeed = Random.Shared.Next(1000, int.MaxValue - 1);
+                    var aspect = ComputeAspectForBbox(blueprint, bbox);
+                    var rerollPrompt =
+                        $"Single isolated solid 2D game UI component centered cleanly with generous margins on {backdropPhrase}. " +
+                        $"{styleLine}{paletteLine}Component specification: {promptHint}. Solid textured interior fill, crisp carved silhouette, zero text, no other widgets.";
+                    var useQwen = !mossReady && qwenReady;
+                    var rerollArgs = BuildSingleSlotGenerationArguments(
+                        rerollPrompt, negative, aspect, candidateRawPath, comfyUrl, rerollSeed, useQwen);
+                    await RunComfyCommandAsync(job.Id, rerollArgs, cancellationToken, progress =>
+                        _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(10 + progress * 0.58, 10, 68))).ConfigureAwait(false);
+                }
+
+                if (!File.Exists(candidateRawPath))
+                    throw new FileNotFoundException("单件处理未生成输出图像。", candidateRawPath);
+
+                string? birefnetOutPath = null;
+                if (canUseBirefnet)
+                {
+                    var cutOut = Path.Combine(tempRoot, "cutout.png");
+                    try
+                    {
+                        await RunComfyCommandAsync(
+                            job.Id,
+                            BuildCutoutArguments(candidateRawPath, cutOut, comfyUrl),
+                            cancellationToken,
+                            progress => _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(68 + progress * 0.22, 68, 90)))
+                            .ConfigureAwait(false);
+                        if (File.Exists(cutOut)) birefnetOutPath = cutOut;
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch { }
+                }
+
+                var finalSlotPath = Path.Combine(
+                    outputDirectory,
+                    $"{DateTime.Now:yyyyMMdd-HHmmss}_{(isRefine ? "refine" : "reroll")}_{Sanitize(slotId)}_{job.Id[^6..]}.png");
+                var refined = await WorkbenchImageTools.RefineSlotCutoutAsync(
+                    candidateRawPath,
+                    birefnetOutPath,
+                    backdrop,
+                    finalSlotPath,
+                    paddingPx: 4,
+                    cancellationToken).ConfigureAwait(false);
+
+                NineSliceMargins? nineSlice = WorkbenchImageTools.IsNineSliceSlot(slotId)
+                    ? WorkbenchImageTools.EstimateNineSlice(finalSlotPath, slotId)
+                    : null;
+
+                var meta = new Dictionary<string, object?>
+                {
+                    ["sourceAssetId"] = source.Id,
+                    ["sourceName"] = source.Name,
+                    ["kitRole"] = "item",
+                    ["kitSheetId"] = sheetId,
+                    ["kitPreset"] = presetId,
+                    ["kitPresetName"] = ReadMetadataString(source.Metadata, "kitPresetName") ?? blueprint.Name,
+                    ["slotId"] = slotId,
+                    ["slotLabel"] = slotLabel,
+                    ["bbox"] = bbox,
+                    ["prompt"] = ReadMetadataString(source.Metadata, "prompt") ?? promptHint,
+                    ["effectivePrompt"] = promptHint,
+                    ["negativePrompt"] = negative,
+                    ["artDirection"] = artDirection,
+                    ["backdrop"] = backdropHex,
+                    ["keyColor"] = backdropHex,
+                    ["plannerSource"] = ReadMetadataString(source.Metadata, "plannerSource") ?? "local",
+                    ["usedChromaFallback"] = refined.UsedChromaFallback,
+                    ["foregroundRatio"] = Math.Round(refined.ForegroundRatio, 4),
+                    ["mode"] = "ui-kit",
+                    ["tool"] = request.Tool,
+                    ["jobId"] = job.Id,
+                };
+                if (stylePalette.Count > 0) meta["stylePalette"] = stylePalette;
+                if (nineSlice is not null)
+                    meta["nineSlice"] = new { left = nineSlice.Left, top = nineSlice.Top, right = nineSlice.Right, bottom = nineSlice.Bottom };
+
+                var resultDto = RegisterAsset(
+                    request.ProjectId,
+                    finalSlotPath,
+                    "component",
+                    $"{slotLabel} · {(isRefine ? "1K精修" : "重抽")} {DateTime.Now:HH:mm}",
+                    meta);
+
+                _store.UpdateJob(job.Id, item => item.Progress = 95);
+                if (!string.IsNullOrWhiteSpace(sheetId))
+                {
+                    await RefreshKitSheetAndZipAsync(sheetId, slotId, resultDto, cancellationToken).ConfigureAwait(false);
+                }
+                return resultDto;
+            }
+            finally
+            {
+                try { Directory.Delete(tempRoot, recursive: true); } catch { }
+            }
+        }
+
+        if (request.Tool == "kit-states")
+        {
+            _store.UpdateJob(job.Id, item => item.Progress = 20);
+            var slotId = ReadMetadataString(source.Metadata, "slotId") ?? Sanitize(source.Name);
+            var sheetId = ReadMetadataString(source.Metadata, "kitSheetId");
+            var statesPrefix = $"{DateTime.Now:yyyyMMdd-HHmmss}_states_{Sanitize(slotId)}_{job.Id[^6..]}";
+            var statesResult = await WorkbenchImageTools.GenerateButtonStatesAsync(
+                source.FilePath, outputDirectory, statesPrefix, cancellationToken).ConfigureAwait(false);
+
+            _store.UpdateJob(job.Id, item => item.Progress = 75);
+            var stateFilesMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["normal"] = statesResult.NormalPath,
+                ["hover"] = statesResult.HoverPath,
+                ["pressed"] = statesResult.PressedPath,
+                ["disabled"] = statesResult.DisabledPath,
+            };
+
+            if (!string.IsNullOrWhiteSpace(sheetId))
+            {
+                _store.UpdateAsset(source.Id, rec =>
+                {
+                    rec.Metadata["buttonStateFiles"] = stateFilesMap;
+                });
+                await RefreshKitSheetAndZipAsync(sheetId, null, null, cancellationToken).ConfigureAwait(false);
+            }
+
+            return RegisterAsset(
+                request.ProjectId,
+                statesResult.StripPath,
+                "component",
+                $"{source.Name} · 四态预览",
+                new Dictionary<string, object?>
+                {
+                    ["sourceAssetId"] = source.Id,
+                    ["sourceName"] = source.Name,
+                    ["kitSheetId"] = sheetId,
+                    ["slotId"] = slotId,
+                    ["tool"] = "kit-states",
+                    ["jobId"] = job.Id,
+                    ["buttonStateFiles"] = stateFilesMap,
+                });
+        }
+
         throw new InvalidOperationException($"未知图像工具：{request.Tool}");
+    }
+
+    private async Task<IReadOnlyList<StudioAssetDto>> ExecuteUiKitGenerationAsync(
+        StudioJob job,
+        CancellationToken cancellationToken)
+    {
+        var request = job.Generation ?? throw new InvalidOperationException("生成参数缺失。");
+        var blueprint = UiKitBlueprintCatalog.Resolve(request.KitPreset);
+
+        StudioAssetRecord? styleRefAsset = request.InputAssetIds
+            .Select(id => _store.GetAssetRecord(id))
+            .FirstOrDefault(asset => asset is not null && File.Exists(asset.FilePath));
+        UiKitReferenceStyle? referenceStyle = styleRefAsset is not null
+            ? WorkbenchImageTools.ExtractUiStyleProfile(styleRefAsset.FilePath)
+            : null;
+
+        _store.UpdateJob(job.Id, item => item.Progress = 5);
+        var plan = await UiKitPromptPlanner.BuildPlanAsync(
+            request.Prompt,
+            blueprint,
+            referenceStyle,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        var config = _configProvider();
+        var host = $"http://127.0.0.1:{config.ComfyUiPort}";
+        HealthResponse? health = null;
+        try
+        {
+            health = await GetHealthAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Continue with default MOSS-Layout routing if status probe fails.
+        }
+
+        var mossExplicitlyMissing = health is not null
+            && health.Ok
+            && health.ReadyBackends.Count > 0
+            && !health.ReadyBackends.Contains("moss", StringComparer.OrdinalIgnoreCase);
+        var qwenReady = health is not null
+            && health.ReadyBackends.Contains("qwen21", StringComparer.OrdinalIgnoreCase);
+        var useQwenFallback = request.Model.Equals("qwen21", StringComparison.OrdinalIgnoreCase)
+            || (request.Model.Equals("auto", StringComparison.OrdinalIgnoreCase) && mossExplicitlyMissing && qwenReady);
+        var canUseBirefnet = health is null || !health.Ok || health.BirefnetReady;
+
+        var outputDirectory = _store.GetAssetDirectory(request.ProjectId);
+        Directory.CreateDirectory(outputDirectory);
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"gameui-uikit-{job.Id}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var layoutPath = Path.Combine(tempRoot, "layout.json");
+            var layoutElements = blueprint.Slots.Select(slot => new
+            {
+                type = "obj",
+                desc = plan.SlotDescriptions.GetValueOrDefault(slot.SlotId, slot.RoleHint),
+                bbox = slot.Bbox,
+                color_palette = referenceStyle?.PaletteHex.ToList(),
+            }).ToList();
+            await File.WriteAllTextAsync(
+                layoutPath,
+                JsonSerializer.Serialize(layoutElements, new JsonSerializerOptions
+                {
+                    WriteIndented = true,
+                    DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+                }),
+                cancellationToken).ConfigureAwait(false);
+
+            var rawSheetPath = Path.Combine(tempRoot, "raw-sheet.png");
+            var args = useQwenFallback
+                ? (styleRefAsset is not null
+                    ? BuildUiKitReferenceQwenEditArguments(blueprint, plan, styleRefAsset.FilePath, rawSheetPath, host, request.Seed, request.Steps)
+                    : BuildUiKitFallbackQwenArguments(blueprint, plan, rawSheetPath, host, request.Seed, request.Steps))
+                : BuildMossLayoutArguments(blueprint, plan, layoutPath, rawSheetPath, host, request.Seed, request.Steps);
+
+            var comfyResult = await RunComfyCommandAsync(job.Id, args, cancellationToken, progress =>
+            {
+                _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(6 + progress * 0.40, 6, 46));
+            }).ConfigureAwait(false);
+
+            if (!File.Exists(rawSheetPath))
+                throw new FileNotFoundException("UI 套件排版底图生成失败，未找到输出图片。", rawSheetPath);
+
+            var sheetAssetId = WorkbenchStore.NewId("ast");
+            var backdropHex = plan.Backdrop == UiKitBackdrop.DarkNeutral ? "#181A20" : "#F5F5F5";
+            var itemAssets = new List<StudioAssetDto>(blueprint.Slots.Count);
+            var trimmedForSheet = new List<(string ImagePath, int[] Bbox)>(blueprint.Slots.Count);
+            var zipEntries = new List<(string SlotId, string FilePath)>(blueprint.Slots.Count);
+            var manifestSlots = new List<object>(blueprint.Slots.Count);
+            var sheetSlotMeta = new List<object>(blueprint.Slots.Count);
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+
+            for (var i = 0; i < blueprint.Slots.Count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var slot = blueprint.Slots[i];
+                var baseProgress = 46 + (i / (double)blueprint.Slots.Count) * 44;
+                _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(baseProgress, 46, 90));
+
+                var slotCropPath = Path.Combine(tempRoot, $"crop-{slot.SlotId}.png");
+                await WorkbenchImageTools.CropNormalizedBboxAsync(rawSheetPath, slot.Bbox, 10, slotCropPath, cancellationToken)
+                    .ConfigureAwait(false);
+
+                string? birefnetOutPath = null;
+                if (canUseBirefnet)
+                {
+                    var candidateOut = Path.Combine(tempRoot, $"cut-{slot.SlotId}.png");
+                    try
+                    {
+                        await RunComfyCommandAsync(
+                            job.Id,
+                            BuildCutoutArguments(slotCropPath, candidateOut, host),
+                            cancellationToken,
+                            _ => { }).ConfigureAwait(false);
+                        if (File.Exists(candidateOut))
+                            birefnetOutPath = candidateOut;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        // Fall back cleanly to border flood-fill extraction on individual slot errors.
+                    }
+                }
+
+                var finalComponentPath = Path.Combine(
+                    outputDirectory,
+                    $"{stamp}_uikit_{Sanitize(slot.SlotId)}_{job.Id[^6..]}.png");
+                var refined = await WorkbenchImageTools.RefineSlotCutoutAsync(
+                    slotCropPath,
+                    birefnetOutPath,
+                    plan.Backdrop,
+                    finalComponentPath,
+                    paddingPx: 4,
+                    cancellationToken).ConfigureAwait(false);
+
+                NineSliceMargins? nineSlice = WorkbenchImageTools.IsNineSliceSlot(slot.SlotId)
+                    ? WorkbenchImageTools.EstimateNineSlice(finalComponentPath, slot.SlotId)
+                    : null;
+
+                var itemMetadata = new Dictionary<string, object?>
+                {
+                    ["kitRole"] = "item",
+                    ["kitSheetId"] = sheetAssetId,
+                    ["kitPreset"] = blueprint.Id,
+                    ["kitPresetName"] = blueprint.Name,
+                    ["slotId"] = slot.SlotId,
+                    ["slotLabel"] = slot.Label,
+                    ["bbox"] = slot.Bbox,
+                    ["prompt"] = request.Prompt,
+                    ["effectivePrompt"] = plan.SlotDescriptions.GetValueOrDefault(slot.SlotId, slot.RoleHint),
+                    ["negativePrompt"] = plan.NegativePrompt,
+                    ["artDirection"] = plan.ArtDirection,
+                    ["plannerSource"] = plan.PlannerSource,
+                    ["backdrop"] = backdropHex,
+                    ["keyColor"] = backdropHex,
+                    ["usedChromaFallback"] = refined.UsedChromaFallback,
+                    ["foregroundRatio"] = Math.Round(refined.ForegroundRatio, 4),
+                    ["jobId"] = job.Id,
+                    ["mode"] = "ui-kit",
+                    ["effectiveMode"] = useQwenFallback ? (styleRefAsset is not null ? "qwen21-edit" : "qwen21") : "moss-layout",
+                };
+                if (styleRefAsset is not null)
+                {
+                    itemMetadata["styleReferenceAssetId"] = styleRefAsset.Id;
+                    itemMetadata["stylePalette"] = referenceStyle!.PaletteHex.ToList();
+                }
+                if (nineSlice is not null)
+                {
+                    itemMetadata["nineSlice"] = new { left = nineSlice.Left, top = nineSlice.Top, right = nineSlice.Right, bottom = nineSlice.Bottom };
+                }
+
+                var itemDto = RegisterAsset(
+                    request.ProjectId,
+                    finalComponentPath,
+                    "component",
+                    $"{slot.Label} · {blueprint.Name}",
+                    itemMetadata);
+
+                itemAssets.Add(itemDto);
+                trimmedForSheet.Add((finalComponentPath, slot.Bbox));
+                zipEntries.Add((slot.SlotId, finalComponentPath));
+                sheetSlotMeta.Add(new
+                {
+                    slotId = slot.SlotId,
+                    label = slot.Label,
+                    assetId = itemDto.Id,
+                    fileUrl = itemDto.FileUrl,
+                    bbox = slot.Bbox,
+                });
+                manifestSlots.Add(new
+                {
+                    slotId = slot.SlotId,
+                    label = slot.Label,
+                    assetId = itemDto.Id,
+                    fileName = $"components/{slot.SlotId}.png",
+                    bbox = slot.Bbox,
+                    width = refined.Width,
+                    height = refined.Height,
+                    nineSlice = nineSlice is null ? null : new { left = nineSlice.Left, top = nineSlice.Top, right = nineSlice.Right, bottom = nineSlice.Bottom },
+                    usedChromaFallback = refined.UsedChromaFallback,
+                    foregroundRatio = Math.Round(refined.ForegroundRatio, 4),
+                });
+            }
+
+            _store.UpdateJob(job.Id, item => item.Progress = 92);
+            var sheetOutputPath = Path.Combine(
+                outputDirectory,
+                $"{stamp}_uikit_{Sanitize(blueprint.Id)}_{job.Id[^6..]}_sheet.png");
+            await WorkbenchImageTools.ComposeTransparentKitSheetAsync(
+                blueprint.Width,
+                blueprint.Height,
+                trimmedForSheet,
+                sheetOutputPath,
+                cancellationToken).ConfigureAwait(false);
+
+            _store.UpdateJob(job.Id, item => item.Progress = 96);
+            var zipOutputPath = Path.Combine(outputDirectory, $"{sheetAssetId}_kit.zip");
+            var manifestJson = JsonSerializer.Serialize(new
+            {
+                preset = blueprint.Id,
+                presetName = blueprint.Name,
+                aspect = blueprint.Aspect,
+                width = blueprint.Width,
+                height = blueprint.Height,
+                prompt = request.Prompt,
+                effectivePrompt = comfyResult.PromptFinal ?? plan.GlobalPrompt,
+                artDirection = plan.ArtDirection,
+                plannerSource = plan.PlannerSource,
+                backdrop = backdropHex,
+                styleReferenceAssetId = styleRefAsset?.Id,
+                stylePalette = referenceStyle?.PaletteHex,
+                effectiveMode = useQwenFallback ? (styleRefAsset is not null ? "qwen21-edit" : "qwen21") : "moss-layout",
+                seed = comfyResult.Seed ?? request.Seed,
+                createdAt = WorkbenchStore.Now(),
+                components = manifestSlots,
+            }, new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+            });
+
+            await WorkbenchImageTools.BuildKitZipAsync(
+                sheetOutputPath,
+                zipEntries,
+                manifestJson,
+                zipOutputPath,
+                cancellationToken).ConfigureAwait(false);
+
+            var sheetMeta = new Dictionary<string, object?>
+            {
+                ["kitRole"] = "sheet",
+                ["kitPreset"] = blueprint.Id,
+                ["kitPresetName"] = blueprint.Name,
+                ["kitRevision"] = 1,
+                ["kitItemIds"] = itemAssets.Select(asset => asset.Id).ToList(),
+                ["kitSlots"] = sheetSlotMeta,
+                ["kitZipUrl"] = $"/api/assets/{sheetAssetId}/kit.zip",
+                ["kitZipFileName"] = $"{Sanitize(blueprint.Id)}-ui-kit-{sheetAssetId[^6..]}.zip",
+                ["prompt"] = request.Prompt,
+                ["effectivePrompt"] = comfyResult.PromptFinal ?? plan.GlobalPrompt,
+                ["negativePrompt"] = plan.NegativePrompt,
+                ["artDirection"] = plan.ArtDirection,
+                ["plannerSource"] = plan.PlannerSource,
+                ["backdrop"] = backdropHex,
+                ["keyColor"] = backdropHex,
+                ["mode"] = "ui-kit",
+                ["effectiveMode"] = useQwenFallback ? (styleRefAsset is not null ? "qwen21-edit" : "qwen21") : "moss-layout",
+                ["model"] = request.Model,
+                ["aspect"] = blueprint.Aspect,
+                ["megapixels"] = request.Megapixels,
+                ["seed"] = comfyResult.Seed ?? request.Seed,
+                ["steps"] = request.Steps,
+                ["jobId"] = job.Id,
+            };
+            if (styleRefAsset is not null)
+            {
+                sheetMeta["styleReferenceAssetId"] = styleRefAsset.Id;
+                sheetMeta["stylePalette"] = referenceStyle!.PaletteHex.ToList();
+            }
+
+            var sheetDto = RegisterAsset(
+                request.ProjectId,
+                sheetOutputPath,
+                "uikit",
+                $"UI 套件 · {blueprint.Name} {DateTime.Now:MM-dd HH:mm}",
+                sheetMeta,
+                fixedId: sheetAssetId);
+
+            var allAssets = new List<StudioAssetDto>(1 + itemAssets.Count) { sheetDto };
+            allAssets.AddRange(itemAssets);
+            return allAssets;
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    public Task RefreshKitZipManifestAsync(string sheetAssetId, CancellationToken cancellationToken)
+        => RefreshKitSheetAndZipAsync(sheetAssetId, updatedSlotId: null, newSlotAsset: null, cancellationToken);
+
+    private async Task RefreshKitSheetAndZipAsync(
+        string sheetAssetId,
+        string? updatedSlotId,
+        StudioAssetDto? newSlotAsset,
+        CancellationToken cancellationToken)
+    {
+        var sheetRecord = _store.GetAssetRecord(sheetAssetId);
+        if (sheetRecord is null) return;
+
+        var presetId = ReadMetadataString(sheetRecord.Metadata, "kitPreset") ?? "core";
+        var blueprint = UiKitBlueprintCatalog.Resolve(presetId);
+        var slotOrder = ReadKitSlots(sheetRecord.Metadata, blueprint);
+        var nextSlots = new List<(string SlotId, string Label, string AssetId, int[] Bbox)>(slotOrder.Count);
+
+        foreach (var entry in slotOrder)
+        {
+            if (!string.IsNullOrWhiteSpace(updatedSlotId)
+                && newSlotAsset is not null
+                && string.Equals(entry.SlotId, updatedSlotId, StringComparison.OrdinalIgnoreCase))
+            {
+                nextSlots.Add((entry.SlotId, entry.Label, newSlotAsset.Id, entry.Bbox));
+            }
+            else
+            {
+                nextSlots.Add(entry);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(updatedSlotId)
+            && newSlotAsset is not null
+            && !nextSlots.Any(s => string.Equals(s.SlotId, updatedSlotId, StringComparison.OrdinalIgnoreCase)))
+        {
+            nextSlots.Add((updatedSlotId, ReadMetadataString(newSlotAsset.Metadata, "slotLabel") ?? updatedSlotId, newSlotAsset.Id, new[] { 100, 100, 900, 900 }));
+        }
+
+        var sheetItemsForCompose = new List<(string ImagePath, int[] Bbox)>();
+        var zipComponents = new List<(string SlotId, string FilePath)>();
+        var zipExtraEntries = new List<(string EntryPath, string FilePath)>();
+        var manifestSlots = new List<object>();
+        var updatedSheetSlotMeta = new List<object>();
+
+        foreach (var slot in nextSlots)
+        {
+            var itemRecord = _store.GetAssetRecord(slot.AssetId);
+            if (itemRecord is null || !File.Exists(itemRecord.FilePath)) continue;
+
+            sheetItemsForCompose.Add((itemRecord.FilePath, slot.Bbox));
+            zipComponents.Add((slot.SlotId, itemRecord.FilePath));
+            var nineSlice = ReadNineSlice(itemRecord.Metadata);
+            var stateFiles = ReadStringDictionary(itemRecord.Metadata, "buttonStateFiles");
+            Dictionary<string, string>? stateManifest = null;
+            if (stateFiles.Count > 0)
+            {
+                stateManifest = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (stateName, stateFilePath) in stateFiles)
+                {
+                    if (!File.Exists(stateFilePath)) continue;
+                    var entryPath = $"states/{slot.SlotId}_{stateName}.png";
+                    zipExtraEntries.Add((entryPath, stateFilePath));
+                    stateManifest[stateName] = entryPath;
+                }
+            }
+
+            updatedSheetSlotMeta.Add(new
+            {
+                slotId = slot.SlotId,
+                label = slot.Label,
+                assetId = itemRecord.Id,
+                fileUrl = $"/api/assets/{itemRecord.Id}/file",
+                bbox = slot.Bbox,
+            });
+            manifestSlots.Add(new
+            {
+                slotId = slot.SlotId,
+                label = slot.Label,
+                assetId = itemRecord.Id,
+                fileName = $"components/{slot.SlotId}.png",
+                bbox = slot.Bbox,
+                width = itemRecord.Width,
+                height = itemRecord.Height,
+                nineSlice = nineSlice is null ? null : new { left = nineSlice.Left, top = nineSlice.Top, right = nineSlice.Right, bottom = nineSlice.Bottom },
+                states = stateManifest,
+            });
+        }
+
+        if (newSlotAsset is not null || updatedSlotId is not null)
+        {
+            await WorkbenchImageTools.ComposeTransparentKitSheetAsync(
+                blueprint.Width,
+                blueprint.Height,
+                sheetItemsForCompose,
+                sheetRecord.FilePath,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        var manifestJson = JsonSerializer.Serialize(new
+        {
+            preset = blueprint.Id,
+            presetName = blueprint.Name,
+            aspect = blueprint.Aspect,
+            width = blueprint.Width,
+            height = blueprint.Height,
+            prompt = ReadMetadataString(sheetRecord.Metadata, "prompt"),
+            effectivePrompt = ReadMetadataString(sheetRecord.Metadata, "effectivePrompt"),
+            artDirection = ReadMetadataString(sheetRecord.Metadata, "artDirection"),
+            plannerSource = ReadMetadataString(sheetRecord.Metadata, "plannerSource"),
+            backdrop = ReadMetadataString(sheetRecord.Metadata, "backdrop"),
+            styleReferenceAssetId = ReadMetadataString(sheetRecord.Metadata, "styleReferenceAssetId"),
+            stylePalette = ReadMetadataStringArray(sheetRecord.Metadata, "stylePalette"),
+            effectiveMode = ReadMetadataString(sheetRecord.Metadata, "effectiveMode"),
+            updatedAt = WorkbenchStore.Now(),
+            components = manifestSlots,
+        }, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        });
+
+        var zipOutputPath = Path.Combine(_store.GetAssetDirectory(sheetRecord.ProjectId), $"{sheetRecord.Id}_kit.zip");
+        await WorkbenchImageTools.BuildKitZipAsync(
+            sheetRecord.FilePath,
+            zipComponents,
+            manifestJson,
+            zipOutputPath,
+            cancellationToken,
+            zipExtraEntries).ConfigureAwait(false);
+
+        var nextRevision = ReadMetadataInt(sheetRecord.Metadata, "kitRevision", 1) + 1;
+        var nextFileSize = File.Exists(sheetRecord.FilePath) ? new FileInfo(sheetRecord.FilePath).Length : sheetRecord.FileSize;
+        _store.UpdateAsset(sheetAssetId, rec =>
+        {
+            rec.FileSize = nextFileSize;
+            rec.Metadata["kitItemIds"] = nextSlots.Select(s => s.AssetId).ToList();
+            rec.Metadata["kitSlots"] = updatedSheetSlotMeta;
+            rec.Metadata["kitRevision"] = nextRevision;
+        });
+    }
+
+    private static string ComputeAspectForBbox(UiKitBlueprint blueprint, int[] bbox)
+    {
+        if (bbox.Length < 4) return "1:1";
+        var w = Math.Max(1.0, (bbox[3] - bbox[1]) / 1000.0 * blueprint.Width);
+        var h = Math.Max(1.0, (bbox[2] - bbox[0]) / 1000.0 * blueprint.Height);
+        var ratio = w / h;
+        if (ratio >= 2.2) return "16:9";
+        if (ratio >= 1.2) return "4:3";
+        if (ratio <= 0.78) return "3:4";
+        return "1:1";
+    }
+
+    private static string? ReadMetadataString(Dictionary<string, object?> metadata, string key)
+    {
+        if (!metadata.TryGetValue(key, out var raw) || raw is null) return null;
+        if (raw is JsonElement je)
+            return je.ValueKind == JsonValueKind.String ? je.GetString() : null;
+        return raw.ToString();
+    }
+
+    private static int ReadMetadataInt(Dictionary<string, object?> metadata, string key, int fallback)
+    {
+        if (!metadata.TryGetValue(key, out var raw) || raw is null) return fallback;
+        if (raw is JsonElement je && je.ValueKind == JsonValueKind.Number && je.TryGetInt32(out var val)) return val;
+        if (raw is int i) return i;
+        if (raw is long l) return (int)l;
+        return fallback;
+    }
+
+    private static List<string> ReadMetadataStringArray(Dictionary<string, object?> metadata, string key)
+    {
+        var list = new List<string>();
+        if (!metadata.TryGetValue(key, out var raw) || raw is null) return list;
+        if (raw is JsonElement je && je.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in je.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                    list.Add(item.GetString()!);
+            }
+        }
+        else if (raw is IEnumerable<string> strings)
+        {
+            list.AddRange(strings.Where(s => !string.IsNullOrWhiteSpace(s)));
+        }
+        else if (raw is System.Collections.IEnumerable seq)
+        {
+            foreach (var item in seq)
+            {
+                if (item is not null && !string.IsNullOrWhiteSpace(item.ToString()))
+                    list.Add(item.ToString()!);
+            }
+        }
+        return list;
+    }
+
+    private static int[]? ReadMetadataBbox(Dictionary<string, object?> metadata, string key)
+    {
+        if (!metadata.TryGetValue(key, out var raw) || raw is null) return null;
+        if (raw is int[] arr && arr.Length >= 4) return arr;
+        if (raw is JsonElement je && je.ValueKind == JsonValueKind.Array && je.GetArrayLength() >= 4)
+            return je.EnumerateArray().Take(4).Select(x => x.GetInt32()).ToArray();
+        return null;
+    }
+
+    private static NineSliceMargins? ReadNineSlice(Dictionary<string, object?> metadata)
+    {
+        if (!metadata.TryGetValue("nineSlice", out var raw) || raw is null) return null;
+        if (raw is NineSliceMargins margins) return margins;
+        try
+        {
+            var json = raw is JsonElement je ? je.GetRawText() : JsonSerializer.Serialize(raw);
+            return JsonSerializer.Deserialize<NineSliceMargins>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static Dictionary<string, string> ReadStringDictionary(Dictionary<string, object?> metadata, string key)
+    {
+        var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!metadata.TryGetValue(key, out var raw) || raw is null) return dict;
+        if (raw is IDictionary<string, string> clrDict)
+        {
+            foreach (var kv in clrDict) dict[kv.Key] = kv.Value;
+            return dict;
+        }
+        if (raw is JsonElement je && je.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in je.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(prop.Value.GetString()))
+                    dict[prop.Name] = prop.Value.GetString()!;
+            }
+        }
+        return dict;
+    }
+
+    private static List<(string SlotId, string Label, string AssetId, int[] Bbox)> ReadKitSlots(
+        Dictionary<string, object?> metadata,
+        UiKitBlueprint blueprint)
+    {
+        var result = new List<(string SlotId, string Label, string AssetId, int[] Bbox)>();
+        if (metadata.TryGetValue("kitSlots", out var raw) && raw is not null)
+        {
+            var json = raw is JsonElement je ? je.GetRawText() : JsonSerializer.Serialize(raw);
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var el in doc.RootElement.EnumerateArray())
+                    {
+                        var slotId = el.TryGetProperty("slotId", out var sEl) ? sEl.GetString() : null;
+                        var label = el.TryGetProperty("label", out var lEl) ? lEl.GetString() : null;
+                        var assetId = el.TryGetProperty("assetId", out var aEl) ? aEl.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(slotId) || string.IsNullOrWhiteSpace(assetId)) continue;
+                        int[] bbox = el.TryGetProperty("bbox", out var bEl) && bEl.ValueKind == JsonValueKind.Array && bEl.GetArrayLength() >= 4
+                            ? bEl.EnumerateArray().Take(4).Select(x => x.GetInt32()).ToArray()
+                            : blueprint.Slots.FirstOrDefault(s => s.SlotId == slotId)?.Bbox ?? new[] { 100, 100, 900, 900 };
+                        result.Add((slotId!, label ?? slotId!, assetId!, bbox));
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+        return result;
     }
 
     private StudioAssetDto RegisterAsset(
@@ -484,7 +1263,8 @@ public sealed partial class GenerationRunner
         string filePath,
         string kind,
         string name,
-        Dictionary<string, object?> metadata)
+        Dictionary<string, object?> metadata,
+        string? fixedId = null)
     {
         var file = new FileInfo(filePath);
         var info = new FileInfo(filePath);
@@ -503,7 +1283,7 @@ public sealed partial class GenerationRunner
 
         var asset = new StudioAssetRecord
         {
-            Id = WorkbenchStore.NewId("ast"),
+            Id = string.IsNullOrWhiteSpace(fixedId) ? WorkbenchStore.NewId("ast") : fixedId,
             ProjectId = projectId,
             Name = name,
             Kind = kind,

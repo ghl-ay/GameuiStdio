@@ -74,7 +74,8 @@ Host 更新 skill 后，客户端可直接说“更新 Game UI Studio skill”�
 
 当前支持：
 
-- UI 页面、组件、九宫格面板、通用生图、参考构图、参考改图；UI 模式默认走 MOSS-Image，角色/文生图/参考编辑默认走 Qwen-Image 2.1，双引擎均支持跨模型切换与单后端自动降级。
+- UI 页面、UI 套件一键生成、组件、九宫格面板、通用生图、参考构图、参考改图；UI 模式默认走 MOSS-Image，角色/文生图/参考编辑默认走 Qwen-Image 2.1，双引擎均支持跨模型切换与单后端自动降级。
+- 「UI 套件」模式：输入一句风格与主题想法并选择布局预设（核心通用 / 战斗 HUD / 商店抽卡 / 道具图标 3×3），支持可选挂载 1 张「风格参考图」自动锁定主色板与材质；本地题材词库（或可选云端 LLM）会展开美术设定并走中性无影纯色底 + MOSS-Layout + 逐槽位 BiRefNet 精抠，自动估算并写入 9-Slice 九宫格切线，输出透明底大图、全套单件 PNG 与 `kit.zip`。展开单件后支持直接 **1K 精修**、**重抽槽位**（自动回写大图与 ZIP）、**生成按钮四态**（Normal/Hover/Pressed/Disabled 并同步打入 `kit.zip`）以及在详情弹窗调节九宫格标尺与实时拉伸预览。
 - 明亮 / 暗色双主题，可记忆上次选择；关键文字整体放大。
 - 生成前可选择自动、MOSS-Image 或 Qwen 2.1；UI 页面/参考模式提供「无文字底板 / 渲染文字 · MOSS」开关（「自动」模式下开启会自动路由至 MOSS-Image）。
 - 资产详情支持展开查看并复制实际提交给 ComfyUI 的完整最终提示词与实际种子。
@@ -109,8 +110,8 @@ Game UI Studio 会随 Host 自动启动本地 API，并把实际地址写入 `~/
 
 - `studio_health` / `studio_capabilities`（能力清单含拆解生成）
 - 项目与资产 CRUD、上传（base64 内容内联）与下载（返回取文件 URL）
-- `studio_generate_image`（8 种生成模式）
-- `studio_run_image_tool`：`cutout` / `upscale` / `restyle` / `text-edit` / `local-edit` / `crop` / `outpaint` / `decompose`（拆解生成，传 `boxes` 归一化坐标与 `kind` 组件类别、`method` 生成方式）
+- `studio_generate_image`（支持 `ui-kit` 套件生成、`kitPreset` 预设与可选参考图风格锁定）
+- `studio_run_image_tool`：`cutout` / `upscale` / `restyle` / `text-edit` / `local-edit` / `crop` / `outpaint` / `decompose` / `kit-refine` / `kit-reroll` / `kit-states`
 
 > Agent 路由：改标题、按钮文案、标签、招牌等可见文字使用 `text-edit`（Qwen-Image 2.1 参考改图）；`local-edit` 只用于蒙版内物体、背景或局部设计替换。若把明确改字请求发给 `local-edit`，任务仍会执行，但结果会带 warning，提示改用 `text-edit`。
 

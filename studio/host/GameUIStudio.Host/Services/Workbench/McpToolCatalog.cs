@@ -23,11 +23,12 @@ public sealed class McpToolCatalog
     private static readonly string[] GenerationModes =
     {
         "page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout",
-        "moss", "moss-layout", "moss-edit",
+        "moss", "moss-layout", "moss-edit", "ui-kit",
     };
     private static readonly string[] ImageTools =
     {
         "cutout", "upscale", "restyle", "text-edit", "local-edit", "crop", "outpaint", "decompose",
+        "kit-refine", "kit-reroll", "kit-states",
     };
 
     private readonly WorkbenchStore _store;
@@ -123,12 +124,13 @@ public sealed class McpToolCatalog
                 "{}",
                 async (_, ct) => await _runner.GetHealthAsync(ct)),
             Define("studio_capabilities",
-                "List available generation modes, image tools and backend readiness.",
+                "List available generation modes, UI kit presets, image tools and backend readiness.",
                 "{}",
                 async (_, ct) => new
                 {
                     apiUrl = EffectiveBaseUrl,
                     generationModes = GenerationModes,
+                    uiKitPresets = UiKitBlueprintCatalog.Summaries,
                     imageTools = ImageTools,
                     health = await _runner.GetHealthAsync(ct),
                 }),
@@ -241,7 +243,8 @@ public sealed class McpToolCatalog
                       "properties": {
                         "projectId": { "type": "string" }, "prompt": { "type": "string" },
                         "negativePrompt": { "type": "string" },
-                        "mode": { "type": "string", "description": "Semantic task mode. page/component/panel route to MOSS-Image by default; character/qwen21 route to Qwen 2.1 (text-free, no UI suffixes); reference/layout/qwen21-edit route to Qwen 2.1 Edit. For modifying an existing asset's visible text, prefer studio_run_image_tool with tool='text-edit'.", "enum": ["page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout", "moss", "moss-layout", "moss-edit"], "default": "qwen21" },
+                        "mode": { "type": "string", "description": "Semantic task mode. ui-kit runs MOSS-Layout + BiRefNet precision cutout and outputs a transparent kit sheet, sliced component PNGs, and a downloadable kit.zip (optionally pass 1 inputAssetIds entry to lock the palette and material style from a reference UI image). page/component/panel route to MOSS-Image by default; character/qwen21 route to Qwen 2.1 (text-free, no UI suffixes); reference/layout/qwen21-edit route to Qwen 2.1 Edit. For modifying an existing asset's visible text, prefer studio_run_image_tool with tool='text-edit'.", "enum": ["page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout", "moss", "moss-layout", "moss-edit", "ui-kit"], "default": "qwen21" },
+                        "kitPreset": { "type": "string", "enum": ["core", "hud", "shop", "icons"], "default": "core", "description": "Blueprint preset used when mode='ui-kit'." },
                         "model": { "type": "string", "enum": ["auto", "qwen21", "moss"], "default": "auto" },
                         "allowText": { "type": "boolean", "default": false, "description": "UI modes only: render quoted visible text with MOSS-Image instead of a text-free art base." },
                         "aspect": { "type": "string", "default": "1:1" },
@@ -267,7 +270,7 @@ public sealed class McpToolCatalog
                     { "type": "object", "additionalProperties": false, "required": ["projectId", "assetId", "tool"],
                       "properties": {
                         "projectId": { "type": "string" }, "assetId": { "type": "string" },
-                        "tool": { "type": "string", "description": "text-edit: exact visible text changes via Qwen-Image 2.1 reference edit (no region). local-edit: masked object/background replacement only (region required by the UI). crop: region crop. outpaint/decompose retain their existing semantics.", "enum": ["cutout", "upscale", "restyle", "text-edit", "local-edit", "crop", "outpaint", "decompose"] },
+                        "tool": { "type": "string", "description": "text-edit: exact visible text changes via Qwen-Image 2.1 reference edit (no region). local-edit: masked object/background replacement only (region required by the UI). kit-refine: 1K reference redraw + BiRefNet refine for a single UI kit component and refresh parent sheet/zip. kit-reroll: regenerate a single UI kit slot and refresh parent sheet/zip. kit-states: derive normal/hover/pressed/disabled states and sync into kit.zip. crop/outpaint/decompose retain their existing semantics.", "enum": ["cutout", "upscale", "restyle", "text-edit", "local-edit", "crop", "outpaint", "decompose", "kit-refine", "kit-reroll", "kit-states"] },
                         "prompt": { "type": "string", "description": "Required for restyle, text-edit and local-edit. For text-edit, name the exact old text and the exact replacement text." }, "scale": { "type": "number" },
                         "region": { "type": "object", "description": "Only used by crop and local-edit. Ignored by text-edit, which edits the full image.", "additionalProperties": false, "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "width": { "type": "number" }, "height": { "type": "number" } } },
                         "outpaintRatio": { "type": "string" },
@@ -328,7 +331,7 @@ public sealed class McpToolCatalog
                     { "type": "object", "additionalProperties": false, "required": ["draftPrompt"],
                       "properties": {
                         "draftPrompt": { "type": "string" },
-                        "mode": { "type": "string", "enum": ["page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout", "moss", "moss-layout", "moss-edit"], "default": "qwen21" },
+                        "mode": { "type": "string", "enum": ["page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout", "moss", "moss-layout", "moss-edit", "ui-kit"], "default": "qwen21" },
                         "aspect": { "type": "string" },
                         "preserve": { "type": "array", "items": { "type": "string" } },
                         "changes": { "type": "array", "items": { "type": "string" } },

@@ -100,6 +100,7 @@ public sealed class GenerationRequest
     public int Seed { get; set; } = 42;
     public int Steps { get; set; } = 25;
     public bool AllowText { get; set; }
+    public string? KitPreset { get; set; }
     public List<string> InputAssetIds { get; set; } = new();
 }
 

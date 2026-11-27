@@ -327,4 +327,71 @@ public sealed class McpEndpointTests : IDisposable
         using var after = await _http.SendAsync(list);
         Assert.Equal(HttpStatusCode.NotFound, after.StatusCode);
     }
+
+    [Fact]
+    public async Task UiKitPresetsEndpointAndMcpSchemaAreExposed()
+    {
+        using var presetResponse = await _http.GetAsync($"{BaseUrl}/api/uikit/presets");
+        presetResponse.EnsureSuccessStatusCode();
+        var presetJson = JsonSerializer.Deserialize<JsonElement>(await presetResponse.Content.ReadAsStringAsync());
+        var presetIds = presetJson.EnumerateArray().Select(item => item.GetProperty("id").GetString()).ToList();
+        Assert.Contains("core", presetIds);
+        Assert.Contains("hud", presetIds);
+        Assert.Contains("shop", presetIds);
+        Assert.Contains("icons", presetIds);
+
+        await RpcAsync("initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "mcp-tests", version = "0" } });
+        var capCall = await RpcAsync("tools/call", new { name = "studio_capabilities", arguments = new { } });
+        var caps = CallTextAsJson(ResultOf(capCall));
+        var modes = caps.GetProperty("generationModes").EnumerateArray().Select(x => x.GetString()).ToList();
+        Assert.Contains("ui-kit", modes);
+        Assert.Equal(4, caps.GetProperty("uiKitPresets").GetArrayLength());
+
+        var toolsList = await RpcAsync("tools/list");
+        var generateTool = ResultOf(toolsList).GetProperty("tools").EnumerateArray()
+            .First(t => t.GetProperty("name").GetString() == "studio_generate_image");
+        var props = generateTool.GetProperty("inputSchema").GetProperty("properties");
+        var modeEnum = props.GetProperty("mode").GetProperty("enum").EnumerateArray().Select(x => x.GetString()).ToList();
+        Assert.Contains("ui-kit", modeEnum);
+        Assert.True(props.TryGetProperty("kitPreset", out _));
+
+        var runTool = ResultOf(toolsList).GetProperty("tools").EnumerateArray()
+            .First(t => t.GetProperty("name").GetString() == "studio_run_image_tool");
+        var toolEnum = runTool.GetProperty("inputSchema").GetProperty("properties")
+            .GetProperty("tool").GetProperty("enum").EnumerateArray().Select(x => x.GetString()).ToList();
+        Assert.Contains("kit-refine", toolEnum);
+        Assert.Contains("kit-reroll", toolEnum);
+        Assert.Contains("kit-states", toolEnum);
+
+        var projCall = await RpcAsync("tools/call", new { name = "studio_create_project", arguments = new { name = "slice-project" } });
+        var project = CallTextAsJson(ResultOf(projCall));
+        using var bmp = new System.Drawing.Bitmap(32, 32);
+        using var ms = new MemoryStream();
+        bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+        var uploadCall = await RpcAsync("tools/call", new
+        {
+            name = "studio_upload_asset",
+            arguments = new
+            {
+                projectId = project.GetProperty("id").GetString(),
+                kind = "component",
+                fileName = "btn.png",
+                base64Content = Convert.ToBase64String(ms.ToArray()),
+            },
+        });
+        var uploaded = CallTextAsJson(ResultOf(uploadCall));
+        var assetId = uploaded.GetProperty("id").GetString()!;
+
+        using var patchOk = await _http.PatchAsync(
+            $"{BaseUrl}/api/assets/{assetId}/nine-slice",
+            new StringContent("{\"left\":8,\"top\":6,\"right\":8,\"bottom\":6}", Encoding.UTF8, "application/json"));
+        patchOk.EnsureSuccessStatusCode();
+        var updatedJson = JsonSerializer.Deserialize<JsonElement>(await patchOk.Content.ReadAsStringAsync());
+        Assert.Equal(8, updatedJson.GetProperty("metadata").GetProperty("nineSlice").GetProperty("left").GetInt32());
+
+        using var patchInvalid = await _http.PatchAsync(
+            $"{BaseUrl}/api/assets/{assetId}/nine-slice",
+            new StringContent("{\"left\":20,\"top\":6,\"right\":20,\"bottom\":6}", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, patchInvalid.StatusCode);
+    }
 }

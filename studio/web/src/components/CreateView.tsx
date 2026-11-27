@@ -22,7 +22,8 @@ import {
   type NodeTypes,
   type Viewport,
 } from "@xyflow/react";
-import type { GenerationRequest, StudioAsset, StudioJob, StudioTemplate, ToolRunRequest } from "../types";
+import { api } from "../api";
+import type { GenerationRequest, StudioAsset, StudioJob, StudioTemplate, ToolRunRequest, UiKitPresetSummary } from "../types";
 import { studioTemplates } from "../templates";
 import { kindLabel } from "./AssetCard";
 import { AssetDetailModal } from "./AssetDetailModal";
@@ -30,8 +31,44 @@ import { Spinner } from "./Common";
 import { CanvasContextMenu, type ContextMenuEntry, type ContextMenuHeader } from "./ContextMenu";
 import { Icon } from "./Icons";
 
+const defaultUiKitPresets: UiKitPresetSummary[] = [
+  {
+    id: "core",
+    name: "核心通用套件",
+    description: "弹窗面板、信息卡片、主次按钮、进度条、开关与常用圆形图标",
+    aspect: "4:3",
+    slotCount: 10,
+    slotLabels: ["主弹窗面板", "信息卡片框", "主确认按钮", "次级按钮", "角标横幅", "进度血条槽", "滑动开关", "资源货币条", "关闭图标钮", "设置图标钮"],
+  },
+  {
+    id: "hud",
+    name: "战斗 HUD 套件",
+    description: "角色头像框、血蓝条、Buff 框、小地图框、任务卡与技能快捷槽",
+    aspect: "4:3",
+    slotCount: 9,
+    slotLabels: ["角色头像框", "生命能量条", "Buff 状态框", "小地图框", "任务追踪卡", "战况横幅徽", "大招技能槽", "常规技能槽", "背包快捷钮"],
+  },
+  {
+    id: "shop",
+    name: "商店抽卡套件",
+    description: "商店标题横幅、代币栏、主推卡、普通商品卡、角标、抽卡徽章与购买按钮",
+    aspect: "4:3",
+    slotCount: 8,
+    slotLabels: ["商店标题栏", "代币资源栏", "精选推荐卡", "标准商品卡", "稀有度角标", "召唤徽章框", "购买主按钮", "刷新辅助钮"],
+  },
+  {
+    id: "icons",
+    name: "道具图标 3×3",
+    description: "同风格 9 枚孤立游戏道具 / 技能图标（3×3 均匀网格）",
+    aspect: "1:1",
+    slotCount: 9,
+    slotLabels: ["图标 1", "图标 2", "图标 3", "图标 4", "图标 5", "图标 6", "图标 7", "图标 8", "图标 9"],
+  },
+];
+
 const modes: Array<{ value: GenerationRequest["mode"]; label: string; note: string; needsRef?: boolean }> = [
   { value: "page", label: "UI 页面", note: "整屏视觉稿" },
+  { value: "ui-kit", label: "UI 套件", note: "一句想法生成整套透明组件" },
   { value: "component", label: "组件", note: "按钮 / 图标 / 道具" },
   { value: "panel", label: "九宫格", note: "弹窗 / 面板底板" },
   { value: "character", label: "角色设计", note: "立绘 / 角色设定" },
@@ -53,6 +90,11 @@ const outpaintRatios = ["1:1", "4:3", "3:4", "16:9", "9:16"];
 
 const quickPromptsByMode: Partial<Record<GenerationRequest["mode"], string[]>> = {
   page: ["深色木质 + 金色描边的奇幻 UI 页面，完整材质细节与图标层级，不要文字和多余空白框"],
+  "ui-kit": [
+    "赛博朋克霓虹玻璃质感商店与战斗弹窗套件，发光边框，简洁无文字",
+    "中世纪羊皮卷与鎏金青铜 RPG 通用 UI 套件，精致浮雕边角，不要文字",
+    "Q 版糖果果冻风休闲手游界面组件套组，高饱和柔光质感，无文字",
+  ],
   component: ["一个独立技能图标，强烈轮廓，纯洋红背景，方便后续抠图"],
   panel: ["方形九宫格面板，四角装饰稳定，中间区域保持干净无框"],
   character: [
@@ -66,6 +108,7 @@ const quickPromptsByMode: Partial<Record<GenerationRequest["mode"], string[]>> =
 
 const defaultAspectForMode: Partial<Record<GenerationRequest["mode"], string>> = {
   page: "16:9",
+  "ui-kit": "4:3",
   component: "1:1",
   panel: "1:1",
   character: "3:4",
@@ -128,7 +171,7 @@ interface SavedCanvasLayout {
 }
 
 type ImageCanvasNode = Node<{ assetId: string }, "imageCard">;
-type ImageAction = "reference" | "variant" | "cutout" | "upscale" | "style" | "outpaint" | "text-edit" | "local-edit" | "delete";
+type ImageAction = "reference" | "variant" | "cutout" | "upscale" | "style" | "outpaint" | "text-edit" | "local-edit" | "expand-kit" | "kit-refine" | "kit-reroll" | "kit-states" | "delete";
 
 type CanvasMenuState =
   | { id: number; kind: "node"; x: number; y: number; anchorId: string; assetIds: string[] }
@@ -232,10 +275,16 @@ function ImageCardNode({ data }: NodeProps<ImageCanvasNode>) {
     event.stopPropagation();
     context.onAction(next, asset);
   };
+  const isKitSheet = asset.metadata?.kitRole === "sheet";
+  const isKitItem = asset.metadata?.kitRole === "item";
+  const kitRevision = typeof asset.metadata?.kitRevision === "number" ? asset.metadata.kitRevision : null;
+  const imgSrc = kitRevision ? `${asset.fileUrl}?v=${kitRevision}` : asset.fileUrl;
+  const kitZipUrl = typeof asset.metadata?.kitZipUrl === "string" ? asset.metadata.kitZipUrl : null;
+  const kitZipFileName = typeof asset.metadata?.kitZipFileName === "string" ? asset.metadata.kitZipFileName : `${asset.id}_kit.zip`;
 
   return (
     <div className={`canvas-image-card ${context.activeAssetId === asset.id ? "is-active" : ""}`}>
-      <img src={asset.fileUrl} alt={asset.name} draggable={false} loading="lazy" />
+      <img src={imgSrc} alt={asset.name} draggable={false} loading="lazy" />
       {context.activeAssetId === asset.id ? (
         <div
           className="canvas-detail-chip nodrag nopan"
@@ -252,6 +301,21 @@ function ImageCardNode({ data }: NodeProps<ImageCanvasNode>) {
         </div>
       ) : null}
       <div className="canvas-image-actions nodrag nopan" onPointerDown={(event) => event.stopPropagation()}>
+        {isKitSheet ? (
+          <>
+            <button title="将套件内全部独立透明组件展开到画布" onClick={action("expand-kit")}><Icon name="grid" size={14} /><small>展开单件</small></button>
+            {kitZipUrl ? (
+              <a href={kitZipUrl} download={kitZipFileName} title="下载完整套件 ZIP（大图 + 裁切单件 + manifest）" onPointerDown={(event) => event.stopPropagation()}><Icon name="download" size={14} /><small>套件 ZIP</small></a>
+            ) : null}
+          </>
+        ) : null}
+        {isKitItem ? (
+          <>
+            <button title="1K 参考精修并自动更新套件大图与 ZIP" onClick={action("kit-refine")}><Icon name="spark" size={14} /><small>1K精修</small></button>
+            <button title="同风格随机重抽当前槽位并更新套件" onClick={action("kit-reroll")}><Icon name="refresh" size={14} /><small>重抽</small></button>
+            <button title="一键派生 Normal / Hover / Pressed / Disabled 四态" onClick={action("kit-states")}><Icon name="layers" size={14} /><small>四态</small></button>
+          </>
+        ) : null}
         <button title="用作参考图" onClick={action("reference")}><Icon name="layers" size={14} /><small>参考</small></button>
         <button title="生成变体" onClick={action("variant")}><Icon name="refresh" size={14} /><small>变体</small></button>
         <button title="一键抠图" onClick={action("cutout")}><Icon name="scissors" size={14} /><small>抠图</small></button>
@@ -283,6 +347,7 @@ function CanvasWorkspace({
   onGenerate,
   onUploadReference,
   onRunTool,
+  onAssetUpdated,
   onOpenTool,
   onDeleteAsset,
   onSelectAsset,
@@ -306,6 +371,7 @@ function CanvasWorkspace({
   onGenerate: (request: GenerationRequest) => Promise<void>;
   onUploadReference: (file: File) => Promise<StudioAsset>;
   onRunTool: (request: ToolRunRequest) => Promise<void>;
+  onAssetUpdated?: (asset: StudioAsset) => void;
   onOpenTool: (asset: StudioAsset, tool: "text-edit" | "local-edit" | "cutout" | "upscale" | "crop") => void;
   onDeleteAsset: (asset: StudioAsset) => Promise<void>;
   onSelectAsset: (asset: StudioAsset) => void;
@@ -345,6 +411,8 @@ function CanvasWorkspace({
   const [stepsTouched, setStepsTouched] = useState(false);
   const [allowText, setAllowText] = useState(false);
   const [megapixels, setMegapixels] = useState(1);
+  const [kitPresets, setKitPresets] = useState<UiKitPresetSummary[]>(defaultUiKitPresets);
+  const [kitPreset, setKitPreset] = useState("core");
   const [referenceIds, setReferenceIds] = useState<string[]>([]);
   const [advanced, setAdvanced] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -374,14 +442,57 @@ function CanvasWorkspace({
   const selectedModel = modelOptions.find((item) => item.value === model) || modelOptions[0];
   const modelReady = !selectedModel.backend || readyBackends.includes(selectedModel.backend);
   const mossReady = readyBackends.includes("moss");
+  const activeKitPreset = kitPresets.find((item) => item.id === kitPreset) || kitPresets[0];
   const supportsTextToggle = mode === "page" || mode === "reference" || mode === "layout";
   const canAllowText = supportsTextToggle && mossReady && (model === "auto" || model === "moss");
   const effectiveAllowText = allowText && canAllowText;
   const canGenerate = prompt.trim().length > 0 && (!activeMode.needsRef || referenceAssets.length > 0) && serverReady && modelReady && !submitting;
+
+  useEffect(() => {
+    let cancelled = false;
+    api.uiKitPresets()
+      .then((list) => {
+        if (!cancelled && Array.isArray(list) && list.length) {
+          setKitPresets(list);
+        }
+      })
+      .catch(() => {
+        // Keep built-in preset fallback if offline.
+      });
+    return () => { cancelled = true; };
+  }, []);
   useEffect(() => {
     if (!focusAssetRequest) return;
+    const targetId = focusAssetRequest.assetId;
+    if (!rf.getNode(targetId)) {
+      const targetAsset = assetMap.get(targetId);
+      if (targetAsset) {
+        revealOnCanvas([targetId]);
+        setNodes((current) => {
+          if (current.some((node) => node.id === targetId)) return current;
+          const center = rf.screenToFlowPosition({ x: window.innerWidth * 0.52, y: window.innerHeight * 0.48 });
+          const size = nodeDimensions(targetAsset);
+          let origin = { x: center.x - size.width / 2, y: center.y - size.height / 2 };
+          const overlaps = (point: { x: number; y: number }) => current.some((node) => {
+            const width = (typeof node.style?.width === "number" ? node.style.width : node.measured?.width) || 320;
+            const height = (typeof node.style?.height === "number" ? node.style.height : node.measured?.height) || 260;
+            return point.x < node.position.x + width + 24
+              && point.x + size.width > node.position.x - 24
+              && point.y < node.position.y + height + 24
+              && point.y + size.height > node.position.y - 24;
+          });
+          for (let row = 1; row <= 24 && overlaps(origin); row += 1) {
+            origin = { x: center.x - size.width / 2, y: center.y - size.height / 2 + row * (size.height + 36) };
+          }
+          return [
+            ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
+            makeImageNode(targetAsset, origin, true),
+          ];
+        });
+      }
+    }
     const timer = window.setTimeout(() => {
-      const node = rf.getNode(focusAssetRequest.assetId);
+      const node = rf.getNode(targetId);
       if (!node) return;
       const width = node.measured?.width ?? (typeof node.style?.width === "number" ? node.style.width : 320);
       const height = node.measured?.height ?? (typeof node.style?.height === "number" ? node.style.height : 260);
@@ -389,9 +500,9 @@ function CanvasWorkspace({
         zoom: Math.max(rf.getZoom(), 0.55),
         duration: 420,
       });
-    }, 80);
+    }, 100);
     return () => window.clearTimeout(timer);
-  }, [focusAssetRequest, rf]);
+  }, [assetMap, focusAssetRequest, rf, setNodes]);
 
   const toolAsset = toolPanel ? assetMap.get(toolPanel.assetId) : undefined;
 
@@ -403,12 +514,18 @@ function CanvasWorkspace({
       const kept = current.filter((node) => validIds.has(node.id));
       const existing = new Set(kept.map((node) => node.id));
       const hidden = new Set(hiddenIds);
-      const missing = assets.filter((asset) => !existing.has(asset.id) && !hidden.has(asset.id));
+      const missing = assets.filter((asset) => {
+        if (existing.has(asset.id) || hidden.has(asset.id)) return false;
+        const isBulkKitItem = asset.metadata?.kitRole === "item"
+          && asset.metadata?.tool !== "kit-refine"
+          && asset.metadata?.tool !== "kit-reroll";
+        return !isBulkKitItem;
+      });
       if (!missing.length) return kept;
 
       const canvasCenter = rf.screenToFlowPosition({ x: window.innerWidth * 0.52, y: window.innerHeight * 0.48 });
       const useGrid = kept.length === 0;
-      // 新批次按网格摆放（最多 3 列），若压到已有节点则向下（再向右）平移找空位
+      // 新批次按网格摆放（最多 3 列），若压到已有节点则向下（再向右）平移找空位；单个精修/重抽件优先紧邻原图右侧放置
       const sizes = missing.map(nodeDimensions);
       const gap = 36;
       const cellWidth = Math.max(...sizes.map((size) => size.width)) + gap;
@@ -416,7 +533,17 @@ function CanvasWorkspace({
       const columns = missing.length > 1 ? Math.min(3, missing.length) : 1;
       const batchWidth = columns * cellWidth - gap;
       const batchHeight = Math.ceil(missing.length / columns) * cellHeight - gap;
-      let origin = { x: canvasCenter.x - batchWidth / 2, y: canvasCenter.y - batchHeight / 2 };
+      const sourceId = missing.length === 1 && typeof missing[0].metadata?.sourceAssetId === "string"
+        ? missing[0].metadata.sourceAssetId
+        : null;
+      const sourceNode = sourceId ? kept.find((node) => node.id === sourceId) : undefined;
+      const sourceWidth = sourceNode
+        ? ((typeof sourceNode.style?.width === "number" ? sourceNode.style.width : sourceNode.measured?.width) || 320)
+        : 0;
+      const preferredBase = sourceNode
+        ? { x: sourceNode.position.x + sourceWidth + 32, y: sourceNode.position.y }
+        : { x: canvasCenter.x - batchWidth / 2, y: canvasCenter.y - batchHeight / 2 };
+      let origin = preferredBase;
       if (!useGrid) {
         const overlapsExisting = (point: { x: number; y: number }) => kept.some((node) => {
           const width = (typeof node.style?.width === "number" ? node.style.width : node.measured?.width) || 320;
@@ -427,10 +554,10 @@ function CanvasWorkspace({
             && point.y + batchHeight > node.position.y - 24;
         });
         for (let row = 1; row <= 24 && overlapsExisting(origin); row += 1) {
-          origin = { x: canvasCenter.x - batchWidth / 2, y: canvasCenter.y - batchHeight / 2 + row * (batchHeight + gap) };
+          origin = { x: preferredBase.x, y: preferredBase.y + row * (batchHeight + gap) };
         }
         for (let column = 1; column <= 24 && overlapsExisting(origin); column += 1) {
-          origin = { x: canvasCenter.x - batchWidth / 2 + column * (batchWidth + gap), y: canvasCenter.y - batchHeight / 2 };
+          origin = { x: preferredBase.x + column * (batchWidth + gap), y: preferredBase.y };
         }
       }
       const additions = missing.map((asset, index) => makeImageNode(
@@ -503,14 +630,28 @@ function CanvasWorkspace({
   function chooseMode(next: GenerationRequest["mode"]) {
     setMode(next);
     setError("");
+    if (next === "ui-kit") {
+      setAspect(activeKitPreset.aspect);
+      setCount(1);
+      if (megapixels < 1.5) setMegapixels(1.5);
+      return;
+    }
     const nextAspect = defaultAspectForMode[next];
     if (nextAspect) setAspect(nextAspect);
   }
 
+  function chooseKitPreset(nextPresetId: string) {
+    setKitPreset(nextPresetId);
+    const matched = kitPresets.find((item) => item.id === nextPresetId);
+    if (matched) setAspect(matched.aspect);
+  }
+
   function addReference(asset: StudioAsset) {
-    setReferenceIds((current) => current.includes(asset.id) ? current : [...current, asset.id]);
-    // 参考图统一进入通用改图模式；MOSS 模型由后端自动路由到 moss-edit。
-    if (mode !== "reference" && mode !== "layout" && mode !== "qwen21-edit") {
+    setReferenceIds((current) => mode === "ui-kit"
+      ? [asset.id]
+      : (current.includes(asset.id) ? current : [...current, asset.id]));
+    // 参考图统一进入通用改图模式；在 UI 套件模式下则作为风格锁定参考图保留原模式。
+    if (mode !== "reference" && mode !== "layout" && mode !== "qwen21-edit" && mode !== "ui-kit") {
       chooseMode("qwen21-edit");
     }
     focusPrompt();
@@ -554,12 +695,13 @@ function CanvasWorkspace({
         model,
         prompt: prompt.trim(),
         negativePrompt: negativePrompt.trim(),
-        aspect,
-        megapixels,
-        count,
+        aspect: mode === "ui-kit" ? activeKitPreset.aspect : aspect,
+        megapixels: mode === "ui-kit" ? Math.max(1.2, megapixels) : megapixels,
+        count: mode === "ui-kit" ? 1 : count,
         seed,
         steps,
         allowText: effectiveAllowText,
+        kitPreset: mode === "ui-kit" ? activeKitPreset.id : undefined,
         inputAssetIds: referenceAssets.map((asset) => asset.id),
       });
       if (!queueOpen) onToggleQueue();
@@ -669,6 +811,69 @@ function CanvasWorkspace({
     }
   }
 
+  const expandKitItems = useCallback((sheetAsset: StudioAsset) => {
+    const idOrder = Array.isArray(sheetAsset.metadata?.kitItemIds)
+      ? sheetAsset.metadata.kitItemIds.filter((id): id is string => typeof id === "string")
+      : [];
+    const bySheet = assets.filter((item) => item.metadata?.kitSheetId === sheetAsset.id);
+    const items = idOrder.length
+      ? idOrder.map((id) => assetMap.get(id)).filter((item): item is StudioAsset => Boolean(item))
+      : bySheet;
+
+    if (!items.length) {
+      onNotify("未找到该套件关联的独立组件，可在资产库查看");
+      return;
+    }
+
+    const itemIds = items.map((item) => item.id);
+    revealOnCanvas(itemIds);
+    const itemIdSet = new Set(itemIds);
+
+    setNodes((current) => {
+      const existing = new Set(current.map((node) => node.id));
+      const toAdd = items.filter((item) => !existing.has(item.id));
+      const cleared = current.map((node) => (node.selected ? { ...node, selected: false } : node));
+      if (!toAdd.length) {
+        return cleared.map((node) => (itemIdSet.has(node.id) ? { ...node, selected: true } : node));
+      }
+
+      const sheetNode = current.find((node) => node.id === sheetAsset.id);
+      const sheetW = (sheetNode && typeof sheetNode.style?.width === "number" ? sheetNode.style.width : sheetNode?.measured?.width) || 390;
+      const startX = sheetNode ? sheetNode.position.x + sheetW + 48 : 480;
+      const startY = sheetNode ? sheetNode.position.y : 100;
+      const cols = Math.min(3, Math.max(2, Math.ceil(Math.sqrt(toAdd.length))));
+      const sizes = toAdd.map(nodeDimensions);
+      const cellW = Math.max(...sizes.map((size) => size.width)) + 26;
+      const cellH = Math.max(...sizes.map((size) => size.height)) + 26;
+
+      const additions = toAdd.map((item, idx) => makeImageNode(
+        item,
+        {
+          x: startX + (idx % cols) * cellW,
+          y: startY + Math.floor(idx / cols) * cellH,
+        },
+        true,
+      ));
+      return [...cleared, ...additions];
+    });
+
+    onNotify(`已在画布旁展开 ${items.length} 个独立透明组件`);
+    window.setTimeout(() => rf.fitView({ padding: 0.18, duration: 360 }), 60);
+  }, [assetMap, assets, onNotify, rf, setNodes]);
+
+  const runKitSlotTool = useCallback(async (tool: "kit-refine" | "kit-reroll" | "kit-states", asset: StudioAsset) => {
+    setActionBusy(asset.id);
+    setError("");
+    try {
+      await onRunTool({ projectId, assetId: asset.id, tool });
+      if (!queueOpen) onToggleQueue();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "套件工具任务提交失败");
+    } finally {
+      setActionBusy(null);
+    }
+  }, [onRunTool, onToggleQueue, projectId, queueOpen]);
+
   const handleImageAction = useCallback((action: ImageAction, asset: StudioAsset) => {
     if (action === "reference") addReference(asset);
     if (action === "variant") void generateVariation(asset);
@@ -676,8 +881,10 @@ function CanvasWorkspace({
     if (action === "style" || action === "outpaint") openToolPanel(action, asset);
     if (action === "text-edit") onOpenTool(asset, "text-edit");
     if (action === "local-edit") onOpenTool(asset, "local-edit");
+    if (action === "expand-kit") expandKitItems(asset);
+    if (action === "kit-refine" || action === "kit-reroll" || action === "kit-states") void runKitSlotTool(action, asset);
     if (action === "delete") void onDeleteAsset(asset);
-  }, [onDeleteAsset, onOpenTool, referenceIds, model, aspect, megapixels, steps, queueOpen, prompt]);
+  }, [expandKitItems, onDeleteAsset, onOpenTool, runKitSlotTool, referenceIds, model, aspect, megapixels, steps, queueOpen, prompt]);
 
   const actionContext = useMemo(() => ({ assetMap, activeAssetId: activeAsset?.id, onAction: handleImageAction, onOpenDetail: (asset: StudioAsset) => setDetailAsset(asset) }), [activeAsset?.id, assetMap, handleImageAction]);
 
@@ -880,9 +1087,33 @@ function CanvasWorkspace({
     }
 
     const promptText = typeof anchor.metadata.prompt === "string" ? anchor.metadata.prompt : "";
+    const isAnchorKitSheet = anchor.metadata?.kitRole === "sheet";
+    const isAnchorKitItem = anchor.metadata?.kitRole === "item";
+    const anchorZipUrl = typeof anchor.metadata?.kitZipUrl === "string" ? anchor.metadata.kitZipUrl : null;
+    const anchorZipFileName = typeof anchor.metadata?.kitZipFileName === "string" ? anchor.metadata.kitZipFileName : `${anchor.id}_kit.zip`;
     return {
       header,
       entries: [
+        ...(isAnchorKitSheet ? [
+          { kind: "label" as const, key: "uikit", text: "UI 套件" },
+          { kind: "action" as const, action: { key: "expand-kit", label: "展开套件单件到画布", icon: "grid" as const, onSelect: () => expandKitItems(anchor) } },
+          ...(anchorZipUrl ? [{ kind: "action" as const, action: { key: "download-kit-zip", label: "下载套件 ZIP 包", icon: "download" as const, onSelect: () => {
+            const link = document.createElement("a");
+            link.href = anchorZipUrl;
+            link.download = anchorZipFileName;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+          } } }] : []),
+          { kind: "separator" as const, key: "sep-uikit" },
+        ] : []),
+        ...(isAnchorKitItem ? [
+          { kind: "label" as const, key: "uikit-item", text: "套件单件精修" },
+          { kind: "action" as const, action: { key: "kit-refine", label: "1K 精修重绘（自动更新套件）", icon: "spark" as const, onSelect: () => void runKitSlotTool("kit-refine", anchor) } },
+          { kind: "action" as const, action: { key: "kit-reroll", label: "同风格重抽此槽位", icon: "refresh" as const, onSelect: () => void runKitSlotTool("kit-reroll", anchor) } },
+          { kind: "action" as const, action: { key: "kit-states", label: "派生按钮四态（同步 ZIP）", icon: "layers" as const, onSelect: () => void runKitSlotTool("kit-states", anchor) } },
+          { kind: "separator" as const, key: "sep-uikit-item" },
+        ] : []),
         { kind: "label", key: "generate", text: "生成" },
         { kind: "action", action: { key: "reference", label: "用作参考图", icon: "layers", onSelect: () => addReference(anchor) } },
         { kind: "action", action: { key: "variant", label: "生成变体", icon: "refresh", onSelect: () => void generateVariation(anchor) } },
@@ -1104,9 +1335,9 @@ function CanvasWorkspace({
               ))}
             </div>
 
-            {(referenceAssets.length > 0 || activeMode.needsRef) ? (
+            {(referenceAssets.length > 0 || activeMode.needsRef || mode === "ui-kit") ? (
               <div className="dock-reference-row">
-                <span>参考图</span>
+                <span>{mode === "ui-kit" ? "风格参考图（可选）" : "参考图"}</span>
                 {referenceAssets.map((asset, index) => (
                   <div className="dock-reference" key={asset.id}>
                     <img src={asset.fileUrl} alt={asset.name} />
@@ -1116,7 +1347,11 @@ function CanvasWorkspace({
                 ))}
                 <button type="button" className="dock-add-reference" title="上传参考图" aria-label="上传参考图" onClick={() => fileInputRef.current?.click()}><Icon name="plus" size={14} /></button>
                 {!referenceAssets.length ? (
-                  <span className="dock-reference-hint">点击「+」上传参考图，或把画布/素材库里的图片点「参考」加入</span>
+                  <span className="dock-reference-hint">
+                    {mode === "ui-kit"
+                      ? "可选：上传或点选一张概念图/主界面，自动提取配色与材质锁定全套风格"
+                      : "点击「+」上传参考图，或把画布/素材库里的图片点「参考」加入"}
+                  </span>
                 ) : null}
               </div>
             ) : null}
@@ -1132,17 +1367,37 @@ function CanvasWorkspace({
                     void submitGeneration();
                   }
                 }}
-                placeholder={mode === "character"
-                  ? "描述角色、服装、视角与画风。Ctrl + Enter 生成"
-                  : effectiveAllowText
-                    ? "用引号写明要渲染的文字，例如：顶部标题写着\"背包\"，其余区域不要出现其他文字。Ctrl + Enter 生成"
-                    : "输入画面描述：风格、材质、构图与光线。Ctrl + Enter 生成"}
+                placeholder={mode === "ui-kit"
+                  ? "描述想要的 UI 套件主题、材质与配色，例如：赛博朋克霓虹商店与战斗弹窗套件，发光边框，简洁无文字。Ctrl + Enter 生成"
+                  : mode === "character"
+                    ? "描述角色、服装、视角与画风。Ctrl + Enter 生成"
+                    : effectiveAllowText
+                      ? "用引号写明要渲染的文字，例如：顶部标题写着\"背包\"，其余区域不要出现其他文字。Ctrl + Enter 生成"
+                      : "输入画面描述：风格、材质、构图与光线。Ctrl + Enter 生成"}
                 maxLength={2000}
               />
             </div>
 
+            {mode === "ui-kit" ? (
+              <div className="dock-kit-summary">
+                <span>{activeKitPreset.name}（{activeKitPreset.slotCount} 件）：</span>
+                <small>{activeKitPreset.slotLabels.join(" · ")}</small>
+              </div>
+            ) : null}
+
             <div className="dock-chips-row">
               <div className="dock-chips-left">
+                {mode === "ui-kit" ? (
+                  <label className="dock-chip" title="选择 UI 套件预设蓝图">
+                    <Icon name="grid" size={13} />
+                    <span className="dock-chip-static">{activeKitPreset.name} · {activeKitPreset.slotCount}件</span>
+                    <select value={activeKitPreset.id} onChange={(event) => chooseKitPreset(event.target.value)}>
+                      {kitPresets.map((item) => (
+                        <option key={item.id} value={item.id}>{item.name}（{item.slotCount} 件 · {item.aspect}）</option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
                 <label className="dock-chip" title="生成模型">
                   <Icon name="cpu" size={13} />
                   <span className="dock-chip-static">{modelReady ? selectedModel.label : `${selectedModel.label} 未就绪`}</span>
@@ -1154,18 +1409,26 @@ function CanvasWorkspace({
                     ))}
                   </select>
                 </label>
-                <label className="dock-chip" title="画面比例">
-                  <span className="dock-chip-static">{aspect}</span>
-                  <select value={aspect} onChange={(event) => setAspect(event.target.value)}>
-                    {aspects.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                  </select>
-                </label>
-                <label className="dock-chip" title="生成数量">
-                  <span className="dock-chip-static">×{count}</span>
-                  <select value={count} onChange={(event) => setCount(Number(event.target.value))}>
-                    <option value={1}>1</option><option value={2}>2</option><option value={3}>3</option><option value={4}>4</option>
-                  </select>
-                </label>
+                {mode === "ui-kit" ? (
+                  <span className="dock-chip" title="由套件蓝图决定比例与套数">
+                    <span className="dock-chip-static">{activeKitPreset.aspect} · 1 套透明精抠</span>
+                  </span>
+                ) : (
+                  <>
+                    <label className="dock-chip" title="画面比例">
+                      <span className="dock-chip-static">{aspect}</span>
+                      <select value={aspect} onChange={(event) => setAspect(event.target.value)}>
+                        {aspects.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                      </select>
+                    </label>
+                    <label className="dock-chip" title="生成数量">
+                      <span className="dock-chip-static">×{count}</span>
+                      <select value={count} onChange={(event) => setCount(Number(event.target.value))}>
+                        <option value={1}>1</option><option value={2}>2</option><option value={3}>3</option><option value={4}>4</option>
+                      </select>
+                    </label>
+                  </>
+                )}
                 {supportsTextToggle ? (
                   <button
                     type="button"
@@ -1191,7 +1454,7 @@ function CanvasWorkspace({
               <div className="dock-chips-right">
                 <button type="button" className="dock-clear" onClick={clearAll}>全部清空</button>
                 <button type="submit" className="dock-generate" disabled={!canGenerate}>
-                  {submitting ? <Spinner label="提交中" /> : <><Icon name="spark" size={15} /><span>生成</span><b>×{count}</b></>}
+                  {submitting ? <Spinner label="提交中" /> : mode === "ui-kit" ? <><Icon name="spark" size={15} /><span>生成套件</span><b>{activeKitPreset.slotCount}件</b></> : <><Icon name="spark" size={15} /><span>生成</span><b>×{count}</b></>}
                 </button>
               </div>
             </div>
@@ -1200,7 +1463,7 @@ function CanvasWorkspace({
 
             {advanced ? (
               <div className="dock-advanced">
-                <label>分辨率<select value={megapixels} onChange={(event) => setMegapixels(Number(event.target.value))}><option value={0.7}>0.7 MP</option><option value={1}>1 MP</option><option value={1.2}>1.2 MP</option></select></label>
+                <label>分辨率<select value={megapixels} onChange={(event) => setMegapixels(Number(event.target.value))}><option value={0.7}>0.7 MP</option><option value={1}>1 MP</option><option value={1.2}>1.2 MP</option><option value={1.5}>1.5 MP（推荐套件）</option></select></label>
                 <label>种子<input type="number" value={seed} onChange={(event) => setSeed(Number(event.target.value))} /></label>
                 <label>步数<input type="number" min={4} max={80} value={steps} onChange={(event) => { setStepsTouched(true); setSteps(Number(event.target.value)); }} /></label>
                 <label className="dock-negative">负向提示词<textarea value={negativePrompt} onChange={(event) => setNegativePrompt(event.target.value)} /></label>
@@ -1236,6 +1499,12 @@ function CanvasWorkspace({
             onDelete={onDeleteAsset}
             onContinue={(asset, tool) => { setDetailAsset(null); onOpenTool(asset, tool); }}
             onUseAsReference={(asset) => { addReference(asset); setDetailAsset(null); }}
+            onExpandKit={(asset) => { expandKitItems(asset); }}
+            onRunTool={onRunTool}
+            onAssetUpdated={(updated) => {
+              onAssetUpdated?.(updated);
+              setDetailAsset((current) => current?.id === updated.id ? updated : current);
+            }}
           />
         ) : null}
       </section>
@@ -1257,6 +1526,7 @@ export function CreateView(props: {
   onGenerate: (request: GenerationRequest) => Promise<void>;
   onUploadReference: (file: File) => Promise<StudioAsset>;
   onRunTool: (request: ToolRunRequest) => Promise<void>;
+  onAssetUpdated?: (asset: StudioAsset) => void;
   onOpenTool: (asset: StudioAsset, tool: "text-edit" | "local-edit" | "cutout" | "upscale" | "crop") => void;
   onDeleteAsset: (asset: StudioAsset) => Promise<void>;
   onSelectAsset: (asset: StudioAsset) => void;
