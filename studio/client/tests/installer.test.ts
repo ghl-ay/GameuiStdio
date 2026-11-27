@@ -225,12 +225,46 @@ describe("dry run", () => {
         force: false,
         dryRun: true,
         nonInteractive: true,
+        targetPlatform: "windows-x64",
       },
       manifest,
     );
     expect(report.ok).toBe(true);
     expect(report.checks.dry_run).toBe(true);
     expect(() => readFileSync(join(home, ".codex", "config.toml"))).toThrow();
+  });
+
+  test("rejects mismatched target platform", () => {
+    const root = mkdtempSync(join(tmpdir(), "game-ui-studio-platform-test-"));
+    const home = join(root, "home");
+    const archive = join(root, "archive");
+    mkdirSync(archive, { recursive: true });
+    const manifest: ArchiveManifest = {
+      schema_version: 1,
+      product_version: "0.1.0",
+      platform: "windows-x64",
+      arch: "x64",
+      built_at: "2026-11-03T00:00:00Z",
+      python: "3.11",
+      image_master: { repository: "test", commit: "test" },
+      bun: "1.4.2",
+      uv: "0.6.13",
+    };
+    expect(() =>
+      installClient(
+        {
+          archiveRoot: archive,
+          client: "codex",
+          comfyuiUrl: "http://127.0.0.1:8188",
+          home,
+          force: false,
+          dryRun: true,
+          nonInteractive: true,
+          targetPlatform: "macos-arm64",
+        },
+        manifest,
+      ),
+    ).toThrow("does not match this machine");
   });
 });
 

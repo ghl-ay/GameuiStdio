@@ -510,9 +510,8 @@ function writeConfig(
   writeFileSync(target.configPath, merged, "utf8");
 }
 
-function validateArchive(archiveRoot: string, manifest: ArchiveManifest): void {
+function validateArchive(archiveRoot: string, manifest: ArchiveManifest, expectedPlatform = platformKey()): void {
   if (manifest.schema_version !== 1) throw new Error(`unsupported manifest schema: ${manifest.schema_version}`);
-  const expectedPlatform = platformKey();
   if (manifest.platform !== expectedPlatform) {
     throw new Error(`bundle platform ${manifest.platform} does not match this machine (${expectedPlatform})`);
   }
@@ -633,7 +632,7 @@ export function uninstallClient(options: InstallOptions, manifest: ArchiveManife
 export function installClient(options: InstallOptions, manifest: ArchiveManifest): InstallReport {
   const home = resolve(options.home || homedir());
   const archiveRoot = resolve(options.archiveRoot);
-  validateArchive(archiveRoot, manifest);
+  validateArchive(archiveRoot, manifest, options.targetPlatform);
   const comfyuiUrl = normalizeComfyUrl(options.comfyuiUrl);
   const targets = resolveClientTargets(home, options.client);
   const studioHome = join(home, ".game-ui-studio");

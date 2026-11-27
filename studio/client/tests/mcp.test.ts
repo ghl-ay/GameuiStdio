@@ -5,8 +5,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
+let mockHost: ReturnType<typeof Bun.serve>;
 let child: ChildProcessWithoutNullStreams;
 let nextId = 1;
+let activeSession = "test-session-1";
 const pending = new Map<number, (value: any) => void>();
 
 function request(method: string, params?: unknown): Promise<any> {
@@ -25,8 +27,78 @@ function request(method: string, params?: unknown): Promise<any> {
 }
 
 beforeAll(() => {
+  mockHost = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname !== "/mcp" || req.method !== "POST") {
+        return new Response("not found", { status: 404 });
+      }
+      const body = (await req.json()) as { id?: unknown; method?: string; params?: any };
+      if (body.method === "initialize") {
+        return Response.json(
+          {
+            jsonrpc: "2.0",
+            id: body.id,
+            result: {
+              protocolVersion: "2025-06-18",
+              capabilities: { tools: { listChanged: false } },
+              serverInfo: { name: "game-ui-studio", version: "0.3.0" },
+            },
+          },
+          { headers: { "Mcp-Session-Id": activeSession } },
+        );
+      }
+
+      const session = req.headers.get("Mcp-Session-Id");
+      if (session !== activeSession) {
+        return Response.json({ error: "unknown or expired Mcp-Session-Id" }, { status: 404 });
+      }
+
+      if (body.method === "tools/list") {
+        return Response.json({
+          jsonrpc: "2.0",
+          id: body.id,
+          result: {
+            tools: [
+              { name: "studio_generate_image", inputSchema: { type: "object", properties: {} } },
+              { name: "studio_run_image_tool", inputSchema: { type: "object", properties: {} } },
+              { name: "studio_wait_job", inputSchema: { type: "object", properties: {} } },
+              { name: "studio_optimize_prompt", inputSchema: { type: "object", properties: {} } },
+              { name: "studio_list_templates", inputSchema: { type: "object", properties: {} } },
+            ],
+          },
+        });
+      }
+
+      if (body.method === "tools/call" && body.params?.name === "studio_optimize_prompt") {
+        const args = body.params.arguments ?? {};
+        const remove = Array.isArray(args.remove) ? args.remove.join("、") : "";
+        return Response.json({
+          jsonrpc: "2.0",
+          id: body.id,
+          result: {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  source: "local",
+                  prompt: `删除并避免出现：${remove}。`,
+                  negativePrompt: `残留：${remove}`,
+                }),
+              },
+            ],
+          },
+        });
+      }
+
+      return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "method not found" } });
+    },
+  });
+
+  const apiUrl = mockHost.url.toString().replace(/\/$/, "");
   child = spawn(process.execPath, [join(here, "..", "mcp", "game-ui-studio-mcp.ts")], {
-    env: { ...process.env, GAME_UI_STUDIO_API_URL: "http://127.0.0.1:8191" },
+    env: { ...process.env, GAME_UI_STUDIO_API_URL: apiUrl },
     stdio: ["pipe", "pipe", "pipe"],
   });
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -38,10 +110,11 @@ beforeAll(() => {
 
 afterAll(() => {
   child?.kill();
+  mockHost?.stop(true);
 });
 
 describe("game-ui-studio MCP", () => {
-  test("initializes and exposes generation tools", async () => {
+  test("initializes and exposes host and local file tools", async () => {
     const initialized = await request("initialize", {
       protocolVersion: "2024-11-05",
       capabilities: {},
@@ -56,9 +129,12 @@ describe("game-ui-studio MCP", () => {
     expect(names).toContain("studio_wait_job");
     expect(names).toContain("studio_optimize_prompt");
     expect(names).toContain("studio_list_templates");
+    expect(names).toContain("studio_upload_asset_file");
+    expect(names).toContain("studio_download_asset_file");
   });
 
-  test("optimizes prompts locally without cloud credentials", async () => {
+  test("forwards tools/call to host and recovers expired sessions", async () => {
+    activeSession = "test-session-2";
     const response = await request("tools/call", {
       name: "studio_optimize_prompt",
       arguments: {

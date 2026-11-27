@@ -29,6 +29,7 @@ export interface InstallOptions {
   uninstall?: boolean;
   allowPythonDownload?: boolean;
   browserProxy?: string;
+  targetPlatform?: string;
   skipDependencies?: boolean;
   skipSelfCheck?: boolean;
 }
