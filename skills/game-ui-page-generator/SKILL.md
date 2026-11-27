@@ -60,15 +60,14 @@ description: Designs and generates one complete game UI page at a time using an 
 
 反向限制至少包含：
 
-- 乱码、错误文字、商标和未经授权角色
+- 乱码、错误文字、多余空白占位框（空弹窗/空白标签框）、商标和未经授权角色
 - 按钮变形、错误透视、元素粘连、主体遮挡
 - 信息层级混乱、过度复杂、低清晰度
 - 违反契约的色调、光向、材质或圆角
 
 ## 图片生成
 
-
-Codex + ComfyUI 环境优先调用 `game-ui-comfyui` 的 `page` 或 `layout` 模式，并把实际输出保存到 `assets/pages/`。中文、多参考图或局部改稿优先用 `qwen21` / `qwen21-edit`。
+Codex + ComfyUI 环境优先调用 `game-ui-comfyui` 的 `page`（MOSS-Image）或 `layout`（Qwen-Image 2.1 Edit）模式，并把实际输出保存到 `assets/pages/`；不要在无文字底板提示词里写“留出文字位置”或 `blank label plates`，以免模型凭空绘制空白 UI 框。如需直接由 MOSS-Image 渲染精确文字，在 Studio 创作台开启「渲染文字 · MOSS」或 MCP 传 `allowText: true`（或在 CLI 传 `--allow-text` 并用引号写出全部文案）。中文、多参考图或局部改稿优先用 `qwen21-edit`。
 
 如果使用 Game UI Studio MCP 修改已有页面上的标题、按钮文案或标签，调用 `studio_run_image_tool` 的 `text-edit`，不要调用 `local-edit`。`local-edit` 仅用于蒙版内的物体、背景或局部设计替换。
 

@@ -87,14 +87,29 @@ public sealed partial class GenerationRunner
             .ToList();
         var config = _configProvider();
         var hasReferences = inputAssets.Count > 0;
-        var effectiveMode = ResolveWorkflowMode(request.Mode, request.Model, hasReferences);
+        IReadOnlyCollection<string>? readyBackends = null;
+        if (string.IsNullOrWhiteSpace(request.Model) || request.Model.Equals("auto", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var health = await GetHealthAsync(cancellationToken).ConfigureAwait(false);
+                if (health.Ok && health.ReadyBackends.Count > 0)
+                    readyBackends = health.ReadyBackends;
+            }
+            catch
+            {
+                // Keep default routing when status probe is unavailable.
+            }
+        }
+        var effectiveMode = ResolveWorkflowMode(request.Mode, request.Model, hasReferences, request.AllowText, readyBackends);
         var arguments = BuildGenerationArguments(
             request,
             inputAssets.Select(asset => asset.FilePath),
             outputPath,
-            $"http://127.0.0.1:{config.ComfyUiPort}");
+            $"http://127.0.0.1:{config.ComfyUiPort}",
+            readyBackends);
 
-        await RunComfyCommandAsync(job.Id, arguments, cancellationToken, progress =>
+        var comfyResult = await RunComfyCommandAsync(job.Id, arguments, cancellationToken, progress =>
         {
             _store.UpdateJob(job.Id, item => item.Progress = Math.Clamp(progress, 3, 92));
         }).ConfigureAwait(false);
@@ -113,11 +128,14 @@ public sealed partial class GenerationRunner
                 ["negativePrompt"] = request.NegativePrompt,
                 ["mode"] = request.Mode,
                 ["effectiveMode"] = effectiveMode,
-                ["effectivePrompt"] = BuildModePrompt(request.Mode, request.Prompt, hasReferences),
+                ["intent"] = ResolvePromptIntent(request.Mode),
+                ["allowText"] = request.AllowText,
+                ["effectivePrompt"] = comfyResult.PromptFinal ?? BuildModePrompt(request.Mode, request.Prompt, hasReferences),
                 ["model"] = request.Model,
                 ["aspect"] = request.Aspect,
                 ["megapixels"] = request.Megapixels,
                 ["seed"] = request.Seed,
+                ["actualSeed"] = comfyResult.Seed,
                 ["steps"] = request.Steps,
                 ["jobId"] = job.Id,
                 ["inputAssetIds"] = request.InputAssetIds,

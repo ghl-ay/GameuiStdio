@@ -4,14 +4,12 @@
 
 ## 前置
 
-- ComfyUI 运行在 `http://127.0.0.1:8188`
-- ComfyUI 0.43.0+；`reference` / `layout` 依赖内置节点 `ReferenceMultiLatent`，不是自定义节点
-- 至少一个生成后端已安装：FLUX 3 Klein 或 Qwen-Image 2.1
+- ComfyUI 运行在 `http://127.0.0.1:8188`（0.43.0+）
+- 生成后端采用 **MOSS-Image + Qwen-Image 2.1** 双引擎：
+  - **MOSS-Image**（默认负责 `page` / `component` / `panel` / `moss` / `moss-layout` / `moss-edit`）：安装 SFT INT8 主模型、Qwen3.5 9B 文本编码器、FLUX.2 small VAE；编辑模式另需 MOSS-Image 编辑 LoRA
+  - **Qwen-Image 2.1**（默认负责 `qwen21` / `qwen21-edit` / `reference` / `layout` / `qwen21-inpaint`）：安装 INT8 主模型、Qwen3-VL 8B 文本编码器和 Qwen 2.1 VAE
 - 抠图时安装 BiRefNet `General.safetensors`
-- 使用 Qwen-Image 2.1 时安装 INT8 主模型、Qwen3-VL 8B 文本编码器和 Qwen 2.1 VAE
-- 使用 MOSS-Image 时安装 SFT INT8 主模型、Qwen3.5 9B 文本编码器、FLUX.2 small VAE；编辑模式另需 MOSS-Image 编辑 LoRA
-- Python 3.9+
-- `pip install -r requirements.txt`
+- Python 3.9+，`pip install -r requirements.txt`
 
 ## 快速检查
 
@@ -19,14 +17,13 @@
 python scripts/comfyui_ui.py status --backend auto --strict
 
 # 只检查实际使用的生成后端
-python scripts/comfyui_ui.py status --backend flux3 --strict
-python scripts/comfyui_ui.py status --backend qwen21 --strict
 python scripts/comfyui_ui.py status --backend moss --strict
+python scripts/comfyui_ui.py status --backend qwen21 --strict
 ```
 
 MOSS-Image 默认用 SFT 检查点：Base 没有后训练，文字分组和排版明显更弱，只适合挂社区 LoRA。
 
-`auto` 只要任一生成后端可用即通过；BiRefNet 在 `birefnet_ready` 中单独报告，不影响生成后端的 readiness。`reference` / `layout` 还要求 `ReferenceMultiLatent` 存在，旧版 ComfyUI 需升级。
+`auto` 只要任一生成后端可用即通过；BiRefNet 在 `birefnet_ready` 中单独报告，不影响生成后端的 readiness。
 
 ## 服务地址配置
 
@@ -54,7 +51,7 @@ Mac / 局域网示例：
 ```bash
 git clone https://github.com/ghl-ay/game-ui-agent-studio.git
 cd game-ui-agent-studio
-python3 integrations/comfyui/build_bundle.py   --output ~/.agents/skills/game-ui-comfyui
+python3 integrations/comfyui/build_bundle.py --output ~/.agents/skills/game-ui-comfyui
 python3 -m pip install -r ~/.agents/skills/game-ui-comfyui/requirements.txt
 ```
 
@@ -86,9 +83,10 @@ python scripts/init_project.py my-game
 
 ```powershell
 python scripts\comfyui_ui.py qwen21 `
-  --prompt "A polished Chinese fantasy game shop UI, dark navy and antique gold, blank labels" `
-  --output assets\pages\shop-qwen-v1.png `
-  --aspect 16:9 `
+  --raw-prompt `
+  --prompt "A stylized fantasy ranger character portrait, clean neutral background" `
+  --output assets\characters\ranger-v1.png `
+  --aspect 3:4 `
   --steps 25
 ```
 
@@ -98,6 +96,7 @@ python scripts\comfyui_ui.py qwen21 `
 python scripts\comfyui_ui.py qwen21-edit `
   --image refs\home-wireframe.png `
   --image refs\style-reference.png `
+  --intent layout `
   --prompt "Preserve the first image's layout, apply the second image's materials, remove all readable text" `
   --output assets\pages\home-restyled-v1.png
 ```
@@ -113,7 +112,7 @@ python <bundle>\scripts\comfyui_ui.py page `
   --aspect 16:9
 
 python <bundle>\scripts\comfyui_ui.py component `
-  --prompt "single ornate game UI button, blank center, isolated on pure magenta" `
+  --prompt "single ornate game UI button, finished beveled surface, isolated on pure magenta" `
   --output assets\components\button-normal.png `
   --aspect 1:1
 
@@ -145,10 +144,9 @@ GDD/PRD/交互
 
 ## 注意
 
-- Bundle 自带 8 个可导入 ComfyUI 的 workflow：6 个 FLUX 3 工作流和 2 个 Qwen-Image 2.1 工作流。
+- Bundle 自带 3 个可导入 ComfyUI 的工作流：`ui_cutout_birefnet.json`、`qwen21_t2i.json`、`qwen21_image_edit.json`。
+- `--raw-prompt` 与 `--intent` 对所有生成后端通用；非 UI 生成请务必加 `--raw-prompt` 或 `--intent none`。
 - 页面图是视觉稿，不是可直接交付的最终 UI 工程。
-- `reference` / `layout` 依赖 ComfyUI 0.43.0+ 的内置 `ReferenceMultiLatent`；节点缺失时升级 ComfyUI，不要另装同名自定义节点。
-- 参考图强布局模式必须使用无文字灰模；有文字的低 denoise 会保留文字。
-- 12GB 显存建议 1MP、batch 1、16 steps、CFG 1。
-- 中文正式文案不要依赖生图，生成无文字底板后在引擎或设计工具里排版。
-- FLUX Community License 商用前请核对授权。
+- 参考图强布局模式必须使用无文字灰模；有文字的参考图应明确要求移除文字。
+- 12GB 显存建议 1MP、batch 1、25 steps（MOSS Edit 30 steps）。
+- 未开启 `--allow-text`（MOSS）时，中文正式文案不要依赖生图，生成无文字底板后在引擎或设计工具里排版。

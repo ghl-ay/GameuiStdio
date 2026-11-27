@@ -10,6 +10,7 @@ import type {
   ToolRunRequest,
   ViewKey,
 } from "./types";
+import { studioTemplates } from "./templates";
 import { CreateView } from "./components/CreateView";
 import { JobQueue } from "./components/JobQueue";
 import { AssetLibrary } from "./components/AssetLibrary";
@@ -43,6 +44,7 @@ export default function App() {
   const [trashAssets, setTrashAssets] = useState<StudioAsset[]>([]);
   const [jobs, setJobs] = useState<StudioJob[]>([]);
   const [activeAsset, setActiveAsset] = useState<StudioAsset | undefined>();
+  const [templates, setTemplates] = useState<StudioTemplate[]>(studioTemplates);
   const [referencePreset, setReferencePreset] = useState<StudioAsset | undefined>();
   const [templatePreset, setTemplatePreset] = useState<StudioTemplate | undefined>();
   const [toolPreset, setToolPreset] = useState<{ assetId: string; tool: ToolRunRequest["tool"]; nonce: number } | undefined>();
@@ -66,6 +68,14 @@ export default function App() {
     document.documentElement.dataset.runtime = isWebView ? "webview" : "browser";
     window.localStorage.setItem("game-ui-studio-theme", theme);
   }, [isWebView, theme]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.templates()
+      .then((items) => { if (!cancelled && Array.isArray(items) && items.length > 0) setTemplates(items); })
+      .catch(() => { /* Keep built-in fallback templates when offline. */ });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -375,6 +385,7 @@ export default function App() {
                   projectName={activeProject.name}
                   assets={assets}
                   jobs={jobs}
+                  templates={templates}
                   activeAsset={activeAsset}
                   focusAssetRequest={focusAssetRequest}
                   referencePreset={referencePreset}
@@ -423,7 +434,7 @@ export default function App() {
             {view === "decompose" && activeProject ? (
               <DecomposeView projectId={activeProject.id} assets={assets} onRun={runTool} onUpload={uploadReference} />
             ) : null}
-            {view === "templates" ? <TemplatesView onUse={useTemplate} /> : null}
+            {view === "templates" ? <TemplatesView templates={templates} onUse={useTemplate} /> : null}
           </div>
         )}
       </main>

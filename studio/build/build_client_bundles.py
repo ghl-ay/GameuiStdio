@@ -414,18 +414,23 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", choices=sorted(PLATFORM_LABELS), action="append")
     parser.add_argument("--all", action="store_true")
+    parser.add_argument("--sync-only", action="store_true", help="Refresh only the incremental skill sync directory")
     parser.add_argument("--output", type=Path, default=STUDIO / "dist" / "client")
     parser.add_argument("--image-master-source", type=Path)
     parser.add_argument("--bun-source", type=Path)
     parser.add_argument("--uv-source", type=Path)
     args = parser.parse_args()
+    output = args.output.expanduser().resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    if args.sync_only:
+        sync_manifest = write_sync_assets(output)
+        print(f"Skill sync manifest: {sync_manifest}")
+        return 0
     platforms = args.platform or []
     if args.all:
         platforms = sorted(PLATFORM_LABELS)
     if not platforms:
-        parser.error("choose --all or at least one --platform")
-    output = args.output.expanduser().resolve()
-    output.mkdir(parents=True, exist_ok=True)
+        parser.error("choose --all, --sync-only, or at least one --platform")
     entries = []
     for platform in dict.fromkeys(platforms):
         entry = build_platform(

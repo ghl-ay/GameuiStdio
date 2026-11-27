@@ -4,6 +4,7 @@ import type {
   StudioAsset,
   StudioJob,
   StudioProject,
+  StudioTemplate,
   ToolRunRequest,
 } from "./types";
 
@@ -25,6 +26,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => request<HealthResponse>("/api/health"),
+  templates: () => request<StudioTemplate[]>("/api/templates"),
 
   projects: () => request<StudioProject[]>("/api/projects"),
   createProject: (body: { name: string; description?: string; styleNotes?: string }) =>

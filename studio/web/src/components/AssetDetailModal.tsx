@@ -11,14 +11,18 @@ export type DetailTool = "crop" | "cutout" | "upscale" | "text-edit" | "local-ed
 function modelLabelForName(model: string | undefined) {
   if (model === "moss") return "MOSS-Image";
   if (model === "qwen21") return "Qwen 2.1";
-  if (model === "flux3") return "FLUX 3";
+  if (model === "flux3") return "FLUX 3（历史）";
   if (model === "script") return "确定性脚本";
   if (model === "derived") return "确定性派生";
-  if (model === "mixed") return "FLUX 3 + 确定性派生";
+  if (model === "mixed") return "MOSS / 确定性派生";
   return null;
 }
 
 function generationModelLabel(asset: StudioAsset, job?: StudioJob) {
+  const mode = (typeof asset.metadata.effectiveMode === "string" ? asset.metadata.effectiveMode : "") || job?.generation?.mode || "";
+  if (mode.startsWith("moss")) return "MOSS-Image";
+  if (mode.startsWith("qwen21")) return "Qwen 2.1";
+
   const requested =
     (typeof asset.metadata.model === "string" ? asset.metadata.model : "")
     || (typeof asset.metadata.sourceModel === "string" ? asset.metadata.sourceModel : "")
@@ -28,13 +32,11 @@ function generationModelLabel(asset: StudioAsset, job?: StudioJob) {
   if (explicit) return explicit;
   if (requested && requested !== "auto") return requested;
 
-  const mode = (typeof asset.metadata.effectiveMode === "string" ? asset.metadata.effectiveMode : "") || job?.generation?.mode || "";
-  if (mode.startsWith("moss")) return "MOSS-Image";
-  if (mode.startsWith("qwen21") || mode === "character") return "Qwen 2.1";
   const metadataInputs = Array.isArray(asset.metadata.inputAssetIds) ? asset.metadata.inputAssetIds : [];
   const hasReferences = metadataInputs.length > 0 || Boolean(job?.generation?.inputAssetIds?.length);
-  if (hasReferences && mode !== "reference" && mode !== "layout") return "Qwen 2.1";
-  if (mode === "page" || mode === "component" || mode === "panel" || mode === "reference" || mode === "layout") return "FLUX 3";
+  if (hasReferences || mode === "character") return "Qwen 2.1";
+  if (mode === "page" || mode === "component" || mode === "panel") return "MOSS-Image";
+  if (mode === "reference" || mode === "layout") return "Qwen 2.1";
   return mode ? "未知" : "自动";
 }
 
@@ -79,6 +81,8 @@ export function AssetDetailModal({
 }) {
   const [compareOpen, setCompareOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedEffective, setCopiedEffective] = useState(false);
+  const [showEffectivePrompt, setShowEffectivePrompt] = useState(false);
   const [fetchedJob, setFetchedJob] = useState<StudioJob>();
 
   const compareSource = useMemo(() => {
@@ -90,9 +94,18 @@ export function AssetDetailModal({
   useEffect(() => {
     setCompareOpen(false);
     setCopied(false);
+    setCopiedEffective(false);
+    setShowEffectivePrompt(false);
   }, [asset.id]);
 
   const prompt = typeof asset.metadata.prompt === "string" ? asset.metadata.prompt : null;
+  const effectivePrompt = typeof asset.metadata.effectivePrompt === "string" && asset.metadata.effectivePrompt.trim()
+    ? asset.metadata.effectivePrompt
+    : null;
+  const hasDistinctEffectivePrompt = Boolean(effectivePrompt && effectivePrompt.trim() !== (prompt ?? "").trim());
+  const allowText = asset.metadata.allowText === true;
+  const actualSeed = typeof asset.metadata.actualSeed === "number" ? asset.metadata.actualSeed
+    : typeof asset.metadata.seed === "number" && asset.metadata.seed >= 0 ? asset.metadata.seed : null;
   const jobId = typeof asset.metadata.jobId === "string" ? asset.metadata.jobId : null;
   const listedJob = useMemo(() => jobId ? jobs.find((job) => job.id === jobId) : undefined, [jobId, jobs]);
   const relatedJob = listedJob || fetchedJob;
@@ -113,12 +126,17 @@ export function AssetDetailModal({
   const sourceKind = typeof asset.metadata.sourceKind === "string" ? asset.metadata.sourceKind : "";
   const durationLabel = asset.kind === "generation" || sourceKind === "generation" ? "生成耗时" : "处理耗时";
 
-  async function copyPrompt() {
-    if (prompt === null) return;
+  async function copyPrompt(value = prompt, markEffective = false) {
+    if (!value) return;
     try {
-      await navigator.clipboard.writeText(prompt);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
+      await navigator.clipboard.writeText(value);
+      if (markEffective) {
+        setCopiedEffective(true);
+        window.setTimeout(() => setCopiedEffective(false), 1600);
+      } else {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1600);
+      }
     } catch {
       // 剪贴板权限不足时保持原样，不打断浏览。
     }
@@ -153,6 +171,8 @@ export function AssetDetailModal({
             <div className="detail-badge">{trashMode ? "回收站 · " : ""}{kindLabel(asset.kind)}</div>
             <dl>
               {modelLabel ? <div><dt>模型</dt><dd>{modelLabel}</dd></div> : null}
+              {typeof asset.metadata.allowText === "boolean" ? <div><dt>文字策略</dt><dd>{allowText ? "MOSS 渲染文字" : "无文字底板"}</dd></div> : null}
+              {actualSeed !== null ? <div><dt>种子</dt><dd>{actualSeed}</dd></div> : null}
               <div><dt>尺寸</dt><dd>{asset.width && asset.height ? `${asset.width} × ${asset.height}` : "未知"}</dd></div>
               <div><dt>文件</dt><dd>{formatBytes(asset.fileSize)}</dd></div>
               {duration ? <div><dt>{durationLabel}</dt><dd>{duration}</dd></div> : null}
@@ -164,11 +184,34 @@ export function AssetDetailModal({
               <div className="prompt-preview">
                 <div className="prompt-preview-head">
                   <span>生成提示词</span>
-                  <button type="button" className={`prompt-copy-btn ${copied ? "done" : ""}`} onClick={copyPrompt} title="复制提示词">
-                    <Icon name={copied ? "check" : "compare"} size={11} /> {copied ? "已复制" : "复制"}
-                  </button>
+                  <div className="prompt-preview-actions">
+                    {hasDistinctEffectivePrompt ? (
+                      <button
+                        type="button"
+                        className={`prompt-copy-btn ${showEffectivePrompt ? "active" : ""}`}
+                        onClick={() => setShowEffectivePrompt((value) => !value)}
+                        title="查看发给 ComfyUI 的完整最终提示词"
+                      >
+                        {showEffectivePrompt ? "收起最终词" : "最终提交词"}
+                      </button>
+                    ) : null}
+                    <button type="button" className={`prompt-copy-btn ${copied ? "done" : ""}`} onClick={() => void copyPrompt(prompt, false)} title="复制提示词">
+                      <Icon name={copied ? "check" : "compare"} size={11} /> {copied ? "已复制" : "复制"}
+                    </button>
+                  </div>
                 </div>
                 <p>{prompt}</p>
+                {showEffectivePrompt && effectivePrompt ? (
+                  <div className="prompt-effective-box">
+                    <div className="prompt-preview-head">
+                      <span>最终提交提示词（含系统约束）</span>
+                      <button type="button" className={`prompt-copy-btn ${copiedEffective ? "done" : ""}`} onClick={() => void copyPrompt(effectivePrompt, true)} title="复制最终提交提示词">
+                        <Icon name={copiedEffective ? "check" : "compare"} size={11} /> {copiedEffective ? "已复制" : "复制"}
+                      </button>
+                    </div>
+                    <p>{effectivePrompt}</p>
+                  </div>
+                ) : null}
               </div>
             ) : null}
             {trashMode ? (

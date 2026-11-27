@@ -73,7 +73,9 @@ item names, numbers, watermarks or signatures.
 
 ### 整屏 UI（无文字，进资产管线）
 
-不加 `--allow-text` 即可，适配器会自动追加 text-free 约束。不要自己再写「留出文字位置」之类的话——MOSS 会把它理解成「画一个空框」，反而可能画出框线。
+不加 `--allow-text` 即可（Studio 创作台 / MCP 默认 `allowText=false`），适配器会自动追加防空框无文字约束（`TEXT_FREE_PAGE`）并补充防空框负向词。提示词里不要自己写「留出文字位置」「空白标签框」之类的话——模型会把它理解成「画一个空框」，反而凭空画出一堆空弹窗。
+
+在创作台的「UI 页面 / 参考构图」模式下，若模型设为「自动」且开启了「渲染文字 · MOSS」开关（`allowText=true`），系统会自动路由到 MOSS-Image；非 UI 模式（「文本生图」「角色设计」）在全后端一律启用 `--raw-prompt`，绝不混入 UI 后缀。
 
 ### 布局锁定（moss-layout）
 

@@ -23,7 +23,7 @@ public sealed partial class GenerationRunner : IAsyncDisposable
 
     private static readonly HashSet<string> GenerationModels = new(StringComparer.OrdinalIgnoreCase)
     {
-        "auto", "flux3", "qwen21", "moss",
+        "auto", "qwen21", "moss",
     };
 
     private readonly WorkbenchStore _store;
@@ -88,6 +88,12 @@ public sealed partial class GenerationRunner : IAsyncDisposable
                 throw new InvalidOperationException("参考图不属于当前项目或已经不存在。");
         }
 
+        var warnings = new List<string>();
+        if (request.AllowText && model == "qwen21")
+        {
+            warnings.Add("当前所选 Qwen 2.1 不支持精确文字渲染，已忽略渲染文字开关；如需带文字 UI 请使用 MOSS-Image 或自动模型。");
+        }
+
         var count = Math.Clamp(request.Count, 1, 4);
         var jobs = new List<StudioJob>(count);
         for (var index = 0; index < count; index++)
@@ -113,8 +119,10 @@ public sealed partial class GenerationRunner : IAsyncDisposable
                     Count = 1,
                     Seed = seed,
                     Steps = Math.Clamp(request.Steps, 4, 80),
+                    AllowText = request.AllowText,
                     InputAssetIds = referenceIds,
                 },
+                Warnings = new List<string>(warnings),
                 CreatedAt = WorkbenchStore.Now(),
             };
             _store.UpsertJob(job);
@@ -286,7 +294,6 @@ public sealed partial class GenerationRunner : IAsyncDisposable
 
     private static string ModelLabel(string model) => model switch
     {
-        "flux3" => "FLUX 3",
         "qwen21" => "Qwen 2.1",
         "moss" => "MOSS-Image",
         _ => "自动",

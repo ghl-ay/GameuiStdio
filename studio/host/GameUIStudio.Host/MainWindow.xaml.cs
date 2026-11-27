@@ -2102,13 +2102,12 @@ public partial class MainWindow : Window
         var running = service?.Running == true;
         var healthy = service?.Healthy == true;
         var probed = readiness is { Probed: true };
-        var fluxReady = probed && readiness!.FluxReady;
         var qwenReady = probed && readiness!.QwenReady;
         var mossReady = probed && readiness!.MossReady;
         var birefnetReady = probed && readiness!.BirefnetReady;
-        var readyCount = (fluxReady ? 1 : 0) + (qwenReady ? 1 : 0) + (mossReady ? 1 : 0) + (birefnetReady ? 1 : 0);
+        var readyCount = (qwenReady ? 1 : 0) + (mossReady ? 1 : 0) + (birefnetReady ? 1 : 0);
 
-        BackendScoreText.Text = $"{readyCount} / 4";
+        BackendScoreText.Text = $"{readyCount} / 3";
 
         if (healthy)
         {
@@ -2118,8 +2117,8 @@ public partial class MainWindow : Window
                 SetStatusHeading("检查失败", ThemeManager.GetColor("DangerBrush"));
             else if (probed)
                 SetStatusHeading(
-                    readyCount == 4 ? "已就绪" : readyCount > 0 ? "部分可用" : "需要处理",
-                    readyCount == 4 ? ThemeManager.GetColor("SuccessBrush") : readyCount > 0 ? ThemeManager.GetColor("WarningBrush") : ThemeManager.GetColor("DangerBrush"));
+                    readyCount == 3 ? "已就绪" : readyCount > 0 ? "部分可用" : "需要处理",
+                    readyCount == 3 ? ThemeManager.GetColor("SuccessBrush") : readyCount > 0 ? ThemeManager.GetColor("WarningBrush") : ThemeManager.GetColor("DangerBrush"));
             else
                 SetStatusHeading("服务就绪", ThemeManager.GetColor("SuccessBrush"));
         }
@@ -2160,7 +2159,7 @@ public partial class MainWindow : Window
         if (OverviewPanel.Visibility == Visibility.Visible)
         {
             PageSubtitleText.Text = healthy
-                ? readyCount == 4
+                ? readyCount == 3
                     ? "环境已就绪。生成整屏界面，或从参考图拆出可复用的按钮、图标与面板。"
                     : "ComfyUI 已连接，正在检查模型后端。"
                 : running
@@ -2181,7 +2180,7 @@ public partial class MainWindow : Window
         }
 
         if (_backendChecking)
-            SetBackendMessage("正在检查 FLUX 3 Klein、Qwen-Image 2.1、MOSS-Image、BiRefNet…", false);
+            SetBackendMessage("正在检查 Qwen-Image 2.1、MOSS-Image、BiRefNet…", false);
         else if (readiness is { Message.Length: > 0 })
             SetBackendMessage(readiness.Message, _backendCheckFailed);
         else if (running)
@@ -2189,7 +2188,7 @@ public partial class MainWindow : Window
         else
             SetBackendMessage(_autoStartError ?? "ComfyUI 尚未运行。", !string.IsNullOrWhiteSpace(_autoStartError));
 
-        QwenStatusText.Visibility = _backendChecking || _backendCheckFailed || !healthy || readyCount < 4
+        QwenStatusText.Visibility = _backendChecking || _backendCheckFailed || !healthy || readyCount < 3
             ? Visibility.Visible
             : Visibility.Collapsed;
         UpdateActionAvailability();

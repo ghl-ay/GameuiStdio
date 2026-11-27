@@ -169,7 +169,7 @@ public sealed class WorkflowInstallerTests
         using var root = new TempDirectory();
         File.WriteAllText(System.IO.Path.Combine(source.Path, "qwen21_t2i.json"), "new-t2i");
         File.WriteAllText(System.IO.Path.Combine(source.Path, "qwen21_image_edit.json"), "new-edit");
-        File.WriteAllText(System.IO.Path.Combine(source.Path, "flux-ignored.json"), "ignored");
+        File.WriteAllText(System.IO.Path.Combine(source.Path, "other-ignored.json"), "ignored");
         var target = System.IO.Path.Combine(root.Path, "ComfyUI", "user", "default", "workflows");
         Directory.CreateDirectory(target);
         File.WriteAllText(System.IO.Path.Combine(target, "qwen21_t2i.json"), "old");
@@ -180,7 +180,7 @@ public sealed class WorkflowInstallerTests
         Assert.Equal(1, result.BackedUp);
         Assert.Equal("new-t2i", File.ReadAllText(System.IO.Path.Combine(target, "qwen21_t2i.json")));
         Assert.Equal("new-edit", File.ReadAllText(System.IO.Path.Combine(target, "qwen21_image_edit.json")));
-        Assert.False(File.Exists(System.IO.Path.Combine(target, "flux-ignored.json")));
+        Assert.False(File.Exists(System.IO.Path.Combine(target, "other-ignored.json")));
     }
 }
 

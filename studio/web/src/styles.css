@@ -362,8 +362,11 @@ img { display: block; max-width: 100%; }
 .prompt-preview span { color: var(--muted-2); font-size: 8px; }
 .prompt-preview p { max-height: 120px; overflow-y: auto; margin: 6px 0 0; color: var(--muted); font-size: 8px; line-height: 1.6; }
 .prompt-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.prompt-preview-actions { display: inline-flex; align-items: center; gap: 6px; }
+.prompt-effective-box { margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--line-soft); }
 .prompt-copy-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line-soft); background: transparent; color: var(--muted); font-size: 9px; transition: 150ms; }
 .prompt-copy-btn:hover { color: var(--accent); border-color: var(--accent); }
+.prompt-copy-btn.active,
 .prompt-copy-btn.done { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
 .detail-actions { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
 .btn { min-height: 38px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 0 13px; border-radius: 10px; background: rgba(255,255,255,0.035); border: 1px solid var(--line); color: var(--text-soft); font-size: 10px; }

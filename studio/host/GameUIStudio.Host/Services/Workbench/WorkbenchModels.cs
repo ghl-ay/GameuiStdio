@@ -99,6 +99,7 @@ public sealed class GenerationRequest
     public int Count { get; set; } = 1;
     public int Seed { get; set; } = 42;
     public int Steps { get; set; } = 25;
+    public bool AllowText { get; set; }
     public List<string> InputAssetIds { get; set; } = new();
 }
 

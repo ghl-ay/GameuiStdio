@@ -241,8 +241,9 @@ public sealed class McpToolCatalog
                       "properties": {
                         "projectId": { "type": "string" }, "prompt": { "type": "string" },
                         "negativePrompt": { "type": "string" },
-                        "mode": { "type": "string", "description": "For modifying an existing asset's visible text, prefer studio_run_image_tool with tool='text-edit'. qwen21-edit is the underlying whole-image reference-edit workflow; moss-edit is the MOSS text-strong alternative.", "enum": ["page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout", "moss", "moss-layout", "moss-edit"], "default": "qwen21" },
-                        "model": { "type": "string", "enum": ["auto", "flux3", "qwen21", "moss"], "default": "auto" },
+                        "mode": { "type": "string", "description": "Semantic task mode. page/component/panel route to MOSS-Image by default; character/qwen21 route to Qwen 2.1 (text-free, no UI suffixes); reference/layout/qwen21-edit route to Qwen 2.1 Edit. For modifying an existing asset's visible text, prefer studio_run_image_tool with tool='text-edit'.", "enum": ["page", "component", "panel", "character", "qwen21", "qwen21-edit", "reference", "layout", "moss", "moss-layout", "moss-edit"], "default": "qwen21" },
+                        "model": { "type": "string", "enum": ["auto", "qwen21", "moss"], "default": "auto" },
+                        "allowText": { "type": "boolean", "default": false, "description": "UI modes only: render quoted visible text with MOSS-Image instead of a text-free art base." },
                         "aspect": { "type": "string", "default": "1:1" },
                         "megapixels": { "type": "number", "default": 1 },
                         "count": { "type": "integer", "minimum": 1, "maximum": 4, "default": 1 },
@@ -320,7 +321,7 @@ public sealed class McpToolCatalog
             Define("studio_list_templates",
                 "List built-in game UI generation templates that can be passed to studio_generate_image.",
                 "{}",
-                (_, _) => Task.FromResult<object?>(new { templates = StudioTemplates })),
+                (_, _) => Task.FromResult<object?>(new { templates = StudioTemplatesCatalog.All })),
             Define("studio_optimize_prompt",
                 "Rewrite a weak prompt into explicit preservation, change, removal and output constraints. Uses configured cloud LLM when available, otherwise a local structured rewrite.",
                 """
@@ -451,19 +452,6 @@ public sealed class McpToolCatalog
         return schema;
     }
 
-    // ---- studio_list_templates ----
-
-    private static readonly object[] StudioTemplates =
-    [
-        new { id = "fantasy-home", category = "UI 页面", title = "奇幻主城界面", mode = "page", aspect = "16:9", prompt = "A polished fantasy game home screen background, ornate but readable layout, deep emerald forest materials, warm parchment panels, aged gold trim, glowing amber accents, spacious central hero stage, left navigation rail, top currency strip, bottom action dock, blank label plates, clean information hierarchy, no readable text, no letters, no words, no logo, no watermark" },
-        new { id = "sci-fi-hud", category = "UI 页面", title = "科幻战术 HUD", mode = "page", aspect = "16:9", prompt = "A premium sci-fi tactical game HUD, matte gunmetal panels, precision-cut chamfers, cyan holographic accents, subtle scanlines, dark smoky glass, modular data cards, bottom skill bar, right mission tracker, blank labels, high readability, no text, no typography, no logo, no watermark" },
-        new { id = "primary-button", category = "组件", title = "主按钮底座", mode = "component", aspect = "1:1", prompt = "A single primary fantasy game UI button base, wide rounded silhouette, warm ivory center plate, carved dark wood rim, restrained gold trim, subtle inner glow, soft bevel, generous padding, isolated on pure magenta background, centered, no text, no letters, no icon, no shadow crossing the edge, no watermark" },
-        new { id = "icon-batch", category = "组件", title = "技能图标组件板", mode = "component", aspect = "1:1", prompt = "A clean 3 by 3 component board of nine distinct fantasy skill icons: fire burst, frost shard, wind slash, stone shield, healing leaf, shadow dagger, lightning rune, water orb, holy star. Consistent painterly game icon style, bold silhouette, ornate bronze frames, even spacing, pure magenta background, no text, no numbers, no grid lines, no watermark" },
-        new { id = "nine-slice-panel", category = "九宫格", title = "九宫格弹窗底板", mode = "panel", aspect = "1:1", prompt = "A square nine-slice game UI panel background, symmetrical carved dark walnut frame, warm parchment interior, brass corner ornaments, subtle inner shadow, clean large empty center area designed for stretching, isolated on pure magenta background, no text, no labels, no icons, no watermark" },
-        new { id = "item-icon", category = "道具", title = "传奇单手剑", mode = "component", aspect = "1:1", prompt = "A legendary single-handed fantasy sword game item, three-quarter view, forged steel blade with subtle micro-scratches, leather-wrapped grip, aged bronze crossguard with verdigris, small gemstone pommel, strong readable silhouette, generous padding, soft studio rim light, isolated on pure magenta background, no text, no logo, no watermark" },
-        new { id = "character-portrait", category = "角色", title = "游侠角色立绘", mode = "character", aspect = "3:4", prompt = "A stylized fantasy ranger character portrait for a premium mobile game, confident expression, layered leather cloak, antler-shaped shoulder ornaments, emerald and amber palette, painterly thick brushwork, rim light, clean silhouette, centered half-body composition, detailed face, no text, no logo, no watermark" },
-    ];
-
     // ---- studio_optimize_prompt ----
 
     private async Task<object?> OptimizePromptAsync(JsonElement args, CancellationToken cancellationToken)
@@ -480,6 +468,7 @@ public sealed class McpToolCatalog
                 "Return strict JSON only with keys: prompt, negativePrompt. " +
                 "Write the prompt in Chinese, but include concise English visual keywords when useful. " +
                 "Separate identity preservation, required changes, removals, pose/composition and output constraints. " +
+                "Avoid asking for blank label plates or empty tooltip boxes because image models draw hollow placeholder frames; ask for finished surfaces and icon-driven hierarchy instead unless exact quoted text is required. " +
                 "For reference edits, explicitly require requested changes and forbid copying unrequested objects or poses. " +
                 "Never claim the image was generated. The result is only a prompt.";
             var body = new
@@ -542,7 +531,11 @@ public sealed class McpToolCatalog
         }
         if (mode == "character")
         {
-            parts.Add("单体全身角色设定图，轮廓清晰，干净中性背景，不要 UI、HUD、按钮、面板、文字或水印。");
+            parts.Add("单体全身角色设定图，轮廓清晰，干净中性背景，不要 UI、HUD、按钮、面板、空白边框、文字或水印。");
+        }
+        if (mode is "page" or "component" or "panel")
+        {
+            parts.Add("使用完整美术材质、图标与装饰表达界面结构，不要画多余的空白占位框或空心提示窗。");
         }
         if (aspect.Length > 0) parts.Add($"输出画幅：{aspect}。");
         parts.Add("主体和关键道具必须完整可见，避免只重绘背景或纹理。");
@@ -552,6 +545,7 @@ public sealed class McpToolCatalog
             "未执行用户修改",
             "与原图完全相同",
             "复制未要求保留的姿势或物体",
+            "多余空白 UI 占位框",
             remove.Length > 0 ? $"残留：{string.Join("、", remove)}" : "",
         }.Where(item => item.Length > 0));
 

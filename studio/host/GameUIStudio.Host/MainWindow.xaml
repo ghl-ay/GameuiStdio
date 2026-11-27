@@ -550,7 +550,7 @@
                                                 <TextBlock x:Name="RuntimeStatusText" Grid.Column="1" Text="正在等待 ComfyUI 服务就绪…" Foreground="{DynamicResource MutedBrush}" FontSize="12.5" Margin="12,0,16,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,18,0">
                                                     <TextBlock Text="模型" Foreground="{DynamicResource Muted2Brush}" FontSize="11.5" VerticalAlignment="Center"/>
-                                                    <TextBlock x:Name="BackendScoreText" Text="0 / 4" Foreground="{DynamicResource ControlTextBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" FontWeight="SemiBold" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                                    <TextBlock x:Name="BackendScoreText" Text="0 / 3" Foreground="{DynamicResource ControlTextBrush}" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" FontWeight="SemiBold" Margin="6,0,0,0" VerticalAlignment="Center"/>
                                                 </StackPanel>
                                                 <TextBlock x:Name="GpuSummaryText" Grid.Column="3" Text="等待 ComfyUI 启动" Foreground="{DynamicResource MutedBrush}" FontSize="11.5" MaxWidth="180" Margin="0,0,18,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                                 <TextBlock x:Name="LastCheckText" Grid.Column="4" Text="未检查" Foreground="{DynamicResource Muted2Brush}" FontSize="11.5" Margin="0,0,18,0" VerticalAlignment="Center"/>

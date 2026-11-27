@@ -12,18 +12,23 @@ from unittest.mock import patch
 
 from integrations.comfyui.comfyui_ui import (
     MOSS_NEGATIVE,
+    TEXT_FREE_COMPONENT,
+    TEXT_FREE_LAYOUT,
+    TEXT_FREE_PAGE,
+    TEXT_FREE_PANEL,
+    TEXT_FREE_REFERENCE,
     build_cutout_workflow,
     build_moss_edit_workflow,
     build_moss_layout_prompt,
     build_moss_t2i_workflow,
-    build_reference_workflow,
-    build_t2i_workflow,
     dimensions_from_aspect,
     extract_prompt_from_markdown,
     build_qwen21_edit_workflow,
     build_qwen21_t2i_workflow,
     resolve_host,
     _append_suffix,
+    _normalize_generation_config,
+    _run_generation,
     _run_status,
     _run_batch,
     _json_request,
@@ -31,49 +36,62 @@ from integrations.comfyui.comfyui_ui import (
 
 
 class ComfyUIIntegrationTests(unittest.TestCase):
-    def test_text_to_image_workflow_has_expected_nodes(self):
-        workflow = build_t2i_workflow(
-            prompt="A blank fantasy inventory screen",
-            negative="",
-            width=512,
-            height=288,
-            seed=42,
-            steps=8,
-            cfg=1.0,
-            sampler="euler",
-            scheduler="simple",
-            denoise=1.0,
-            prefix="test/page",
-        )
-        self.assertEqual(workflow["1"]["class_type"], "UNETLoader")
-        self.assertEqual(workflow["2"]["inputs"]["type"], "flux3")
-        self.assertEqual(workflow["7"]["inputs"]["width"], 512)
-        self.assertEqual(workflow["8"]["inputs"]["seed"], 42)
-        self.assertEqual(workflow["10"]["inputs"]["filename_prefix"], "test/page")
-        self.assertEqual(workflow["4"]["inputs"]["text"], "A blank fantasy inventory screen")
+    def test_text_free_suffixes_forbid_empty_placeholder_boxes(self):
+        for suffix in (
+            TEXT_FREE_PAGE,
+            TEXT_FREE_COMPONENT,
+            TEXT_FREE_PANEL,
+            TEXT_FREE_REFERENCE,
+            TEXT_FREE_LAYOUT,
+        ):
+            lowered = suffix.lower()
+            self.assertNotIn("empty tooltip boxes", lowered)
+            self.assertNotIn("blank label plates", lowered)
+            self.assertNotIn("leave label areas blank", lowered)
+        self.assertIn("Do NOT draw empty placeholder boxes", TEXT_FREE_PAGE)
 
-    def test_reference_workflow_supports_layout_latent(self):
-        workflow = build_reference_workflow(
-            uploaded_image="ref.png",
-            prompt="Refine the layout",
-            negative="",
-            width=1360,
-            height=768,
-            seed=7,
-            steps=16,
-            cfg=1.0,
-            sampler="euler",
-            scheduler="simple",
-            denoise=0.55,
-            prefix="test/layout",
-            mode="layout",
-        )
-        self.assertEqual(workflow["1"]["class_type"], "LoadImage")
-        self.assertEqual(workflow["8"]["class_type"], "ReferenceMultiLatent")
-        self.assertEqual(workflow["8"]["inputs"]["resolution"], "resize")
-        self.assertEqual(workflow["8"]["inputs"]["resolution.megapixels"], 1.0)
-        self.assertEqual(workflow["10"]["class_type"], "VAEEncode")
-        self.assertEqual(workflow["11"]["inputs"]["denoise"], 0.55)
+    def test_page_component_panel_default_to_moss_and_allow_qwen_override(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            moss_page = _normalize_generation_config({"prompt": "A fantasy screen"}, "page", base)
+            self.assertEqual(moss_page["exec_mode"], "moss")
+            self.assertEqual(moss_page["steps"], 25)
+            self.assertIn("Do NOT draw empty placeholder boxes", moss_page["prompt_final"])
+
+            qwen_component = _normalize_generation_config(
+                {"prompt": "A wooden shield icon", "backend": "qwen21", "intent": "component"},
+                "component",
+                base,
+            )
+            self.assertEqual(qwen_component["exec_mode"], "qwen21")
+            self.assertIn("pure magenta background", qwen_component["prompt_final"])
+
+    def test_raw_prompt_and_intent_work_across_all_backends(self):
+        self.assertEqual(_append_suffix("Hero portrait", "qwen21", raw_prompt=True), "Hero portrait")
+        self.assertEqual(_append_suffix("Hero portrait", "qwen21", intent="none"), "Hero portrait")
+        self.assertEqual(_append_suffix("Hero portrait", "moss", raw_prompt=True), "Hero portrait")
+        self.assertIn("nine-slice", _append_suffix("Wood panel", "qwen21", intent="panel"))
+        self.assertEqual(_append_suffix("Edit text", "qwen21-edit", is_edit=True), "Edit text")
+
+    def test_reference_and_layout_default_to_qwen21_edit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            ref = base / "ref.png"
+            ref.write_bytes(b"png")
+            dry = _run_generation(
+                {"prompt": "Refine the layout", "image": str(ref), "output": str(base / "out.png")},
+                mode="layout",
+                host="http://127.0.0.1:8188",
+                base_dir=base,
+                force=True,
+                dry_run=True,
+                timeout=10.0,
+                poll_interval=0.5,
+            )
+            self.assertTrue(dry["ok"])
+            self.assertEqual(dry["exec_mode"], "qwen21-edit")
+            self.assertIn("structural layout only", dry["prompt_final"])
+            self.assertEqual(dry["workflow"]["23"]["class_type"], "TextEncodeQwenImage21")
 
     def test_cutout_workflow_uses_birefnet(self):
         workflow = build_cutout_workflow("button.png", "test/cutout")
@@ -196,12 +214,13 @@ class ComfyUIIntegrationTests(unittest.TestCase):
 
         self.assertTrue(result["ok"])
         self.assertEqual(result["ready_backends"], ["qwen21"])
-        self.assertFalse(result["flux3_ready"])
+        self.assertNotIn("flux3_ready", result)
+        self.assertFalse(result["moss_ready"])
         self.assertFalse(result["birefnet_ready"])
         self.assertEqual(result["missing_nodes"], [])
         self.assertEqual(result["missing_models"], [])
 
-    def test_status_explicit_flux_only_requires_flux_models(self):
+    def test_status_explicit_moss_only_requires_moss_models(self):
         def request(host, path, timeout=15.0):
             if path == "/system_stats":
                 return {"system": {"comfyui_version": "0.43.0"}, "devices": []}
@@ -227,15 +246,15 @@ class ComfyUIIntegrationTests(unittest.TestCase):
         with patch("integrations.comfyui.comfyui_ui._json_request", side_effect=request), patch(
             "integrations.comfyui.comfyui_ui._node_schema", side_effect=schema
         ):
-            result = _run_status(Namespace(host="http://comfy:8188", backend="flux3"))
+            result = _run_status(Namespace(host="http://comfy:8188", backend="moss"))
 
         self.assertFalse(result["ok"])
         self.assertEqual(
             result["missing_models"],
             [
-                "flux3-image-klein-int8-convrot.safetensors",
-                "qwen3vl_4b_int8_convrot.safetensors",
-                "flux2-vae.safetensors",
+                "moss_image_sft_int8_convrot.safetensors",
+                "qwen3.5_9b_w4a8_gptq.safetensors",
+                "flux2-vae_small.safetensors",
             ],
         )
 
@@ -483,10 +502,13 @@ class MossImageTests(unittest.TestCase):
     def test_allow_text_suffix_only_applies_to_moss(self):
         moss_free = _append_suffix("prompt", "moss")
         moss_text = _append_suffix("prompt", "moss", allow_text=True)
+        moss_component_text = _append_suffix("prompt", "moss", allow_text=True, intent="component")
         qwen_text = _append_suffix("prompt", "qwen21", allow_text=True)
         self.assertIn("text-free", moss_free)
         self.assertIn("fully legible", moss_text)
         self.assertNotIn("fully legible", moss_free)
+        self.assertIn("pure magenta", moss_component_text)
+        self.assertNotIn("fully legible", moss_component_text)
         # Only MOSS modes have an allow-text variant.
         self.assertIn("text-free", qwen_text)
         self.assertNotIn("fully legible", qwen_text)

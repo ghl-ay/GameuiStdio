@@ -143,6 +143,7 @@ public sealed class StudioServer : IAsyncDisposable
             return Results.Ok(health);
         });
 
+        app.MapGet("/api/templates", () => Results.Ok(StudioTemplatesCatalog.All));
         app.MapGet("/api/projects", () => Results.Ok(_store.ListProjects()));
         app.MapPost("/api/projects", (CreateProjectRequest request) =>
         {

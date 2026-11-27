@@ -270,13 +270,24 @@ public sealed class WorkbenchImageToolTests
 public sealed class GenerationArgumentsTests
 {
     [Fact]
-    public void ResolvesExplicitModelToWorkflowMode()
+    public void ResolvesDualEngineRoutingAndSingleBackendFallback()
     {
-        Assert.Equal("page", GenerationRunner.ResolveWorkflowMode("qwen21", "flux3"));
-        Assert.Equal("reference", GenerationRunner.ResolveWorkflowMode("qwen21-edit", "flux3"));
+        Assert.Equal("moss", GenerationRunner.ResolveWorkflowMode("page", "auto"));
+        Assert.Equal("moss", GenerationRunner.ResolveWorkflowMode("component", "auto"));
+        Assert.Equal("moss", GenerationRunner.ResolveWorkflowMode("panel", "auto"));
+        Assert.Equal("qwen21", GenerationRunner.ResolveWorkflowMode("qwen21", "auto"));
+        Assert.Equal("qwen21", GenerationRunner.ResolveWorkflowMode("character", "auto"));
+        Assert.Equal("qwen21-edit", GenerationRunner.ResolveWorkflowMode("reference", "auto"));
+        Assert.Equal("qwen21-edit", GenerationRunner.ResolveWorkflowMode("layout", "auto"));
+
         Assert.Equal("qwen21", GenerationRunner.ResolveWorkflowMode("component", "qwen21"));
         Assert.Equal("qwen21-edit", GenerationRunner.ResolveWorkflowMode("layout", "qwen21"));
-        Assert.Equal("panel", GenerationRunner.ResolveWorkflowMode("panel", "auto"));
+        Assert.Equal("moss-edit", GenerationRunner.ResolveWorkflowMode("reference", "auto", hasReferences: true, allowText: true, readyBackends: new[] { "moss", "qwen21" }));
+
+        // 单后端环境自动降级
+        Assert.Equal("qwen21", GenerationRunner.ResolveWorkflowMode("page", "auto", readyBackends: new[] { "qwen21" }));
+        Assert.Equal("moss", GenerationRunner.ResolveWorkflowMode("character", "auto", readyBackends: new[] { "moss" }));
+        Assert.Equal("moss-edit", GenerationRunner.ResolveWorkflowMode("reference", "auto", hasReferences: true, readyBackends: new[] { "moss" }));
     }
 
     [Fact]
@@ -285,7 +296,7 @@ public sealed class GenerationArgumentsTests
         Assert.Equal("qwen21-edit", GenerationRunner.ResolveWorkflowMode("qwen21", "auto", hasReferences: true));
         Assert.Equal("qwen21-edit", GenerationRunner.ResolveWorkflowMode("character", "qwen21", hasReferences: true));
         Assert.Equal("qwen21", GenerationRunner.ResolveWorkflowMode("character", "auto", hasReferences: false));
-        Assert.Equal("reference", GenerationRunner.ResolveWorkflowMode("character", "flux3", hasReferences: true));
+        Assert.Equal("moss-edit", GenerationRunner.ResolveWorkflowMode("character", "moss", hasReferences: true));
     }
 
     [Fact]
@@ -295,6 +306,40 @@ public sealed class GenerationArgumentsTests
         Assert.Equal("moss", GenerationRunner.ResolveWorkflowMode("page", "moss"));
         Assert.Equal("moss-edit", GenerationRunner.ResolveWorkflowMode("qwen21-edit", "moss", hasReferences: true));
         Assert.Equal("moss-edit", GenerationRunner.ResolveWorkflowMode("reference", "moss", hasReferences: true));
+    }
+
+    [Fact]
+    public void IntentAndRawPromptDecoupleFromSelectedModel()
+    {
+        var nonUiQwenArgs = GenerationRunner.BuildGenerationArguments(
+            new GenerationRequest { ProjectId = "prj", Mode = "qwen21", Model = "qwen21", Prompt = "浮空遗迹场景" },
+            Array.Empty<string>(), "out.png", "http://127.0.0.1:8188");
+        Assert.Contains("--raw-prompt", nonUiQwenArgs);
+        Assert.DoesNotContain("--intent", nonUiQwenArgs);
+
+        var nonUiCharArgs = GenerationRunner.BuildGenerationArguments(
+            new GenerationRequest { ProjectId = "prj", Mode = "character", Model = "auto", Prompt = "游侠立绘" },
+            Array.Empty<string>(), "out.png", "http://127.0.0.1:8188");
+        Assert.Contains("--raw-prompt", nonUiCharArgs);
+
+        var componentQwenArgs = GenerationRunner.BuildGenerationArguments(
+            new GenerationRequest { ProjectId = "prj", Mode = "component", Model = "qwen21", Prompt = "木盾按钮" },
+            Array.Empty<string>(), "out.png", "http://127.0.0.1:8188");
+        Assert.Equal("qwen21", componentQwenArgs[0]);
+        Assert.Contains("--intent", componentQwenArgs);
+        Assert.Equal("component", componentQwenArgs[componentQwenArgs.IndexOf("--intent") + 1]);
+
+        var pageAllowTextArgs = GenerationRunner.BuildGenerationArguments(
+            new GenerationRequest { ProjectId = "prj", Mode = "page", Model = "auto", Prompt = "标题写着\"背包\"", AllowText = true },
+            Array.Empty<string>(), "out.png", "http://127.0.0.1:8188");
+        Assert.Equal("moss", pageAllowTextArgs[0]);
+        Assert.Contains("--allow-text", pageAllowTextArgs);
+
+        var pageNoTextArgs = GenerationRunner.BuildGenerationArguments(
+            new GenerationRequest { ProjectId = "prj", Mode = "page", Model = "auto", Prompt = "奇幻主界面", AllowText = false },
+            Array.Empty<string>(), "out.png", "http://127.0.0.1:8188");
+        Assert.DoesNotContain("--allow-text", pageNoTextArgs);
+        Assert.Contains("empty tooltip box", pageNoTextArgs[pageNoTextArgs.IndexOf("--negative") + 1]);
     }
 
     [Fact]

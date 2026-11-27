@@ -221,12 +221,13 @@ python3 scripts/validate_project.py specs/<project-id> --strict
 
 ## ComfyUI 后端
 
-Codex + 本机 ComfyUI 环境优先调用 `game-ui-comfyui`。该技能提供：
+Codex + 本机 ComfyUI 环境优先调用 `game-ui-comfyui`（基于 MOSS-Image + Qwen-Image 2.1 + BiRefNet）。该技能提供：
 
-- `page`：FLUX 3 Klein 整屏视觉稿
-- `component`：单组件，纯洋红背景
-- `panel`：九宫格面板
-- `reference` / `layout`：参考图与灰模强布局
+- `page`：MOSS-Image 整屏视觉稿（默认无文字防空框；支持 `--allow-text` 渲染引号内文字）
+- `component`：MOSS-Image 单组件，纯洋红背景
+- `panel`：MOSS-Image 九宫格面板，纯洋红背景
+- `reference` / `layout`：Qwen 2.1 Edit 参考图与灰模布局精修
+- `qwen21` / `qwen21-edit`：角色、场景与通用图文生图/编辑（非 UI 务必加 `--raw-prompt`）
 - `cutout`：BiRefNet 透明 PNG
 - `batch`：按 generation-plan 串行生成
 

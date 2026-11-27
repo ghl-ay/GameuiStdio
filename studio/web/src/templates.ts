@@ -10,7 +10,7 @@ export const studioTemplates: StudioTemplate[] = [
     mode: "page",
     aspect: "16:9",
     prompt:
-      "A polished fantasy game home screen background, ornate but readable layout, deep emerald forest materials, warm parchment panels, aged gold trim, glowing amber accents, spacious central hero stage, left navigation rail, top currency strip, bottom action dock, blank label plates, clean information hierarchy, no readable text, no letters, no words, no logo, no watermark",
+      "A polished fantasy game home screen background, ornate but readable layout, deep emerald forest materials, warm parchment panels, aged gold trim, glowing amber accents, spacious central hero stage, left navigation rail, top currency strip, bottom action dock, clean finished surfaces, icon-driven controls, clean information hierarchy, no empty placeholder boxes, no readable text, no letters, no words, no logo, no watermark",
   },
   {
     id: "sci-fi-hud",
@@ -21,7 +21,7 @@ export const studioTemplates: StudioTemplate[] = [
     mode: "page",
     aspect: "16:9",
     prompt:
-      "A premium sci-fi tactical game HUD, matte gunmetal panels, precision-cut chamfers, cyan holographic accents, subtle scanlines, dark smoky glass, modular data cards, bottom skill bar, right mission tracker, blank labels, high readability, no text, no typography, no logo, no watermark",
+      "A premium sci-fi tactical game HUD, matte gunmetal panels, precision-cut chamfers, cyan holographic accents, subtle scanlines, dark smoky glass, modular data cards, bottom skill bar, right mission tracker, icon-driven status indicators, clean finished surfaces, high readability, no empty placeholder boxes, no text, no typography, no logo, no watermark",
   },
   {
     id: "primary-button",
@@ -54,7 +54,7 @@ export const studioTemplates: StudioTemplate[] = [
     mode: "panel",
     aspect: "1:1",
     prompt:
-      "A square nine-slice game UI panel background, symmetrical carved dark walnut frame, warm parchment interior, brass corner ornaments, subtle inner shadow, clean large empty center area designed for stretching, isolated on pure magenta background, no text, no labels, no icons, no watermark",
+      "A square nine-slice game UI panel background, symmetrical carved dark walnut frame, warm parchment interior, brass corner ornaments, subtle inner shadow, clean seamless interior surface designed for stretching, isolated on pure magenta background, no inner placeholder boxes, no text, no labels, no icons, no watermark",
   },
   {
     id: "item-icon",
@@ -84,9 +84,9 @@ export const studioTemplates: StudioTemplate[] = [
     title: "浮空遗迹场景",
     subtitle: "概念场景 · 景深 · 可继续图生图",
     accent: "violet",
-    mode: "page",
+    mode: "qwen21",
     aspect: "16:9",
     prompt:
-      "A majestic floating ruin scene for a fantasy game, broken stone bridge, hanging vines, distant waterfalls, soft volumetric god rays, teal atmosphere, warm torch accents, strong depth layers, cinematic composition, concept art quality, no text, no logo, no watermark",
+      "A majestic floating ruin scene for a fantasy game, broken stone bridge, hanging vines, distant waterfalls, soft volumetric god rays, teal atmosphere, warm torch accents, strong depth layers, cinematic composition, concept art quality, no UI, no interface, no text, no logo, no watermark",
   },
 ];

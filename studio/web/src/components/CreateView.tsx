@@ -52,15 +52,15 @@ const aspects = [
 const outpaintRatios = ["1:1", "4:3", "3:4", "16:9", "9:16"];
 
 const quickPromptsByMode: Partial<Record<GenerationRequest["mode"], string[]>> = {
-  page: ["深色木质 + 金色描边的奇幻 UI 页面，留出文字位置，不要生成文字"],
+  page: ["深色木质 + 金色描边的奇幻 UI 页面，完整材质细节与图标层级，不要文字和多余空白框"],
   component: ["一个独立技能图标，强烈轮廓，纯洋红背景，方便后续抠图"],
-  panel: ["方形九宫格面板，四角装饰稳定，中间区域保持干净"],
+  panel: ["方形九宫格面板，四角装饰稳定，中间区域保持干净无框"],
   character: [
     "一个原创 Q 版小鸡战士，全身角色立绘，清晰轮廓，中性背景，角色设定图，不要 UI",
     "风格化角色全身立绘，正面和侧面特征一致，清晰服装结构与配色，干净背景，不要界面",
   ],
   qwen21: ["一位风格化角色站在简洁背景中，全身构图，明确服装、材质和轮廓光"],
-  reference: ["严格保留参考图的布局结构，只替换主题、材质和配色"],
+  reference: ["严格保留参考图的布局结构，只替换主题、材质和配色，不要多余空白框"],
   "qwen21-edit": ["保留参考图角色的识别特征，将服装升级为战斗装备，保持原画风，不要 UI"],
 };
 
@@ -73,12 +73,22 @@ const defaultAspectForMode: Partial<Record<GenerationRequest["mode"], string>> =
   reference: "16:9",
 };
 
-const modelOptions: Array<{ value: GenerationRequest["model"]; label: string; backend?: "flux3" | "qwen21" | "moss" }> = [
+const modelOptions: Array<{ value: GenerationRequest["model"]; label: string; backend?: "qwen21" | "moss" }> = [
   { value: "auto", label: "自动" },
-  { value: "flux3", label: "FLUX 3", backend: "flux3" },
-  { value: "qwen21", label: "Qwen 2.1", backend: "qwen21" },
   { value: "moss", label: "MOSS-Image", backend: "moss" },
+  { value: "qwen21", label: "Qwen 2.1", backend: "qwen21" },
 ];
+
+function recommendedSteps(
+  mode: GenerationRequest["mode"],
+  model: GenerationRequest["model"],
+  hasRefs: boolean,
+  allowText: boolean,
+) {
+  if (model === "moss" && (hasRefs || mode === "reference" || mode === "layout" || mode === "qwen21-edit")) return 30;
+  if (model === "auto" && allowText && (hasRefs || mode === "reference" || mode === "layout")) return 30;
+  return 25;
+}
 
 const favoriteStorageKey = "game-ui-studio-prompt-favorites";
 const canvasStoragePrefix = "game-ui-studio-canvas-v2";
@@ -134,7 +144,7 @@ interface CanvasActionContextValue {
 const CanvasActionContext = createContext<CanvasActionContextValue | null>(null);
 
 function normalizeFavoriteSelection(mode: string | undefined, model: string | undefined): Pick<PromptFavorite, "mode" | "model"> {
-  if (mode === "moss" || mode === "moss-layout") return { mode: "qwen21", model: "moss" };
+  if (mode === "moss" || mode === "moss-layout") return { mode: "page", model: "moss" };
   if (mode === "moss-edit") return { mode: "qwen21-edit", model: "moss" };
   const normalizedMode = modes.some((item) => item.value === mode)
     ? mode as GenerationRequest["mode"]
@@ -264,6 +274,7 @@ function CanvasWorkspace({
   projectName,
   assets,
   jobs,
+  templates = studioTemplates,
   activeAsset,
   focusAssetRequest,
   referencePreset,
@@ -286,6 +297,7 @@ function CanvasWorkspace({
   projectName: string;
   assets: StudioAsset[];
   jobs: StudioJob[];
+  templates?: StudioTemplate[];
   activeAsset?: StudioAsset;
   focusAssetRequest?: { assetId: string; token: number };
   referencePreset?: StudioAsset;
@@ -330,6 +342,8 @@ function CanvasWorkspace({
   const [count, setCount] = useState(1);
   const [seed, setSeed] = useState(42);
   const [steps, setSteps] = useState(25);
+  const [stepsTouched, setStepsTouched] = useState(false);
+  const [allowText, setAllowText] = useState(false);
   const [megapixels, setMegapixels] = useState(1);
   const [referenceIds, setReferenceIds] = useState<string[]>([]);
   const [advanced, setAdvanced] = useState(false);
@@ -359,6 +373,10 @@ function CanvasWorkspace({
   const activeMode = modes.find((item) => item.value === mode) || modes[0];
   const selectedModel = modelOptions.find((item) => item.value === model) || modelOptions[0];
   const modelReady = !selectedModel.backend || readyBackends.includes(selectedModel.backend);
+  const mossReady = readyBackends.includes("moss");
+  const supportsTextToggle = mode === "page" || mode === "reference" || mode === "layout";
+  const canAllowText = supportsTextToggle && mossReady && (model === "auto" || model === "moss");
+  const effectiveAllowText = allowText && canAllowText;
   const canGenerate = prompt.trim().length > 0 && (!activeMode.needsRef || referenceAssets.length > 0) && serverReady && modelReady && !submitting;
   useEffect(() => {
     if (!focusAssetRequest) return;
@@ -472,6 +490,16 @@ function CanvasWorkspace({
     if (mode === "qwen21" && referenceAssets.length > 0) setMode("qwen21-edit");
   }, [mode, referenceAssets.length]);
 
+  useEffect(() => {
+    if (!supportsTextToggle || model === "qwen21") setAllowText(false);
+  }, [model, supportsTextToggle]);
+
+  useEffect(() => {
+    if (!stepsTouched) {
+      setSteps(recommendedSteps(mode, model, referenceAssets.length > 0, effectiveAllowText));
+    }
+  }, [effectiveAllowText, mode, model, referenceAssets.length, stepsTouched]);
+
   function chooseMode(next: GenerationRequest["mode"]) {
     setMode(next);
     setError("");
@@ -531,6 +559,7 @@ function CanvasWorkspace({
         count,
         seed,
         steps,
+        allowText: effectiveAllowText,
         inputAssetIds: referenceAssets.map((asset) => asset.id),
       });
       if (!queueOpen) onToggleQueue();
@@ -566,6 +595,8 @@ function CanvasWorkspace({
     setPrompt("");
     setNegativePrompt("");
     setReferenceIds([]);
+    setAllowText(false);
+    setStepsTouched(false);
     focusPrompt();
   }
 
@@ -584,14 +615,14 @@ function CanvasWorkspace({
       await onGenerate({
         projectId,
         mode: "qwen21-edit",
-        model: model === "flux3" ? "flux3" : model === "moss" ? "moss" : "qwen21",
+        model: model === "moss" ? "moss" : "qwen21",
         prompt: "保持参考图的主体、构图和整体风格，生成一个自然的变化版本，不要 UI、文字、水印或拼贴。",
         negativePrompt: "",
         aspect,
         megapixels,
         count: 1,
         seed: -1,
-        steps,
+        steps: model === "moss" ? 30 : 25,
         inputAssetIds: [asset.id],
       });
       if (!queueOpen) onToggleQueue();
@@ -992,7 +1023,7 @@ function CanvasWorkspace({
                   )}
                 </>
               ) : (
-                studioTemplates.map((tpl) => (
+                templates.map((tpl) => (
                   <button key={tpl.id} className="inspire-card template" onClick={() => applyTemplate(tpl)}>
                     <span className={`inspire-accent ${tpl.accent}`} />
                     <strong>{tpl.title}</strong>
@@ -1101,7 +1132,11 @@ function CanvasWorkspace({
                     void submitGeneration();
                   }
                 }}
-                placeholder={mode === "character" ? "描述角色、服装、视角与画风。Ctrl + Enter 生成" : "输入画面描述：风格、材质、构图与光线。Ctrl + Enter 生成"}
+                placeholder={mode === "character"
+                  ? "描述角色、服装、视角与画风。Ctrl + Enter 生成"
+                  : effectiveAllowText
+                    ? "用引号写明要渲染的文字，例如：顶部标题写着\"背包\"，其余区域不要出现其他文字。Ctrl + Enter 生成"
+                    : "输入画面描述：风格、材质、构图与光线。Ctrl + Enter 生成"}
                 maxLength={2000}
               />
             </div>
@@ -1131,6 +1166,24 @@ function CanvasWorkspace({
                     <option value={1}>1</option><option value={2}>2</option><option value={3}>3</option><option value={4}>4</option>
                   </select>
                 </label>
+                {supportsTextToggle ? (
+                  <button
+                    type="button"
+                    className={`dock-chip dock-chip-button ${effectiveAllowText ? "active" : ""}`}
+                    disabled={!canAllowText}
+                    onClick={() => setAllowText((value) => !value)}
+                    title={!mossReady
+                      ? "MOSS-Image 未就绪，无法渲染 UI 文字"
+                      : model === "qwen21"
+                        ? "精确渲染文字需切换为「自动」或「MOSS-Image」"
+                        : effectiveAllowText
+                          ? "当前由 MOSS-Image 渲染引号内的文字（点击切回无文字底板）"
+                          : "当前生成无文字干净底板（点击开启 MOSS-Image 渲染文字）"}
+                  >
+                    <Icon name="text" size={13} />
+                    {effectiveAllowText ? "渲染文字 · MOSS" : "无文字底板"}
+                  </button>
+                ) : null}
                 <button type="button" className="dock-chip dock-chip-button" onClick={inspiration}><Icon name="wand" size={13} />灵感</button>
                 <button type="button" className="dock-chip dock-chip-button" onClick={saveFavorite} disabled={!prompt.trim()}><Icon name="spark" size={13} />收藏</button>
                 <button type="button" className={`dock-chip dock-chip-button ${advanced ? "active" : ""}`} onClick={() => setAdvanced((value) => !value)}><Icon name="settings" size={13} />高级</button>
@@ -1149,7 +1202,7 @@ function CanvasWorkspace({
               <div className="dock-advanced">
                 <label>分辨率<select value={megapixels} onChange={(event) => setMegapixels(Number(event.target.value))}><option value={0.7}>0.7 MP</option><option value={1}>1 MP</option><option value={1.2}>1.2 MP</option></select></label>
                 <label>种子<input type="number" value={seed} onChange={(event) => setSeed(Number(event.target.value))} /></label>
-                <label>步数<input type="number" min={4} max={80} value={steps} onChange={(event) => setSteps(Number(event.target.value))} /></label>
+                <label>步数<input type="number" min={4} max={80} value={steps} onChange={(event) => { setStepsTouched(true); setSteps(Number(event.target.value)); }} /></label>
                 <label className="dock-negative">负向提示词<textarea value={negativePrompt} onChange={(event) => setNegativePrompt(event.target.value)} /></label>
               </div>
             ) : null}
@@ -1195,6 +1248,7 @@ export function CreateView(props: {
   projectName: string;
   assets: StudioAsset[];
   jobs: StudioJob[];
+  templates?: StudioTemplate[];
   activeAsset?: StudioAsset;
   focusAssetRequest?: { assetId: string; token: number };
   referencePreset?: StudioAsset;

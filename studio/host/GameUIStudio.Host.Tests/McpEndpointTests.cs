@@ -101,6 +101,29 @@ public sealed class McpEndpointTests : IDisposable
         var toolValues = runImageTool.GetProperty("inputSchema").GetProperty("properties").GetProperty("tool").GetProperty("enum")
             .EnumerateArray().Select(item => item.GetString()).ToHashSet();
         Assert.Contains("text-edit", toolValues);
+
+        var generateTool = tools.EnumerateArray().Single(tool => tool.GetProperty("name").GetString() == "studio_generate_image");
+        var generateProps = generateTool.GetProperty("inputSchema").GetProperty("properties");
+        var modelEnum = generateProps.GetProperty("model").GetProperty("enum")
+            .EnumerateArray().Select(item => item.GetString()).ToArray();
+        Assert.Equal(new[] { "auto", "qwen21", "moss" }, modelEnum);
+        Assert.True(generateProps.TryGetProperty("allowText", out _));
+    }
+
+    [Fact]
+    public async Task HttpAndMcpShareSingleTemplateCatalog()
+    {
+        await RpcAsync("initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "mcp-tests", version = "0" } });
+        var mcpCall = await RpcAsync("tools/call", new { name = "studio_list_templates", arguments = new { } });
+        var mcpTemplates = CallTextAsJson(ResultOf(mcpCall)).GetProperty("templates");
+
+        using var httpResponse = await _http.GetAsync($"{BaseUrl}/api/templates");
+        Assert.Equal(HttpStatusCode.OK, httpResponse.StatusCode);
+        var httpTemplates = JsonSerializer.Deserialize<JsonElement>(await httpResponse.Content.ReadAsStringAsync(), JsonOptions);
+
+        Assert.Equal(httpTemplates.GetArrayLength(), mcpTemplates.GetArrayLength());
+        var scene = httpTemplates.EnumerateArray().Single(item => item.GetProperty("id").GetString() == "scene-concept");
+        Assert.Equal("qwen21", scene.GetProperty("mode").GetString());
     }
 
     [Fact]

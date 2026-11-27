@@ -2,7 +2,13 @@ import type { StudioTemplate } from "../types";
 import { studioTemplates } from "../templates";
 import { Icon } from "./Icons";
 
-export function TemplatesView({ onUse }: { onUse: (template: StudioTemplate) => void }) {
+export function TemplatesView({
+  templates = studioTemplates,
+  onUse,
+}: {
+  templates?: StudioTemplate[];
+  onUse: (template: StudioTemplate) => void;
+}) {
   return (
     <section className="view-stack">
       <div className="view-heading">
@@ -11,11 +17,11 @@ export function TemplatesView({ onUse }: { onUse: (template: StudioTemplate) => 
           <h1>模板与配方</h1>
           <p>先用成熟的构图和风格配方起步，再在创作台里微调。</p>
         </div>
-        <span className="meta-chip">{studioTemplates.length} 个模板</span>
+        <span className="meta-chip">{templates.length} 个模板</span>
       </div>
 
       <div className="template-grid">
-        {studioTemplates.map((template, index) => (
+        {templates.map((template, index) => (
           <button key={template.id} className={`template-card ${template.accent}`} onClick={() => onUse(template)}>
             <div className="template-art">
               <div className="template-orbit orbit-one" />

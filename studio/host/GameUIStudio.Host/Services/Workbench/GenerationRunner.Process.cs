@@ -27,20 +27,35 @@ public sealed partial class GenerationRunner
         ("不要UI", "no UI"), ("不要界面", "no interface"), ("不要文字", "no text"),
     };
 
+    public sealed record ComfyCommandResult(string? PromptFinal, int? Seed);
+
+    public static string ResolvePromptIntent(string generationMode) => (generationMode ?? "").Trim().ToLowerInvariant() switch
+    {
+        "page" or "moss" or "moss-layout" => "page",
+        "component" => "component",
+        "panel" => "panel",
+        "reference" => "reference",
+        "layout" => "layout",
+        _ => "none",
+    };
+
     public static List<string> BuildGenerationArguments(
         GenerationRequest request,
         IEnumerable<string> inputPaths,
         string outputPath,
-        string host)
+        string host,
+        IReadOnlyCollection<string>? readyBackends = null)
     {
         var paths = inputPaths.ToList();
         var generationMode = (request.Mode ?? "page").Trim().ToLowerInvariant();
         var model = (request.Model ?? "auto").Trim().ToLowerInvariant();
         var hasReferences = paths.Count > 0;
-        var mode = ResolveWorkflowMode(generationMode, model, hasReferences);
+        var mode = ResolveWorkflowMode(generationMode, model, hasReferences, request.AllowText, readyBackends);
+        var intent = ResolvePromptIntent(generationMode);
         var prompt = BuildModePrompt(generationMode, request.Prompt, hasReferences);
-        var negative = BuildModeNegativePrompt(generationMode, request.NegativePrompt, request.Prompt, hasReferences);
-        var rawMossPrompt = model == "moss" && generationMode is "qwen21" or "character";
+        var negative = BuildModeNegativePrompt(generationMode, request.NegativePrompt, request.Prompt, hasReferences, request.AllowText);
+        var isEditWorkflow = mode is "qwen21-edit" or "moss-edit";
+        var allowTextOnWorkflow = request.AllowText && mode is "moss" or "moss-layout" or "moss-edit" && intent is not "component" and not "panel";
         var args = new List<string>
         {
             mode,
@@ -65,10 +80,20 @@ public sealed partial class GenerationRunner
             args.Add("--image");
             args.Add(inputPath);
         }
-        // MOSS 的 UI 后缀只适用于页面/组件/九宫格等 UI 模式。
-        // 文本生图和角色设计必须原样传递提示词，避免模型额外生成游戏界面。
-        if (rawMossPrompt)
-            args.Add("--raw-prompt");
+        // 任务意图与模型后端彻底解耦：非 UI 模式对所有后端一律传 --raw-prompt；
+        // UI 模式显式传 --intent，确保切换任意模型都不丢失组件/九宫格/页面约束。
+        if (intent == "none")
+        {
+            if (!isEditWorkflow)
+                args.Add("--raw-prompt");
+        }
+        else
+        {
+            args.Add("--intent");
+            args.Add(intent);
+        }
+        if (allowTextOnWorkflow)
+            args.Add("--allow-text");
         if (mode.StartsWith("qwen21", StringComparison.OrdinalIgnoreCase))
         {
             args.Add("--cache-device");
@@ -79,51 +104,52 @@ public sealed partial class GenerationRunner
         return args;
     }
 
-    public static string ResolveWorkflowMode(string generationMode, string model, bool hasReferences = false)
+    public static string ResolveWorkflowMode(
+        string generationMode,
+        string model,
+        bool hasReferences = false,
+        bool allowText = false,
+        IReadOnlyCollection<string>? readyBackends = null)
     {
         var mode = string.IsNullOrWhiteSpace(generationMode) ? "page" : generationMode.Trim().ToLowerInvariant();
         var selected = string.IsNullOrWhiteSpace(model) ? "auto" : model.Trim().ToLowerInvariant();
+        var probeKnown = readyBackends is not null && readyBackends.Count > 0;
+        var mossReady = !probeKnown || readyBackends!.Contains("moss", StringComparer.OrdinalIgnoreCase);
+        var qwenReady = !probeKnown || readyBackends!.Contains("qwen21", StringComparer.OrdinalIgnoreCase);
+
         if (selected == "moss")
         {
-            // MOSS asks for text by default, so plain text-to-image and native
-            // layout control are the two generation modes; references go to the
-            // edit LoRA.
-            if (hasReferences) return "moss-edit";
-            return mode switch
-            {
-                "moss-layout" or "layout" => "moss-layout",
-                _ => "moss",
-            };
+            if (hasReferences || mode is "reference" or "layout" or "qwen21-edit" or "moss-edit")
+                return "moss-edit";
+            return mode == "moss-layout" ? "moss-layout" : "moss";
         }
-        if (selected == "flux3")
+        if (selected == "qwen21")
         {
-            if (hasReferences) return "reference";
-            return mode switch
-            {
-                "qwen21" or "character" => "page",
-                "qwen21-edit" => "reference",
-                _ => mode,
-            };
-        }
-        if (selected == "qwen21" || selected == "auto")
-        {
-            if (hasReferences && mode is not "reference" and not "layout")
+            if (hasReferences || mode is "reference" or "layout" or "qwen21-edit" or "moss-edit")
                 return "qwen21-edit";
-            if (selected == "qwen21")
-            {
-                return mode switch
-                {
-                    "reference" or "layout" or "qwen21-edit" => "qwen21-edit",
-                    _ => "qwen21",
-                };
-            }
-            return mode switch
-            {
-                "qwen21" or "character" => "qwen21",
-                _ => mode,
-            };
+            return "qwen21";
         }
-        return mode;
+
+        // auto 路由：有参考图或参考类模式默认 Qwen 2.1 Edit（开文字或显式 moss-edit 且 MOSS 就绪则走 moss-edit）；
+        // 无参考图时 UI 语义模式（page/component/panel/moss）默认 MOSS，非 UI 模式（qwen21/character）默认 Qwen 2.1，
+        // 若首选后端缺失则自动降级到另一可用后端。
+        if (hasReferences || mode is "reference" or "layout" or "qwen21-edit" or "moss-edit")
+        {
+            if (mode == "moss-edit" || (allowText && mossReady) || (!qwenReady && mossReady))
+                return "moss-edit";
+            return "qwen21-edit";
+        }
+
+        if (mode is "page" or "component" or "panel" or "moss" or "moss-layout")
+        {
+            if (mossReady) return mode == "moss-layout" ? "moss-layout" : "moss";
+            if (qwenReady) return "qwen21";
+            return mode == "moss-layout" ? "moss-layout" : "moss";
+        }
+
+        if (qwenReady) return "qwen21";
+        if (mossReady) return "moss";
+        return "qwen21";
     }
 
     public static string BuildModePrompt(string mode, string prompt, bool hasReferences)
@@ -184,12 +210,19 @@ public sealed partial class GenerationRunner
         return hints.Count == 0 ? prompt : prompt + " English visual keywords: " + string.Join(", ", hints);
     }
 
-    public static string BuildModeNegativePrompt(string mode, string? requestedNegative, string? prompt = null, bool hasReferences = false)
+    public static string BuildModeNegativePrompt(
+        string mode,
+        string? requestedNegative,
+        string? prompt = null,
+        bool hasReferences = false,
+        bool allowText = false)
     {
         var normalizedMode = (mode ?? "").Trim().ToLowerInvariant();
         var parts = new List<string>();
         if (normalizedMode == "character")
-            parts.Add("game UI, interface, HUD, menu, button, panel, card frame, screen layout, text, letters, logo, watermark, cropped character, multiple characters");
+            parts.Add("game UI, interface, HUD, menu, button, panel, card frame, screen layout, empty UI box, blank tooltip frame, text, letters, logo, watermark, cropped character, multiple characters");
+        if (normalizedMode is "page" or "reference" or "layout" && !allowText)
+            parts.Add("empty tooltip box, blank placeholder frame, hollow empty label plate, gibberish text, pseudo-writing, watermark");
         if (hasReferences && RequestsTransformation(prompt))
             parts.Add("unchanged reference, exact copy, identical pose, identical outfit, ignored transformation request");
         if (!string.IsNullOrWhiteSpace(requestedNegative)) parts.Add(requestedNegative.Trim());
@@ -323,7 +356,7 @@ public sealed partial class GenerationRunner
         "--force",
     };
 
-    private async Task RunComfyCommandAsync(
+    private async Task<ComfyCommandResult> RunComfyCommandAsync(
         string jobId,
         IReadOnlyList<string> arguments,
         CancellationToken cancellationToken,
@@ -386,6 +419,8 @@ public sealed partial class GenerationRunner
             if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
             reportProgress(93);
 
+            string? promptFinal = null;
+            int? actualSeed = null;
             var output = stdout.ToString().Trim();
             if (output.StartsWith('{'))
             {
@@ -399,6 +434,10 @@ public sealed partial class GenerationRunner
                             : "ComfyUI 生成失败。";
                         throw new InvalidOperationException(error);
                     }
+                    if (document.RootElement.TryGetProperty("prompt_final", out var promptEl) && promptEl.ValueKind == JsonValueKind.String)
+                        promptFinal = promptEl.GetString();
+                    if (document.RootElement.TryGetProperty("seed", out var seedEl) && seedEl.ValueKind == JsonValueKind.Number && seedEl.TryGetInt32(out var parsedSeed))
+                        actualSeed = parsedSeed;
                 }
                 catch (JsonException)
                 {
@@ -414,6 +453,7 @@ public sealed partial class GenerationRunner
                     ? $"生成进程退出，代码 {process.ExitCode}。"
                     : detail);
             }
+            return new ComfyCommandResult(promptFinal, actualSeed);
         }
         finally
         {
@@ -480,7 +520,7 @@ public sealed partial class GenerationRunner
             if (status.Gpu is not null)
                 result.Gpu = $"{CleanGpuName(status.Gpu.Name)} · {status.Gpu.VramTotalGb:0.#}GB 显存 · {status.Gpu.VramFreeGb:0.#}GB 可用";
             result.Message = status.Ok
-                ? $"FLUX 3 / Qwen 2.1 / MOSS-Image 后端就绪，BiRefNet {(status.BirefnetReady ? "可用" : "未就绪")}。"
+                ? $"Qwen 2.1 / MOSS-Image 后端就绪，BiRefNet {(status.BirefnetReady ? "可用" : "未就绪")}。"
                 : (string.IsNullOrWhiteSpace(status.Error) ? "ComfyUI 未就绪。" : status.Error);
             return result;
         }

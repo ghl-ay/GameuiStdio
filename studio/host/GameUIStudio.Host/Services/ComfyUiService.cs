@@ -292,13 +292,11 @@ public sealed class ComfyUiService : IDisposable
         {
             using var document = JsonDocument.Parse(stdout);
             var root = document.RootElement;
-            var fluxReady = root.TryGetProperty("flux3_ready", out var flux) && flux.GetBoolean();
             var qwenReady = root.TryGetProperty("qwen21_ready", out var qwen) && qwen.GetBoolean();
             var mossReady = root.TryGetProperty("moss_ready", out var moss) && moss.GetBoolean();
             var birefnetReady = root.TryGetProperty("birefnet_ready", out var birefnet) && birefnet.GetBoolean();
             var readyNames = new List<string>();
             var missingNames = new List<string>();
-            (fluxReady ? readyNames : missingNames).Add("FLUX 3 Klein");
             (qwenReady ? readyNames : missingNames).Add("Qwen-Image 2.1");
             (mossReady ? readyNames : missingNames).Add("MOSS-Image");
             var message = missingNames.Count == 0
@@ -321,7 +319,7 @@ public sealed class ComfyUiService : IDisposable
                 if (!string.IsNullOrWhiteSpace(gpuName))
                     gpuSummary = $"{gpuName.Replace("cuda:0 ", "").Replace(" : cudaMallocAsync", "")} · {vramTotal:0.##} GB 显存 · {vramFree:0.##} GB 可用";
             }
-            return new BackendReadiness(fluxReady, qwenReady, birefnetReady, message, gpuSummary, gpuName, vramTotal, vramFree, MossReady: mossReady);
+            return new BackendReadiness(qwenReady, birefnetReady, message, gpuSummary, gpuName, vramTotal, vramFree, MossReady: mossReady);
         }
         catch
         {

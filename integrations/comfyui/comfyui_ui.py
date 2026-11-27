@@ -37,9 +37,6 @@ def _urlopen(req: request.Request, timeout: float):
     return _DIRECT_OPENER.open(req, timeout=timeout)
 
 
-DEFAULT_MODEL = "flux3-image-klein-int8-convrot.safetensors"
-DEFAULT_CLIP = "qwen3vl_4b_int8_convrot.safetensors"
-DEFAULT_VAE = "flux2-vae.safetensors"
 DEFAULT_BIREFNET = "General.safetensors"
 DEFAULT_QWEN21_MODEL = "qwen_image_2.1_int8_convrot.safetensors"
 DEFAULT_QWEN21_CLIP = "qwen3vl_8b_int8_convrot.safetensors"
@@ -59,38 +56,44 @@ MOSS_SKIP_LAYER = "22"
 MOSS_SHIFT = 5.0
 
 TEXT_FREE_PAGE = (
-    "Strict requirement: the entire UI is text-free. Use blank label plates, "
-    "unlabelled buttons, empty tooltip boxes and icon-only controls. No readable "
-    "text, no letters, no numbers, no typographic labels, no captions, no logos, "
-    "no watermarks, no signatures. Flat front-facing orthographic game screen, "
-    "no device mockup, no perspective."
+    "Strict requirement: the entire UI is completely text-free. Express layout "
+    "hierarchy through finished art surfaces, icons, symbols, silhouettes and "
+    "ornamental trim only. Do NOT draw empty placeholder boxes, blank tooltip "
+    "windows, hollow empty label frames, or floating empty text plates. No readable "
+    "text, no letters, no numbers, no typographic labels, no captions, no "
+    "pseudo-writing, no logos, no watermarks, no signatures. Flat front-facing "
+    "orthographic game screen, no device mockup, no perspective."
 )
 TEXT_FREE_COMPONENT = (
     "Strict requirement: this is one isolated game UI component, centered with "
-    "generous padding, on a solid pure magenta background. It contains no readable "
-    "text, letters, numbers, labels, logos, watermarks or signatures. Leave label "
-    "areas blank. Clean complete silhouette, no cropping, no other components, "
-    "front-facing orthographic view."
+    "generous padding, on a solid pure magenta background. Keep its surface clean "
+    "and finished without readable text, letters, numbers, labels, hollow "
+    "placeholder boxes, logos, watermarks or signatures. Clean complete silhouette, "
+    "no cropping, no other components, front-facing orthographic view."
 )
 TEXT_FREE_PANEL = (
     "Strict requirement: this is one square game UI panel designed for nine-slice "
-    "scaling. Uniform border thickness, symmetrical corners, a completely blank and "
-    "uncluttered center, isolated on a solid pure magenta background. No readable "
-    "text, letters, numbers, labels, logos, watermarks or signatures. Centered with "
-    "generous padding, front-facing orthographic view."
+    "scaling. Uniform border thickness, symmetrical corners, a clean seamless "
+    "uncluttered interior surface with no inner placeholder boxes, isolated on a "
+    "solid pure magenta background. No readable text, letters, numbers, labels, "
+    "logos, watermarks or signatures. Centered with generous padding, front-facing "
+    "orthographic view."
 )
 TEXT_FREE_REFERENCE = (
-    "Strict requirement: preserve the reference composition while improving the "
-    "visual design. The result is text-free: no readable text, no letters, no numbers, "
-    "no labels, no pseudo-writing, no logos, no watermarks. Use blank label plates "
-    "and icon-only controls where text would normally appear."
+    "Strict requirement: preserve the reference composition while elevating the "
+    "visual design. The result is completely text-free: do NOT draw empty "
+    "placeholder boxes, blank tooltip windows, or hollow empty label plates where "
+    "text was removed—keep every surface cleanly finished with cohesive material, "
+    "ornament or iconography. No readable text, no letters, no numbers, no labels, "
+    "no pseudo-writing, no logos, no watermarks."
 )
 TEXT_FREE_LAYOUT = (
     "Strict requirement: the reference image is a structural layout only. Preserve "
     "its zones, grid, slots, spacing and primary action placement while replacing it "
-    "with polished game UI art. Do not copy any text from the reference. The result "
-    "is text-free: no readable text, letters, numbers, labels, pseudo-writing, logos "
-    "or watermarks."
+    "with polished game UI art. Do not copy any text from the reference and do NOT "
+    "add empty placeholder boxes or blank tooltip frames. The result is completely "
+    "text-free: no readable text, letters, no numbers, no labels, pseudo-writing, "
+    "logos or watermarks."
 )
 
 TEXT_ALLOWED_UI = (
@@ -106,7 +109,7 @@ MODE_DEFAULTS: Dict[str, Dict[str, Any]] = {
     "component": {"aspect": "1:1", "megapixels": 1.0, "denoise": 1.0},
     "panel": {"aspect": "1:1", "megapixels": 1.0, "denoise": 1.0},
     "reference": {"aspect": "16:9", "megapixels": 1.0, "denoise": 1.0},
-    "layout": {"aspect": "16:9", "megapixels": 1.0, "denoise": 0.55},
+    "layout": {"aspect": "16:9", "megapixels": 1.0, "denoise": 1.0},
     "cutout": {},
     "qwen21": {
         "aspect": "16:9",
@@ -121,6 +124,7 @@ MODE_DEFAULTS: Dict[str, Dict[str, Any]] = {
         "vae": DEFAULT_QWEN21_VAE,
         "cache_device": "cpu",
         "cache_dtype": "int8",
+        "negative": "",
     },
     "qwen21-edit": {
         "denoise": 1.0,
@@ -133,6 +137,7 @@ MODE_DEFAULTS: Dict[str, Dict[str, Any]] = {
         "vae": DEFAULT_QWEN21_VAE,
         "cache_device": "cpu",
         "cache_dtype": "int8",
+        "negative": "",
     },
     # Templates run 25 steps / CFG 2.5 / er_sde; the official pipeline uses 50
     # steps / CFG 3. The faster numbers are the default here for the same reason
@@ -198,10 +203,12 @@ SUFFIX_BY_MODE = {
 }
 
 # Only MOSS-Image renders text well enough to be worth asking for, so only its
-# modes have an allow-text variant.
+# modes (and semantic UI modes routed to MOSS) have an allow-text variant.
 TEXT_ALLOWED_BY_MODE = {
     "moss": TEXT_ALLOWED_UI,
     "moss-layout": TEXT_ALLOWED_UI,
+    "moss-edit": TEXT_ALLOWED_UI,
+    "page": TEXT_ALLOWED_UI,
 }
 
 
@@ -390,14 +397,27 @@ def _validate_dimensions(width: int, height: int) -> None:
         )
 
 
-def _append_suffix(prompt: str, mode: str, allow_text: bool = False) -> str:
+def _append_suffix(
+    prompt: str,
+    mode: str,
+    allow_text: bool = False,
+    intent: Optional[str] = None,
+    raw_prompt: bool = False,
+    is_edit: bool = False,
+) -> str:
+    clean = prompt.strip()
+    if raw_prompt or intent == "none":
+        return clean
+    effective_intent = intent if intent is not None else (None if is_edit else mode)
+    if not effective_intent:
+        return clean
     text_allowed = TEXT_ALLOWED_BY_MODE.get(mode)
-    if allow_text and text_allowed:
-        return (prompt.strip() + "\n\n" + text_allowed).strip()
-    suffix = SUFFIX_BY_MODE.get(mode)
+    if allow_text and text_allowed and effective_intent not in ("component", "panel"):
+        return (clean + "\n\n" + text_allowed).strip()
+    suffix = SUFFIX_BY_MODE.get(effective_intent)
     if not suffix:
-        return prompt.strip()
-    return (prompt.strip() + "\n\n" + suffix).strip()
+        return clean
+    return (clean + "\n\n" + suffix).strip()
 
 
 def extract_prompt_from_markdown(text: str) -> str:
@@ -480,142 +500,6 @@ def _resolve_path(value: Any, base_dir: Path) -> Path:
     if not path.is_absolute():
         path = base_dir / path
     return path
-
-
-def build_t2i_workflow(
-    prompt: str,
-    negative: str,
-    width: int,
-    height: int,
-    seed: int,
-    steps: int,
-    cfg: float,
-    sampler: str,
-    scheduler: str,
-    denoise: float,
-    prefix: str,
-    model: str = DEFAULT_MODEL,
-    clip: str = DEFAULT_CLIP,
-    vae: str = DEFAULT_VAE,
-) -> Dict[str, Any]:
-    """Build an API-format FLUX 3 Klein text-to-image workflow."""
-    return {
-        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": model, "weight_dtype": "default"}},
-        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": clip, "type": "flux3", "device": "default"}},
-        "3": {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
-        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["2", 0]}},
-        "5": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["2", 0]}},
-        "6": {
-            "class_type": "ModelSamplingFlux",
-            "inputs": {"model": ["1", 0], "max_shift": 2.77259, "base_shift": 2.77259, "width": width, "height": height},
-        },
-        "7": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
-        "8": {
-            "class_type": "KSampler",
-            "inputs": {
-                "model": ["6", 0],
-                "seed": seed,
-                "steps": steps,
-                "cfg": cfg,
-                "sampler_name": sampler,
-                "scheduler": scheduler,
-                "positive": ["4", 0],
-                "negative": ["5", 0],
-                "latent_image": ["7", 0],
-                "denoise": denoise,
-            },
-        },
-        "9": {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
-        "10": {"class_type": "SaveImage", "inputs": {"images": ["9", 0], "filename_prefix": prefix}},
-    }
-
-
-def build_reference_workflow(
-    uploaded_image: str,
-    prompt: str,
-    negative: str,
-    width: int,
-    height: int,
-    seed: int,
-    steps: int,
-    cfg: float,
-    sampler: str,
-    scheduler: str,
-    denoise: float,
-    prefix: str,
-    mode: str,
-    model: str = DEFAULT_MODEL,
-    clip: str = DEFAULT_CLIP,
-    vae: str = DEFAULT_VAE,
-) -> Dict[str, Any]:
-    """Build an API-format FLUX 3 Klein reference/layout workflow."""
-    if mode not in ("reference", "layout"):
-        raise ValueError("mode must be reference or layout")
-    workflow: Dict[str, Any] = {
-        "1": {"class_type": "LoadImage", "inputs": {"image": uploaded_image}},
-        "2": {
-            "class_type": "ImageScale",
-            "inputs": {
-                "image": ["1", 0],
-                "upscale_method": "lanczos",
-                "width": width,
-                "height": height,
-                "crop": "center",
-            },
-        },
-        "3": {"class_type": "UNETLoader", "inputs": {"unet_name": model, "weight_dtype": "default"}},
-        "4": {"class_type": "CLIPLoader", "inputs": {"clip_name": clip, "type": "flux3", "device": "default"}},
-        "5": {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
-        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["4", 0]}},
-        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["4", 0]}},
-        "8": {
-            "class_type": "ReferenceMultiLatent",
-            "inputs": {
-                "positive": ["6", 0],
-                "negative": ["7", 0],
-                "vae": ["5", 0],
-                "resolution": "resize",
-                "resolution.megapixels": 1.0,
-                "images.image0": ["2", 0],
-            },
-        },
-        "9": {
-            "class_type": "ModelSamplingFlux",
-            "inputs": {"model": ["3", 0], "max_shift": 2.77259, "base_shift": 2.77259, "width": width, "height": height},
-        },
-    }
-
-    if mode == "layout":
-        workflow["10"] = {
-            "class_type": "VAEEncode",
-            "inputs": {"pixels": ["2", 0], "vae": ["5", 0]},
-        }
-        latent_source = ["10", 0]
-    else:
-        workflow["10"] = {
-            "class_type": "EmptyFlux2LatentImage",
-            "inputs": {"width": width, "height": height, "batch_size": 1},
-        }
-        latent_source = ["10", 0]
-
-    workflow["11"] = {
-        "class_type": "KSampler",
-        "inputs": {
-            "model": ["9", 0],
-            "seed": seed,
-            "steps": steps,
-            "cfg": cfg,
-            "sampler_name": sampler,
-            "scheduler": scheduler,
-            "positive": ["8", 0],
-            "negative": ["8", 1],
-            "latent_image": latent_source,
-            "denoise": denoise,
-        },
-    }
-    workflow["12"] = {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["5", 0]}}
-    workflow["13"] = {"class_type": "SaveImage", "inputs": {"images": ["12", 0], "filename_prefix": prefix}}
-    return workflow
 
 
 def build_cutout_workflow(
@@ -1044,48 +928,27 @@ def build_moss_layout_prompt(
     return json.dumps(layout, ensure_ascii=False, separators=(",", ":"))
 
 
-def _build_workflow(config: Dict[str, Any], uploaded_images: Optional[List[str]], uploaded_mask: Optional[str] = None) -> Dict[str, Any]:
-    mode = config["mode"]
-    prompt = config.get("prompt_final")
+def _resolve_execution_mode(mode: str, backend: Optional[str]) -> str:
+    selected = (backend or "auto").strip().lower()
     if mode in ("page", "component", "panel"):
-        return build_t2i_workflow(
-            prompt=prompt,
-            negative=config.get("negative", ""),
-            width=int(config["width"]),
-            height=int(config["height"]),
-            seed=int(config["seed"]),
-            steps=int(config["steps"]),
-            cfg=float(config["cfg"]),
-            sampler=config["sampler"],
-            scheduler=config["scheduler"],
-            denoise=float(config["denoise"]),
-            prefix=config["prefix"],
-            model=config["model"],
-            clip=config["clip"],
-            vae=config["vae"],
-        )
+        return "qwen21" if selected == "qwen21" else "moss"
     if mode in ("reference", "layout"):
-        if not uploaded_images:
-            raise ValueError("reference/layout mode requires an uploaded image")
-        return build_reference_workflow(
-            uploaded_image=uploaded_images[0],
-            prompt=prompt,
-            negative=config.get("negative", ""),
-            width=int(config["width"]),
-            height=int(config["height"]),
-            seed=int(config["seed"]),
-            steps=int(config["steps"]),
-            cfg=float(config["cfg"]),
-            sampler=config["sampler"],
-            scheduler=config["scheduler"],
-            denoise=float(config["denoise"]),
-            prefix=config["prefix"],
-            mode=mode,
-            model=config["model"],
-            clip=config["clip"],
-            vae=config["vae"],
-        )
-    if mode in ("moss", "moss-layout"):
+        return "moss-edit" if selected == "moss" else "qwen21-edit"
+    if mode == "moss" and selected == "qwen21":
+        return "qwen21"
+    if mode == "qwen21" and selected == "moss":
+        return "moss"
+    if mode == "qwen21-edit" and selected == "moss":
+        return "moss-edit"
+    if mode == "moss-edit" and selected == "qwen21":
+        return "qwen21-edit"
+    return mode
+
+
+def _build_workflow(config: Dict[str, Any], uploaded_images: Optional[List[str]], uploaded_mask: Optional[str] = None) -> Dict[str, Any]:
+    exec_mode = config.get("exec_mode") or config["mode"]
+    prompt = config.get("prompt_final")
+    if exec_mode in ("moss", "moss-layout"):
         return build_moss_t2i_workflow(
             prompt=prompt,
             negative=config.get("negative", ""),
@@ -1104,7 +967,7 @@ def _build_workflow(config: Dict[str, Any], uploaded_images: Optional[List[str]]
             skip_layer=str(config.get("skip_layer") or MOSS_SKIP_LAYER),
             shift=float(config.get("shift") or MOSS_SHIFT),
         )
-    if mode == "moss-edit":
+    if exec_mode == "moss-edit":
         return build_moss_edit_workflow(
             uploaded_images=uploaded_images or [],
             prompt=prompt,
@@ -1127,7 +990,7 @@ def _build_workflow(config: Dict[str, Any], uploaded_images: Optional[List[str]]
             shift=float(config.get("shift") or MOSS_SHIFT),
             scale_to_megapixels=float(config.get("megapixels") or 1.0),
         )
-    if mode == "qwen21":
+    if exec_mode == "qwen21":
         return build_qwen21_t2i_workflow(
             prompt=prompt,
             negative=config.get("negative", ""),
@@ -1147,7 +1010,7 @@ def _build_workflow(config: Dict[str, Any], uploaded_images: Optional[List[str]]
             clip=config["clip"],
             vae=config["vae"],
         )
-    if mode == "qwen21-edit":
+    if exec_mode == "qwen21-edit":
         return build_qwen21_edit_workflow(
             uploaded_images=uploaded_images or [],
             prompt=prompt,
@@ -1166,7 +1029,7 @@ def _build_workflow(config: Dict[str, Any], uploaded_images: Optional[List[str]]
             clip=config["clip"],
             vae=config["vae"],
         )
-    if mode == "qwen21-inpaint":
+    if exec_mode == "qwen21-inpaint":
         if not uploaded_images or not uploaded_mask:
             raise ValueError("qwen21-inpaint mode requires source image and mask")
         return build_qwen21_inpaint_workflow(
@@ -1188,21 +1051,29 @@ def _build_workflow(config: Dict[str, Any], uploaded_images: Optional[List[str]]
             clip=config["clip"],
             vae=config["vae"],
         )
-    if mode == "cutout":
+    if exec_mode == "cutout":
         return build_cutout_workflow(
             uploaded_image=(uploaded_images or [""])[0],
             prefix=config["prefix"],
             birefnet_model=config.get("birefnet", DEFAULT_BIREFNET),
         )
-    raise ValueError("unsupported mode: %s" % mode)
+    raise ValueError("unsupported mode: %s" % exec_mode)
 
 
 def _normalize_generation_config(raw: Dict[str, Any], mode: str, base_dir: Path) -> Dict[str, Any]:
-    config: Dict[str, Any] = dict(MODE_DEFAULTS.get(mode, {}))
+    exec_mode = _resolve_execution_mode(mode, raw.get("backend"))
+    config: Dict[str, Any] = dict(MODE_DEFAULTS.get(exec_mode, {}))
+    for key, value in MODE_DEFAULTS.get(mode, {}).items():
+        config.setdefault(key, value)
+        if mode in ("page", "component", "panel", "reference", "layout") and key in ("aspect", "megapixels"):
+            config[key] = value
     config.update({key: value for key, value in raw.items() if value is not None})
     config["mode"] = mode
+    config["exec_mode"] = exec_mode
+    raw_prompt = bool(config.get("raw_prompt"))
+    intent = config.get("intent")
 
-    if mode == "cutout":
+    if exec_mode == "cutout":
         image = config.get("image")
         if not image:
             raise ValueError("cutout mode requires --image")
@@ -1213,7 +1084,7 @@ def _normalize_generation_config(raw: Dict[str, Any], mode: str, base_dir: Path)
         config.setdefault("birefnet", DEFAULT_BIREFNET)
         return config
 
-    if mode == "qwen21-inpaint":
+    if exec_mode == "qwen21-inpaint":
         images = config.get("image")
         if isinstance(images, str):
             images = [images]
@@ -1249,18 +1120,114 @@ def _normalize_generation_config(raw: Dict[str, Any], mode: str, base_dir: Path)
         config.setdefault("prefix", "game-ui/qwen21-inpaint")
         return config
 
-    if mode == "qwen21-edit":
+    if exec_mode in ("qwen21-edit", "moss-edit"):
         images = config.get("image")
         if isinstance(images, str):
             images = [images]
         if not images:
-            raise ValueError("qwen21-edit mode requires at least one --image")
+            raise ValueError("%s mode requires at least one --image" % mode)
         config["image_paths"] = [_resolve_path(image, base_dir) for image in images]
         for image_path in config["image_paths"]:
             if not image_path.is_file():
                 raise FileNotFoundError("input image not found: %s" % image_path)
-        config["prompt_final"] = _resolve_prompt(config, base_dir)
+        base_prompt = _resolve_prompt(config, base_dir)
+        default_edit_intent = mode if mode in ("reference", "layout") else None
+        effective_intent = intent if intent is not None else default_edit_intent
+        config["prompt_final"] = _append_suffix(
+            base_prompt,
+            exec_mode,
+            allow_text=bool(config.get("allow_text")),
+            intent=effective_intent,
+            raw_prompt=raw_prompt,
+            is_edit=(effective_intent is None),
+        )
+        config.setdefault("seed", 42)
+        if int(config["seed"]) < 0:
+            config["seed"] = random.randint(0, 2**31 - 1)
+        config["seed"] = int(config["seed"])
+        if exec_mode == "moss-edit":
+            config.setdefault("negative", MOSS_NEGATIVE)
+            if not config.get("negative"):
+                config["negative"] = MOSS_NEGATIVE
+            config.setdefault("model", DEFAULT_MOSS_MODEL)
+            config.setdefault("clip", DEFAULT_MOSS_CLIP)
+            config.setdefault("vae", DEFAULT_MOSS_VAE)
+            config.setdefault("edit_lora", DEFAULT_MOSS_EDIT_LORA)
+            config.setdefault("edit_lora_strength", 1.0)
+            config.setdefault("edit_format", MOSS_EDIT_FORMAT)
+            config.setdefault("image_strength", 1.0)
+            config.setdefault("skip_layer", MOSS_SKIP_LAYER)
+            config.setdefault("shift", MOSS_SHIFT)
+            config.setdefault("megapixels", 1.0)
+            config.setdefault("prefix", "game-ui/" + mode)
+            config.setdefault("width", None)
+            config.setdefault("height", None)
+        else:
+            config.setdefault("negative", "")
+            config.setdefault("steps", 25)
+            config.setdefault("cfg", 1.0)
+            config.setdefault("sampler", "euler")
+            config.setdefault("scheduler", "simple")
+            config.setdefault("denoise", 1.0)
+            config.setdefault("resolution", 1024)
+            config.setdefault("cache_device", "cpu")
+            config.setdefault("cache_dtype", "int8")
+            config.setdefault("model", DEFAULT_QWEN21_MODEL)
+            config.setdefault("clip", DEFAULT_QWEN21_CLIP)
+            config.setdefault("vae", DEFAULT_QWEN21_VAE)
+            config.setdefault("prefix", "game-ui/" + mode)
+        return config
+
+    if exec_mode in ("moss", "moss-layout"):
+        config["layout_elements"] = _load_layout_elements(config, base_dir)
+        layout_elements = config["layout_elements"]
+        if exec_mode == "moss-layout" and not layout_elements:
+            raise ValueError("moss-layout mode requires --layout-file or --layout JSON")
+        base_prompt = _resolve_prompt(config, base_dir)
+        width, height = _resolve_dimensions(config, mode)
+        if layout_elements:
+            config["prompt_final"] = build_moss_layout_prompt(
+                base_prompt,
+                layout_elements,
+                width,
+                height,
+                str(config.get("character_boxes") or ""),
+            )
+        else:
+            config["prompt_final"] = _append_suffix(
+                base_prompt,
+                exec_mode,
+                allow_text=bool(config.get("allow_text")),
+                intent=intent if intent is not None else mode,
+                raw_prompt=raw_prompt,
+            )
+        if not config.get("negative"):
+            config["negative"] = MOSS_NEGATIVE
+        config.setdefault("seed", 42)
+        if int(config["seed"]) < 0:
+            config["seed"] = random.randint(0, 2**31 - 1)
+        config["seed"] = int(config["seed"])
+        config["width"] = width
+        config["height"] = height
+        config.setdefault("model", DEFAULT_MOSS_MODEL)
+        config.setdefault("clip", DEFAULT_MOSS_CLIP)
+        config.setdefault("vae", DEFAULT_MOSS_VAE)
+        config.setdefault("prefix", "game-ui/" + mode)
+        return config
+
+    if exec_mode == "qwen21":
+        base_prompt = _resolve_prompt(config, base_dir)
+        config["prompt_final"] = _append_suffix(
+            base_prompt,
+            exec_mode,
+            allow_text=False,
+            intent=intent if intent is not None else mode,
+            raw_prompt=raw_prompt,
+        )
         config.setdefault("negative", "")
+        width, height = _resolve_dimensions(config, mode)
+        config["width"] = width
+        config["height"] = height
         config.setdefault("seed", 42)
         if int(config["seed"]) < 0:
             config["seed"] = random.randint(0, 2**31 - 1)
@@ -1276,102 +1243,10 @@ def _normalize_generation_config(raw: Dict[str, Any], mode: str, base_dir: Path)
         config.setdefault("model", DEFAULT_QWEN21_MODEL)
         config.setdefault("clip", DEFAULT_QWEN21_CLIP)
         config.setdefault("vae", DEFAULT_QWEN21_VAE)
-        config.setdefault("prefix", "game-ui/qwen21-edit")
-        return config
-
-    if mode == "moss-edit":
-        images = config.get("image")
-        if isinstance(images, str):
-            images = [images]
-        if not images:
-            raise ValueError("moss-edit mode requires at least one --image")
-        config["image_paths"] = [_resolve_path(image, base_dir) for image in images]
-        for image_path in config["image_paths"]:
-            if not image_path.is_file():
-                raise FileNotFoundError("input image not found: %s" % image_path)
-        config["prompt_final"] = _resolve_prompt(config, base_dir)
-        config.setdefault("seed", 42)
-        if int(config["seed"]) < 0:
-            config["seed"] = random.randint(0, 2**31 - 1)
-        config["seed"] = int(config["seed"])
-        config.setdefault("model", DEFAULT_MOSS_MODEL)
-        config.setdefault("clip", DEFAULT_MOSS_CLIP)
-        config.setdefault("vae", DEFAULT_MOSS_VAE)
-        config.setdefault("edit_lora", DEFAULT_MOSS_EDIT_LORA)
-        config.setdefault("edit_lora_strength", 1.0)
-        config.setdefault("edit_format", MOSS_EDIT_FORMAT)
-        config.setdefault("image_strength", 1.0)
-        config.setdefault("skip_layer", MOSS_SKIP_LAYER)
-        config.setdefault("shift", MOSS_SHIFT)
-        config.setdefault("megapixels", 1.0)
-        config.setdefault("prefix", "game-ui/moss-edit")
-        # Edit output follows the first scaled reference, so width/height come
-        # from that image rather than from an aspect ratio.
-        config.setdefault("width", None)
-        config.setdefault("height", None)
-        return config
-
-    if mode in ("moss", "moss-layout"):
-        config["layout_elements"] = _load_layout_elements(config, base_dir)
-        layout_elements = config["layout_elements"]
-        if mode == "moss-layout" and not layout_elements:
-            raise ValueError("moss-layout mode requires --layout-file or --layout JSON")
-        base_prompt = _resolve_prompt(config, base_dir)
-        width, height = _resolve_dimensions(config, mode)
-        if layout_elements:
-            config["prompt_final"] = build_moss_layout_prompt(
-                base_prompt,
-                layout_elements,
-                width,
-                height,
-                str(config.get("character_boxes") or ""),
-            )
-        elif config.get("raw_prompt"):
-            # Keep the prompt exactly as written; the UI-only text suffix would
-            # otherwise distort photorealistic or non-UI test prompts.
-            config["prompt_final"] = base_prompt.strip()
-        else:
-            config["prompt_final"] = _append_suffix(base_prompt, mode, bool(config.get("allow_text")))
-        config.setdefault("negative", config.get("negative") or MOSS_NEGATIVE)
-        config.setdefault("seed", 42)
-        if int(config["seed"]) < 0:
-            config["seed"] = random.randint(0, 2**31 - 1)
-        config["seed"] = int(config["seed"])
-        config["width"] = width
-        config["height"] = height
-        config.setdefault("model", DEFAULT_MOSS_MODEL)
-        config.setdefault("clip", DEFAULT_MOSS_CLIP)
-        config.setdefault("vae", DEFAULT_MOSS_VAE)
         config.setdefault("prefix", "game-ui/" + mode)
         return config
 
-    if mode in ("reference", "layout"):
-        image = config.get("image")
-        if not image:
-            raise ValueError("%s mode requires --image" % mode)
-        config["image_path"] = _resolve_path(image, base_dir)
-        if not config["image_path"].is_file():
-            raise FileNotFoundError("input image not found: %s" % config["image_path"])
-
-    config["prompt_final"] = _append_suffix(_resolve_prompt(config, base_dir), mode)
-    config.setdefault("negative", "")
-    width, height = _resolve_dimensions(config, mode)
-    config["width"] = width
-    config["height"] = height
-    config.setdefault("seed", 42)
-    if int(config["seed"]) < 0:
-        config["seed"] = random.randint(0, 2**31 - 1)
-    config["seed"] = int(config["seed"])
-    config.setdefault("steps", 16)
-    config.setdefault("cfg", 1.0)
-    config.setdefault("sampler", "euler")
-    config.setdefault("scheduler", "simple")
-    config.setdefault("denoise", MODE_DEFAULTS[mode]["denoise"])
-    config.setdefault("model", DEFAULT_MODEL)
-    config.setdefault("clip", DEFAULT_CLIP)
-    config.setdefault("vae", DEFAULT_VAE)
-    config.setdefault("prefix", "game-ui/" + mode)
-    return config
+    raise ValueError("unsupported mode: %s" % mode)
 
 
 def _extract_images(history_entry: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -1520,19 +1395,20 @@ def _run_generation(
     poll_interval: float,
 ) -> Dict[str, Any]:
     config = _normalize_generation_config(raw_config, mode, base_dir)
+    exec_mode = config.get("exec_mode") or mode
     uploaded_images: Optional[List[str]] = None
     uploaded_mask: Optional[str] = None
-    if mode in ("reference", "layout", "cutout"):
+    if exec_mode == "cutout":
         if dry_run:
             uploaded_images = ["<uploaded-image>"]
         else:
             uploaded_images = [_upload_image(host, config["image_path"])]
-    elif mode in ("qwen21-edit", "moss-edit"):
+    elif exec_mode in ("qwen21-edit", "moss-edit"):
         if dry_run:
             uploaded_images = ["<uploaded-image-%02d>" % (index + 1) for index in range(len(config["image_paths"]))]
         else:
             uploaded_images = [_upload_image(host, image_path) for image_path in config["image_paths"]]
-    elif mode == "qwen21-inpaint":
+    elif exec_mode == "qwen21-inpaint":
         if dry_run:
             uploaded_images = ["<uploaded-image>"]
             uploaded_mask = "<uploaded-mask>"
@@ -1546,6 +1422,8 @@ def _run_generation(
             "ok": True,
             "dry_run": True,
             "mode": mode,
+            "exec_mode": exec_mode,
+            "prompt_final": config.get("prompt_final"),
             "workflow": workflow,
             "requested": {
                 "width": config.get("width"),
@@ -1576,14 +1454,16 @@ def _run_generation(
         "ok": True,
         "dry_run": False,
         "mode": mode,
+        "exec_mode": exec_mode,
         "host": host,
         "prompt_id": prompt_id,
+        "prompt_final": config.get("prompt_final"),
         "seed": config.get("seed"),
         "steps": config.get("steps"),
         "requested_dimensions": [config.get("width"), config.get("height")] if config.get("width") else None,
         "images": saved,
     }
-    if mode == "cutout":
+    if exec_mode == "cutout":
         result["has_alpha"] = all(item.get("has_alpha") for item in saved)
     return result
 
@@ -1720,16 +1600,6 @@ def _run_status(args: argparse.Namespace) -> Dict[str, Any]:
         "SaveImage",
     }
     backend_nodes = {
-        "flux3": common_nodes
-        | {
-            "CLIPTextEncode",
-            "ModelSamplingFlux",
-            "EmptyFlux2LatentImage",
-            "LoadImage",
-            "ReferenceMultiLatent",
-            "ImageScale",
-            "VAEEncode",
-        },
         "qwen21": common_nodes
         | {
             "LoadImage",
@@ -1757,9 +1627,6 @@ def _run_status(args: argparse.Namespace) -> Dict[str, Any]:
         "SaveImage",
     }
     model_inputs = (
-        (DEFAULT_MODEL, "unet_name"),
-        (DEFAULT_CLIP, "clip_name"),
-        (DEFAULT_VAE, "vae_name"),
         (DEFAULT_QWEN21_MODEL, "unet_name"),
         (DEFAULT_QWEN21_CLIP, "clip_name"),
         (DEFAULT_QWEN21_VAE, "vae_name"),
@@ -1768,9 +1635,8 @@ def _run_status(args: argparse.Namespace) -> Dict[str, Any]:
         (DEFAULT_MOSS_VAE, "vae_name"),
     )
     backend_inputs = {
-        "flux3": model_inputs[0:3],
-        "qwen21": model_inputs[3:6],
-        "moss": model_inputs[6:9],
+        "qwen21": model_inputs[0:3],
+        "moss": model_inputs[3:6],
     }
     all_nodes = set().union(*backend_nodes.values(), birefnet_nodes)
     schemas = {name: _node_schema(host, name) for name in sorted(all_nodes)}
@@ -1853,7 +1719,6 @@ def _run_status(args: argparse.Namespace) -> Dict[str, Any]:
             "vram_free_gb": round((device.get("vram_free") or 0) / (1024**3), 2),
         },
         "queue": queue,
-        "flux3_ready": backends["flux3"]["ready"],
         "qwen21_ready": backends["qwen21"]["ready"],
         "moss_ready": backends["moss"]["ready"],
         "moss_edit_ready": backends["moss"].get("edit_ready", False),
@@ -1873,7 +1738,7 @@ def _add_generation_args(parser: argparse.ArgumentParser, image_action: Optional
     prompt_group = parser.add_mutually_exclusive_group()
     prompt_group.add_argument("--prompt", help="Inline positive prompt")
     prompt_group.add_argument("--prompt-file", help="Markdown prompt file; reads the ## 图像生成提示词 section")
-    parser.add_argument("--negative", default="", help="Optional negative prompt (CFG 1.0 usually ignores it)")
+    parser.add_argument("--negative", default=None, help="Optional negative prompt")
     parser.add_argument("--image", action=image_action, help="Reference or cutout input image; repeat for multi-image edit")
     parser.add_argument("--output", required=True, help="Output PNG path or directory")
     parser.add_argument("--width", type=int, help="Output width; must be divisible by 16")
@@ -1881,19 +1746,21 @@ def _add_generation_args(parser: argparse.ArgumentParser, image_action: Optional
     parser.add_argument("--aspect", default=None, help="Aspect when width/height are omitted, e.g. 16:9 or 9:16")
     parser.add_argument("--megapixels", type=float, default=None, help="Pixel budget, default 1.0")
     parser.add_argument("--seed", type=int, default=None, help="Deterministic seed; -1 randomizes")
-    parser.add_argument("--steps", type=int, default=None, help="Sampling steps, default 16")
-    parser.add_argument("--cfg", type=float, default=None, help="CFG, default 1.0")
-    parser.add_argument("--sampler", default=None, help="Sampler, default euler")
-    parser.add_argument("--scheduler", default=None, help="Scheduler, default simple")
-    parser.add_argument("--denoise", type=float, default=None, help="Override denoise; layout defaults to 0.55")
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="Diffusion model filename")
-    parser.add_argument("--clip", default=DEFAULT_CLIP, help="Text encoder filename")
-    parser.add_argument("--vae", default=DEFAULT_VAE, help="VAE filename")
+    parser.add_argument("--steps", type=int, default=None, help="Sampling steps, default 25 (30 for moss-edit)")
+    parser.add_argument("--cfg", type=float, default=None, help="CFG scale (backend default when omitted)")
+    parser.add_argument("--sampler", default=None, help="Sampler name (backend default when omitted)")
+    parser.add_argument("--scheduler", default=None, help="Scheduler name (backend default when omitted)")
+    parser.add_argument("--denoise", type=float, default=None, help="Override denoise")
+    parser.add_argument("--backend", choices=("auto", "moss", "qwen21"), default=None, help="Override model backend for semantic modes")
+    parser.add_argument("--intent", choices=("page", "component", "panel", "reference", "layout", "none"), default=None, help="Prompt constraint intent independent of model backend")
+    parser.add_argument("--model", default=None, help="Diffusion model filename")
+    parser.add_argument("--clip", default=None, help="Text encoder filename")
+    parser.add_argument("--vae", default=None, help="VAE filename")
     parser.add_argument("--resolution", type=int, default=None, help="Qwen-Image 2.1 reference resolution, default 1024")
     parser.add_argument("--cache-device", default=None, help="Qwen 2.1 cache device: auto/gpu/cpu/off")
     parser.add_argument("--cache-dtype", default=None, help="Qwen 2.1 cache dtype: default/int8/int4")
-    parser.add_argument("--allow-text", action="store_true", help="MOSS only: render real UI text instead of blank label plates")
-    parser.add_argument("--raw-prompt", action="store_true", help="MOSS only: send the prompt verbatim, without the UI text suffix")
+    parser.add_argument("--allow-text", action="store_true", help="MOSS only: render real UI text instead of text-free art")
+    parser.add_argument("--raw-prompt", action="store_true", help="Send the prompt verbatim without UI suffix (all backends)")
     parser.add_argument("--layout", default=None, help="MOSS only: inline JSON array of layout elements")
     parser.add_argument("--layout-file", default=None, help="MOSS only: path to a JSON array of layout elements")
     parser.add_argument("--character-boxes", default="", help="MOSS only: 1-based box numbers to label as characters")
@@ -1918,22 +1785,22 @@ def _build_parser() -> argparse.ArgumentParser:
     status.add_argument("--host", default=None)
     status.add_argument(
         "--backend",
-        choices=("auto", "flux3", "qwen21", "moss"),
+        choices=("auto", "qwen21", "moss"),
         default="auto",
         help="Generation backend to validate; auto passes when any backend is ready",
     )
     status.add_argument("--strict", action="store_true", help="Exit nonzero when the selected backend is not ready")
 
-    for mode, help_text in [
-        ("page", "Generate a full-page UI visual"),
-        ("component", "Generate one isolated UI component on magenta"),
-        ("panel", "Generate one nine-slice panel on magenta"),
-        ("reference", "Generate from a composition reference"),
-        ("layout", "Generate from a structural layout with stronger preservation"),
-        ("cutout", "Remove the background with BiRefNet"),
+    for mode, help_text, image_action in [
+        ("page", "Generate a full-page UI visual (MOSS-Image by default)", None),
+        ("component", "Generate one isolated UI component on magenta (MOSS-Image by default)", None),
+        ("panel", "Generate one nine-slice panel on magenta (MOSS-Image by default)", None),
+        ("reference", "Generate from a composition reference (Qwen-Image 2.1 Edit by default)", "append"),
+        ("layout", "Generate from a structural layout reference (Qwen-Image 2.1 Edit by default)", "append"),
+        ("cutout", "Remove the background with BiRefNet", None),
     ]:
         sub = subparsers.add_parser(mode, help=help_text)
-        _add_generation_args(sub)
+        _add_generation_args(sub, image_action=image_action)
 
     moss = subparsers.add_parser("moss", help="Generate with MOSS-Image (strong text rendering)")
     _add_generation_args(moss)

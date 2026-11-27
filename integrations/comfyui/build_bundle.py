@@ -9,12 +9,7 @@ from pathlib import Path
 
 
 REQUIRED_WORKFLOWS = (
-    "FLUX3-Klein-UI-Full-Direct.json",
-    "FLUX3-Klein-UI-Component-Direct.json",
-    "FLUX3-Klein-UI9SlicePanel-Direct.json",
-    "FLUX3-Klein-Reference-Direct.json",
-    "FLUX3-Klein-Reference-Strong-Direct.json",
-    "FLUX3-UI-Cutout-BiRefNet.json",
+    "ui_cutout_birefnet.json",
     "qwen21_t2i.json",
     "qwen21_image_edit.json",
 )

@@ -74,7 +74,7 @@ export interface HealthResponse {
 export interface GenerationRequest {
   projectId: string;
   mode: "page" | "component" | "panel" | "character" | "qwen21" | "qwen21-edit" | "reference" | "layout";
-  model: "auto" | "flux3" | "qwen21" | "moss";
+  model: "auto" | "qwen21" | "moss";
   prompt: string;
   negativePrompt?: string;
   aspect: string;
@@ -82,6 +82,7 @@ export interface GenerationRequest {
   count: number;
   seed: number;
   steps: number;
+  allowText?: boolean;
   inputAssetIds: string[];
 }
 

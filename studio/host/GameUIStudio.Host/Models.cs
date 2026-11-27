@@ -52,7 +52,6 @@ public sealed record ServiceStatus(bool Running, bool Healthy, string Message);
 /// 设备面板却写着等待启动」这种自相矛盾的画面。
 /// </summary>
 public sealed record BackendReadiness(
-    bool FluxReady,
     bool QwenReady,
     bool BirefnetReady,
     string Message,
@@ -65,7 +64,7 @@ public sealed record BackendReadiness(
 {
     /// <summary>探测没跑成（服务未启动、脚本缺失、输出解析失败）时的占位结果。</summary>
     public static BackendReadiness Unavailable(string message, string gpuSummary = "GPU 信息不可用")
-        => new(false, false, false, message, gpuSummary, Probed: false);
+        => new(false, false, message, gpuSummary, Probed: false);
 }
 
 public sealed class CatalogDocument

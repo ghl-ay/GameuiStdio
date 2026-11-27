@@ -2,9 +2,8 @@ version: 1
 
 defaults:
   host: http://127.0.0.1:8188
-  steps: 16
-  cfg: 1.0
-  sampler: euler
+  steps: 25
+  sampler: er_sde
   scheduler: simple
   seed: 42
   megapixels: 1.0
@@ -20,8 +19,8 @@ assets:
     mode: component
     prompt: >-
       A single primary game button base for a dark fantasy UI. Antique gold
-      frame, deep navy inset, blank center, front-facing orthographic view,
-      isolated on pure magenta.
+      frame, deep navy inset, smooth carved center surface, front-facing
+      orthographic view, isolated on pure magenta.
     output: assets/components/primary-button-normal.png
     aspect: "1:1"
 
@@ -34,8 +33,8 @@ assets:
     mode: panel
     prompt: >-
       A single square nine-slice game UI panel. Dark navy center, symmetric
-      antique gold border, uniform border thickness, blank center, isolated
-      on pure magenta.
+      antique gold border, uniform border thickness, clean seamless interior
+      surface, isolated on pure magenta.
     output: assets/components/nine-slice-panel.png
     aspect: "1:1"
 
@@ -48,4 +47,5 @@ assets:
       action placement. Aged brass, navy stone, parchment highlights.
     output: assets/pages/home-layout-v2.png
     aspect: "16:9"
-    denoise: 0.55
+    steps: 25
+    sampler: euler
